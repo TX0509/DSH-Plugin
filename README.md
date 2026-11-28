@@ -10,7 +10,7 @@
 | **dsh-selection-actions** | [`dsh-selection-actions`](dsh-selection-actions/README.md) | 在会话正文中**自由选中一段文字**后，选区旁出现「复制 \| 添加到对话框」操作组；复制把文字写入剪贴板，添加则把文字插入当前对话框的光标/选区位置，保留缩进与换行，不会自动发送。 |
 | **dsh-dev-commands** | [`dsh-dev-commands`](dsh-dev-commands/README.md) | 在会话输入框中通过 `/` 调起 **`/review`**（审查未提交改动）与 **`/ship`**（提交并推送全部本地未提交改动）两个开发流程命令；命令把任务交给当前 Agent，沿用 DSH 的工具权限、审批和 sandbox；Agent 正在执行任务时命令自动排队，不打断当前任务。 |
 | **dsh-stock-images** | [`dsh-stock-images`](dsh-stock-images/README.md) | 给 Agent 三个配图工具：跨 Pexels / Pixabay / Unsplash / Openverse / Wikimedia Commons 搜图、把选中的图直接下载进会话工作区并记录署名与许可；API Key 在插件设置页填写并存入 DSH 凭据库。Openverse 与 Wikimedia Commons 免 Key 即可用，找真人肖像首选。 |
-| **dsh-multichannel-story** | [`dsh-multichannel-story`](dsh-multichannel-story/README.md) | 给 Agent 装上 `multichannel-story` 技能：一篇文章 → 精排网页长文 + 小红书图文 + 公众号封面，可选再加一条带自然男声旁白的抖音竖屏视频。Host 半区只向 `ctx.skills` 注册技能，客户端半区加一个可选的侧栏入口与工作台面板；不加工具、不改提示词、不监听事件；输入 `/multichannel-story` 即可调用，技能开跑前强制做环境自检。 |
+| **dsh-multichannel-story** | [`dsh-multichannel-story`](dsh-multichannel-story/README.md) | 给 Agent 装上 `multichannel-story` 技能：一篇文章 → 精排网页长文 + 小红书图文 + 公众号封面，可选再加一条带自然男声旁白的抖音竖屏视频。产物默认落在 `~/Documents/DSH/内容工作台`，工作台里的「作品」页直接读这个存放位置（一个目录一份作品，不用登记），存放位置可在设置里改；Host 半区注册技能与一条只读作品路由，客户端半区是可选侧栏入口 + 工作台面板（开始 / 作品 / 设置）；不加工具、不改提示词、不监听事件；输入 `/multichannel-story` 即可调用，技能开跑前强制做环境自检。 |
 
 ## 快速了解
 
@@ -27,7 +27,7 @@
   Host 负责通过 `ctx.commands.register()` 注册斜杠命令，Client 给 `/review` / `/ship` 菜单行补齐中文标题、英文别名和图标；命令本身不执行 git，而是把一段普通用户消息交给 Agent，由 Agent 使用已有的 bash / git 工具完成审查或提交推送。消息通过 `agent.followup()` 进入下一轮队列：Agent 忙时排队等待，当前任务结束后再执行，不会用 `steer` 打断正在进行的任务。
 
 - **dsh-multichannel-story**  
-  Host 半区用 `ctx.skills.registerProvider()` 把随包提供的 `multichannel-story` 技能注册成 bundled skill（rank 600，低于用户级 500，不顶掉手装副本）；客户端半区在左侧边栏加一个可选的「多平台内容」入口（`sidebar.panellist` + 自己的 `main` 面板 + 插件详情页配置卡片），面板里选档位后把 `/multichannel-story …` 提示词写进草稿（已有草稿则追加，不自动发送），也可以随时把侧栏入口关掉（技能不受影响）。不覆盖宿主组件、不加工具、不改提示词、不监听会话事件。技能脚本层以跨平台 Node CLI（`mcs.mjs`）为主，另有 Python 脚本（`tts.py` / `scaffold-video.py`）与 POSIX `.sh` 薄壳；Windows 上不需要 `bash`。
+  Host 半区用 `ctx.skills.registerProvider()` 把随包提供的 `multichannel-story` 技能注册成 bundled skill（rank 600，低于用户级 500，不顶掉手装副本）；客户端半区在左侧边栏加一个可选的「内容工作台」入口（`sidebar.panellist` + 自己的 `main` 面板 + 插件详情页配置卡片），面板里选档位后把点名技能的提示词写进草稿（已有草稿则追加，不自动发送），也可以随时把侧栏入口关掉（技能不受影响）。工作台有三个页签：开始 / 作品 / 设置——「作品」页读的是**存放位置**（默认 `~/Documents/DSH/内容工作台`，一个子目录一份作品，不登记；设置里能改位置并立即生效），点开始会把产物目录写进草稿，所以做完就出现在作品页。为此 Host 端多挂一条 `/multichannel-story` 前缀路由（作品列表、改位置、作品文件的只读服务，越界与符号链接逃逸一律 404，跨站请求 403）；没有 `webServer` 的宿主上这一页自动降级提示。不覆盖宿主组件、不加工具、不改提示词、不监听会话事件。技能脚本层以跨平台 Node CLI（`mcs.mjs`）为主，另有 Python 脚本（`tts.py` / `scaffold-video.py`）与 POSIX `.sh` 薄壳；Windows 上不需要 `bash`。
 
 ## 安装
 

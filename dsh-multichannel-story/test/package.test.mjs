@@ -119,6 +119,7 @@ test('npm pack 产物包含自检要求的文件（防 files 漏项）', (t) => 
     '.gitattributes',
     'client.js',
     'index.js',
+    'works.js',
     'cordis.patch.yml',
     'docs/workbench.png',
     'scripts/asset-hash.cjs',

@@ -1,18 +1,25 @@
 /**
  * dsh-multichannel-story — Host half.
  *
- * Registers the bundled `multichannel-story` skill as a skill provider, so every
- * Session in the profile — DSH Desktop and the Web GUI alike — sees the skill in
- * its catalog without a manual copy under `~/.agents/skills/`. Typing
- * `/multichannel-story` in the composer (or asking for 网页 + 小红书 + 公众号 +
- * 抖音) loads it through the shipped skill machinery.
+ * Two jobs, both scoped to this plugin's lifetime:
  *
- * Deliberately inert on the Host side:
+ * 1. Registers the bundled `multichannel-story` skill as a skill provider, so every
+ *    Session in the profile — DSH Desktop and the Web GUI alike — sees the skill in
+ *    its catalog without a manual copy under `~/.agents/skills/`. Typing
+ *    `/multichannel-story` in the composer (or asking for 网页 + 小红书 + 公众号 +
+ *    抖音) loads it through the shipped skill machinery.
+ * 2. Serves the workbench's 作品 page when the composition carries a web server:
+ *    the works listing, the configurable 存放位置, and read-only files of the works
+ *    inside it (see works.js). Without a web server the panel degrades to a hint and
+ *    the skill keeps working.
+ *
+ * Deliberately narrow elsewhere:
  * - no `ctx.tools.register`, no prompt section, no event listener, so the
  *   Agent's tool list, system prompt and turn handling are untouched;
- * - no Host state, no config schema and no device API: the browser half adds
- *   only an optional sidebar entry, a main panel and a config card, all of
- *   which disappear when the bundle is disabled;
+ * - the only HTTP surface is `/multichannel-story/…`, which serves works that live
+ *   inside the user's configured 存放位置 and nothing else. Every request first
+ *   passes the host's own `connection.requestRejection()` fence (Host/Origin trust
+ *   plus browser authentication), then the plugin's same-origin check;
  * - the provider is registered with the bundled rank (600), below the user
  *   roots (project 100/200, user 400/500), so an existing hand-installed copy in
  *   `~/.agents/skills/multichannel-story` still wins instead of being shadowed.
@@ -25,14 +32,16 @@
  * @module dsh-multichannel-story
  */
 
-import { readFileSync, statSync } from 'node:fs'
-import { join } from 'node:path'
+import { createReadStream, readFileSync, statSync } from 'node:fs'
+import { extname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+
+import { createWorksStore, resolveWorkFile, scanWorks } from './works.js'
 
 /** Plugin identity for cordis rows / diagnostics. */
 export const name = 'dsh-multichannel-story'
 
-/** The skill registry is the only required service. */
+/** The skill registry is the only required service; the web server is optional. */
 export const inject = ['skills']
 
 /** Skill name and provider label (both are the skill's kebab-case id). */
@@ -47,6 +56,9 @@ export const BUNDLED_RANK = 600
 
 /** Directory holding the shipped SKILL.md, references/ and scripts/. */
 export const ASSET_DIR = fileURLToPath(new URL('./assets/multichannel-story/', import.meta.url))
+
+/** Prefix the browser addresses document-relatively (`multichannel-story/api/works`). */
+export const WORKS_BASE = `/${SKILL_NAME}`
 
 const SKILL_NAME_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/u
 
@@ -139,6 +151,283 @@ export function loadBundledSkill(directory) {
   }
 }
 
+// ---------------------------------------------------------------- 作品接口
+
+/** 预览作品文件需要的那几种类型；其余一律按二进制下发，不让浏览器猜。 */
+const MIME = {
+  '.html': 'text/html; charset=utf-8',
+  '.htm': 'text/html; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.mjs': 'text/javascript; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.gif': 'image/gif',
+  '.avif': 'image/avif',
+  '.mp4': 'video/mp4',
+  '.webm': 'video/webm',
+  '.mov': 'video/quicktime',
+  '.mp3': 'audio/mpeg',
+  '.wav': 'audio/wav',
+  '.m4a': 'audio/mp4',
+  '.pdf': 'application/pdf',
+  '.woff2': 'font/woff2',
+  '.txt': 'text/plain; charset=utf-8',
+  '.md': 'text/markdown; charset=utf-8',
+}
+
+const NO_STORE = { 'cache-control': 'no-store' }
+
+function sendJson(res, status, body) {
+  res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'x-content-type-options': 'nosniff', ...NO_STORE })
+  res.end(JSON.stringify(body))
+}
+
+function notFound(res) {
+  res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8', ...NO_STORE })
+  res.end('not found')
+}
+
+/**
+ * 同源围栏：请求带 Origin 时，它的 host 必须就是这次请求的 host。
+ * 本插件没有自己的鉴权（与宿主路由同一套信任模型），但不允许别的站点在浏览器里
+ * 借用户的登录态读作品清单或改存放位置。
+ */
+export function originAllowed(headers) {
+  const origin = headers?.origin
+  if (typeof origin !== 'string' || origin === '') return true
+  try {
+    return new URL(origin).host === headers?.host
+  } catch {
+    return false
+  }
+}
+
+/** 读一个 JSON 请求体（体积有上限，非 JSON 类型直接拒绝）。 */
+export function readJson(req, max = 16 * 1024) {
+  return new Promise((resolve, reject) => {
+    if (req.method !== 'POST') return reject(Object.assign(new Error('method'), { status: 405 }))
+    if (!/^application\/json\b/u.test(String(req.headers?.['content-type'] ?? ''))) {
+      return reject(Object.assign(new Error('type'), { status: 415 }))
+    }
+    let size = 0
+    let tooLarge = false
+    const chunks = []
+    req.on('data', (chunk) => {
+      if (tooLarge) return
+      size += chunk.length
+      // 超限不 destroy：销毁请求会连带把响应连接一起断掉，413 就送不到客户端了
+      // （实测客户端只会拿到 ECONNRESET）。这里丢弃后续分片，等 'end' 再回 413。
+      if (size > max) {
+        tooLarge = true
+        chunks.length = 0
+        return
+      }
+      chunks.push(chunk)
+    })
+    req.on('end', () => {
+      if (tooLarge) {
+        reject(Object.assign(new Error('too-large'), { status: 413 }))
+        return
+      }
+      try {
+        resolve(JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}'))
+      } catch {
+        reject(Object.assign(new Error('bad-json'), { status: 400 }))
+      }
+    })
+    req.on('error', reject)
+  })
+}
+
+/** 作品列表与存放位置的响应体：客户端只认这一份形状。 */
+function payload(info) {
+  const { items, total, truncated } = scanWorks(info.root)
+  return {
+    ...info,
+    // 每份作品带上自己的目录：客户端「在文件夹中打开」要用它，而不是每次都落到根目录。
+    items: items.map((work) => ({ ...work, folder: join(info.root, work.id) })),
+    total,
+    truncated,
+  }
+}
+
+function snapshot(store) {
+  const base = store.info()
+  if (!base.exists) {
+    // 打开作品页时有目录才算「有一个存放结果的地方」；建不出来就如实报 exists:false。
+    try {
+      store.ensure(base.root)
+    } catch {
+      // 权限/路径问题：下面按原样返回，界面自己提示
+    }
+  }
+  return payload(store.info())
+}
+
+function serveFile(req, res, file, size) {
+  const extension = extname(file).toLowerCase()
+  const headers = {
+    'content-type': MIME[extension] ?? 'application/octet-stream',
+    'x-content-type-options': 'nosniff',
+    // 视频要能拖动：声明支持区间请求，下面按 Range 回 206。
+    'accept-ranges': 'bytes',
+    ...NO_STORE,
+  }
+  // 作品页面和图片是本插件发的、却和宿主同源：不带 sandbox 的 HTML/SVG 在新标签页里
+  // 能带着用户会话调宿主接口。这里补一层文档级 sandbox（顶层文档同样生效），
+  // 与 iframe 上的 sandbox 属性一致——两条打开路径都被隔离。
+  if (extension === '.html' || extension === '.htm') {
+    headers['content-security-policy'] = 'sandbox allow-scripts allow-popups allow-forms'
+  } else if (extension === '.svg') {
+    headers['content-security-policy'] = "script-src 'none'"
+  }
+
+  const range = req.method === 'GET' ? parseRange(req.headers?.range, size) : null
+  if (range === null) {
+    res.writeHead(200, { ...headers, 'content-length': String(size) })
+    if (req.method === 'HEAD') {
+      res.end()
+      return
+    }
+    createReadStream(file)
+      .on('error', () => {
+        try {
+          res.destroy()
+        } catch {
+          // 已经断开
+        }
+      })
+      .pipe(res)
+    return
+  }
+
+  res.writeHead(206, {
+    ...headers,
+    'content-length': String(range.end - range.start + 1),
+    'content-range': `bytes ${range.start}-${range.end}/${size}`,
+  })
+  createReadStream(file, { start: range.start, end: range.end })
+    .on('error', () => {
+      try {
+        res.destroy()
+      } catch {
+        // 已经断开
+      }
+    })
+    .pipe(res)
+}
+
+/**
+ * 解析单段 `Range: bytes=…`。多段、非法、越界都返回 null（回 200 全量）——
+ * 作品预览只需要「跳到某个位置」，多段响应要 multipart/byteranges，这里不做：
+ * 只回第一段会让客户端拿到与请求不符的 206，不如老实回全量。
+ * @param {string | undefined} header Range 头
+ * @param {number} size 文件大小
+ * @returns {{ start: number, end: number } | null}
+ */
+export function parseRange(header, size) {
+  if (typeof header !== 'string' || !/^bytes=/u.test(header)) return null
+  if (!Number.isFinite(size) || size <= 0) return null
+  const spec = header.slice('bytes='.length).trim()
+  if (spec.includes(',')) return null
+  const match = /^(\d*)-(\d*)$/u.exec(spec)
+  if (match === null) return null
+  const [, rawStart = '', rawEnd = ''] = match
+  if (rawStart === '' && rawEnd === '') return null
+  if (rawStart === '') {
+    // `bytes=-500`：最后 500 字节
+    const suffix = Number(rawEnd)
+    if (!Number.isFinite(suffix) || suffix <= 0) return null
+    return { start: Math.max(0, size - suffix), end: size - 1 }
+  }
+  const start = Number(rawStart)
+  const end = rawEnd === '' ? size - 1 : Math.min(Number(rawEnd), size - 1)
+  if (!Number.isFinite(start) || !Number.isFinite(end) || start > end || start >= size) return null
+  return { start, end }
+}
+
+/**
+ * 生成 `/multichannel-story` 前缀路由。与 webServer 解耦，测试可以直接调用。
+ * @param {{ store: object }} options 作品配置存取口
+ * @param {{ store: object, requestRejection?: (req: object) => number | undefined }} options
+ *   `requestRejection` 是宿主 connection 服务的准入结果（401/403/undefined）；
+ *   没有它时退回本插件自己的同源围栏（见 `originAllowed`）。
+ * @returns {(req: object, res: object) => Promise<void>}
+ */
+export function createWorksRouter({ store, requestRejection }) {
+  return async function handle(req, res) {
+    // 宿主自己的 Host/Origin 围栏 + 浏览器认证。这一步同时挡住 DNS rebinding
+    // （那种场景下 Origin 与 Host 会一起变成攻击者的域名，只比这两者没用）。
+    const rejection = typeof requestRejection === 'function' ? requestRejection(req) : undefined
+    if (rejection !== undefined) {
+      return sendJson(res, rejection, { error: rejection === 401 ? 'unauthorized' : 'forbidden' })
+    }
+    if (!originAllowed(req.headers)) {
+      return sendJson(res, 403, { error: 'origin' })
+    }
+    const url = new URL(String(req.url ?? '/'), 'http://localhost')
+    let rest
+    try {
+      rest = decodeURIComponent(url.pathname.slice(WORKS_BASE.length)) || '/'
+    } catch {
+      return notFound(res)
+    }
+
+    if (rest === '/api/works' || rest === '/api/root' || rest === '/api/root/reset') {
+      if (rest === '/api/works') {
+        if (req.method !== 'GET') return sendJson(res, 405, { error: 'method' })
+        return sendJson(res, 200, snapshot(store))
+      }
+      try {
+        const body = await readJson(req)
+        const info = rest === '/api/root' ? store.saveRoot(body?.path) : store.resetRoot()
+        return sendJson(res, 200, payload(info))
+      } catch (error) {
+        const status = typeof error?.status === 'number' ? error.status : 500
+        return sendJson(res, status, { error: String(error?.code ?? error?.message ?? 'failed') })
+      }
+    }
+
+    if (req.method !== 'GET' && req.method !== 'HEAD') return notFound(res)
+    const match = /^\/works\/([^/]+)\/(.+)$/u.exec(rest)
+    if (match === null) return notFound(res)
+    const resolved = resolveWorkFile(store.resolveRoot(), match[1], match[2])
+    return resolved === null ? notFound(res) : serveFile(req, res, resolved.file, resolved.size)
+  }
+}
+
+/**
+ * 把「存放位置」写进技能正文：手动 `/multichannel-story` 调用时，技能也知道产物该放哪，
+ * 而不是只能靠工作台按钮写进草稿的那一句。每次 get 时现读配置，所以改了设置不用重启。
+ * @param {object} definition 技能定义
+ * @param {string | undefined} root 当前存放位置（绝对路径）
+ */
+export function withWorksRoot(definition, root) {
+  if (typeof root !== 'string' || root === '') return definition
+  const note = [
+    '',
+    '## 存放位置（插件配置）',
+    '',
+    `这台机器的内容工作台把产物存放在 \`${root}\`：指令里没另给位置时，把本次的项目目录建在这里（一个作品一个子目录）；指令里给了别的目录就以指令为准。这个值来自插件设置（内容工作台 → 设置 → 存放位置），改了以界面为准。`,
+    '',
+  ].join('\n')
+  return { ...definition, content: `${definition.content}${note}` }
+}
+
+/** 当前存放位置：配置读不出来就不注入，绝不编一个路径。 */
+function currentWorksRoot() {
+  try {
+    return createWorksStore().resolveRoot()
+  } catch {
+    return undefined
+  }
+}
+
 /**
  * Register the bundled skill provider for this plugin's lifetime.
  * @param {import('@deepseek-ai/cordis').Context} ctx - Context carrying the skill registry.
@@ -157,11 +446,38 @@ export function apply(ctx) {
     () => ctx.skills.registerProvider(() => ({
       name: SKILL_NAME,
       list: () => Promise.resolve([candidate]),
-      get: () => Promise.resolve(definition),
+      get: () => Promise.resolve(withWorksRoot(definition, currentWorksRoot())),
     })),
     'dsh-multichannel-story: skill provider',
   )
+
+  // 作品接口是可选能力：没有 webServer（headless、纯 CLI）时技能照常可用，
+  // 只是工作台里没有作品页，所以放在子注入里，缺席也不影响插件加载。
+  ctx.inject?.(['webServer'], (scope) => {
+    const server = scope?.webServer ?? scope?.get?.('webServer')
+    if (server === undefined || typeof server.register !== 'function') return
+    const store = createWorksStore()
+    // 每次请求现取 connection：它承载宿主的 Host/Origin 围栏与浏览器认证
+    // （`requestRejection()` 同步返回 401/403/undefined，与 open-in-app 同一套）。
+    // 没有这个服务（极少见）时退回插件自己的同源围栏，文件照样只读。
+    const requestRejection = (req) => {
+      try {
+        const connection = scope?.get?.('connection') ?? ctx.get?.('connection')
+        return typeof connection?.requestRejection === 'function' ? connection.requestRejection(req) : undefined
+      } catch {
+        // 取不到服务就按「没有围栏」处理：这跟装在有 connection 的宿主上的行为一致，
+        // 不会因为一次内部异常把整页锁死。
+        return undefined
+      }
+    }
+    const router = createWorksRouter({ store, requestRejection })
+    const register = () => server.register({ kind: 'prefix', path: WORKS_BASE, handler: router })
+    const label = 'dsh-multichannel-story: works routes'
+    // 子注入作用域自己有 effect 时优先用它：路由随作用域销毁，而不是随整个插件。
+    if (scope !== undefined && typeof scope.effect === 'function') scope.effect(register, label)
+    else ctx.effect(register, label)
+  })
 }
 
-/** Test seam: parsing and asset loading without a live Context. */
+/** Test seam: parsing, asset loading and the works router without a live Context. */
 export const __internals = { splitFrontmatter, frontmatterField, loadBundledSkill }

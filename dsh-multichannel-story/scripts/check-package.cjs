@@ -30,9 +30,14 @@ check('engines.node', typeof manifest.engines?.node === 'string', manifest.engin
 check('engines.dsh', typeof manifest.engines?.dsh === 'string', manifest.engines?.dsh)
 check('exports icon', manifest.exports?.['./icon'] === './icon.svg')
 check('exports locale glob', manifest.exports?.['./locale/*.json'] === './locale/*.json')
-for (const file of ['index.js', 'client.js', 'cordis.patch.yml', 'assets', 'docs', 'scripts', 'test', 'README.md', 'INSTALL.md', 'LICENSE']) {
+for (const file of ['index.js', 'client.js', 'works.js', 'cordis.patch.yml', 'assets', 'docs', 'scripts', 'test', 'README.md', 'INSTALL.md', 'LICENSE']) {
   check(`files[] lists ${file}`, (manifest.files ?? []).includes(file))
 }
+// files[] 漏掉运行时模块时，打包产物会少文件、插件加载直接 ERR_MODULE_NOT_FOUND。
+// 这里按 index.js 的顶层相对 import 兜底：新加的本地模块必须同时进 files[]。
+const localImports = [...read('index.js').matchAll(/from\s+'\.\/([\w.-]+\.js)'/gu)].map((match) => match[1])
+const uncoveredImports = localImports.filter((name) => !(manifest.files ?? []).includes(name))
+check('files[] covers index.js imports', uncoveredImports.length === 0, uncoveredImports.join(', '))
 // files[] 里列了但磁盘上不存在的条目，会让 npm pack / 安装后少文件。
 const missingEntries = (manifest.files ?? [])
   .filter((entry) => !entry.includes('*'))

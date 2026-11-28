@@ -1,24 +1,34 @@
 /**
  * dsh-multichannel-story 单元测试：不启动 DSH，用最小假 Context 验证
- * frontmatter 解析、provider 注册、资源副本与清单是否可用。
+ * frontmatter 解析、provider 注册、作品路由、资源副本与清单是否可用。
  */
 import assert from 'node:assert/strict'
 import assetHash from '../scripts/asset-hash.cjs'
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
+import { Writable } from 'node:stream'
 import test from 'node:test'
 
 import {
   ASSET_DIR,
   BUNDLED_RANK,
   SKILL_NAME,
+  WORKS_BASE,
   __internals,
   apply,
+  createWorksRouter,
   loadBundledSkill,
+  originAllowed,
+  parseRange,
+  withWorksRoot,
 } from '../index.js'
+import { createWorksStore, defaultWorksRoot } from '../works.js'
 
 const { frontmatterField, splitFrontmatter } = __internals
+
+/** 插件包根目录（ASSET_DIR 是 `<pkg>/assets/multichannel-story/`）。 */
+const PLUGIN_DIR = resolve(ASSET_DIR, '..', '..')
 
 /** 建一个用完就删的临时目录。 */
 function tempDir(t, prefix) {
@@ -27,12 +37,32 @@ function tempDir(t, prefix) {
   return dir
 }
 
-function fakeContext() {
+const put = (file, content = '') => {
+  mkdirSync(dirname(file), { recursive: true })
+  writeFileSync(file, content, 'utf8')
+}
+
+function fakeContext(options = {}) {
   const providers = []
   const effects = []
+  const routes = []
+  const injected = []
+  const scope = {
+    effect(fn, label) {
+      effects.push(label)
+      const disposer = fn()
+      return typeof disposer === 'function' ? disposer : () => {}
+    },
+    webServer: options.webServer,
+    // 插件里用 ctx.get('connection') 现取（不放进 inject），这里模拟同一个入口。
+    get: (name) => (name === 'connection' ? options.connection : undefined),
+  }
   return {
     providers,
     effects,
+    routes,
+    injected,
+    scope,
     ctx: {
       skills: {
         registerProvider(create) {
@@ -44,8 +74,64 @@ function fakeContext() {
         effects.push(label)
         return fn()
       },
+      // Cordis 只在依赖可用时调用回调；没有 webServer 时这里同样不调用。
+      inject(services, callback) {
+        injected.push(services.join(','))
+        if (options.webServer === undefined) return () => {}
+        callback(scope)
+        return () => {}
+      },
     },
   }
+}
+
+/** 收集状态的假响应：既是 Writable（文件流能 pipe 进来），又记下状态码与头。 */
+function fakeRes() {
+  const chunks = []
+  const res = new Writable({
+    write(chunk, _encoding, callback) {
+      chunks.push(Buffer.from(chunk))
+      callback()
+    },
+  })
+  res.status = 0
+  res.headers = {}
+  res.writeHead = (status, headers) => {
+    res.status = status
+    res.headers = headers ?? {}
+    return res
+  }
+  res.text = () => Buffer.concat(chunks).toString('utf8')
+  res.json = () => JSON.parse(res.text())
+  return res
+}
+
+/** 假响应写完后才会 flush：文件是流式 pipe 进来的，断言前要等它结束。 */
+const finished = (res) => new Promise((resolve) => res.on('finish', resolve))
+
+/** 假请求：注册监听后，在微任务里把 body 与 end 推给监听者。 */
+function fakeReq({ method = 'GET', url = '/', headers = {}, body } = {}) {
+  const handlers = {}
+  let scheduled = false
+  const req = {
+    method,
+    url,
+    headers,
+    on(event, handler) {
+      handlers[event] = [...(handlers[event] ?? []), handler]
+      if (!scheduled) {
+        scheduled = true
+        queueMicrotask(() => {
+          const chunk = Buffer.from(body ?? '')
+          if (chunk.length > 0) for (const listener of handlers.data ?? []) listener(chunk)
+          for (const listener of handlers.end ?? []) listener()
+        })
+      }
+      return req
+    },
+    destroy() {},
+  }
+  return req
 }
 
 test('splitFrontmatter 去掉 frontmatter，保留正文', () => {
@@ -164,4 +250,334 @@ test('资源副本与 MANIFEST.json 完全一致', () => {
   walk(root)
   assert.deepEqual(Object.keys(actual).sort(), names, '清单必须覆盖全部副本文件')
   for (const name of names) assert.equal(actual[name], recorded[name], `${name} 被手改过，重跑 sync-assets.mjs`)
+})
+
+// ---------------------------------------------------------------- 作品路由
+
+/** 一套隔离的作品路由：默认位置在临时家目录里，配置写到临时 DSH_HOME。 */
+function routerFixture(t) {
+  const home = tempDir(t, 'mcs-home-')
+  const dshHome = tempDir(t, 'mcs-dsh-')
+  const store = createWorksStore({ dshHome, home })
+  return { home, dshHome, store, root: store.info().root, router: createWorksRouter({ store }) }
+}
+
+test('webServer 可用时注册作品前缀路由；不可用时只提供技能', () => {
+  const withServer = fakeContext({ webServer: { register: (route) => { withServer.routes.push(route); return () => {} } } })
+  apply(withServer.ctx)
+  assert.deepEqual(withServer.injected, ['webServer'], '作品接口走可选子注入')
+  assert.equal(withServer.routes.length, 1)
+  assert.equal(withServer.routes[0].kind, 'prefix')
+  assert.equal(withServer.routes[0].path, WORKS_BASE)
+  assert.equal(typeof withServer.routes[0].handler, 'function')
+  assert.deepEqual(withServer.effects, ['dsh-multichannel-story: skill provider', 'dsh-multichannel-story: works routes'])
+  assert.equal(withServer.providers.length, 1, '技能照旧注册')
+
+  const without = fakeContext()
+  apply(without.ctx)
+  assert.deepEqual(without.effects, ['dsh-multichannel-story: skill provider'], '没有 webServer 时不注册路由')
+  assert.deepEqual(without.injected, ['webServer'])
+  assert.equal(without.providers.length, 1)
+})
+
+test('技能正文带上当前存放位置：手动 /multichannel-story 也知道产物放哪', async (t) => {
+  const home = tempDir(t, 'mcs-home-')
+  const dshHome = tempDir(t, 'mcs-dsh-')
+  const previous = process.env.DSH_HOME
+  process.env.DSH_HOME = dshHome
+  try {
+    const { ctx, providers } = fakeContext()
+    apply(ctx)
+    const provider = providers[0]
+    const [candidate] = await provider.list()
+    const loaded = await provider.get(candidate)
+    assert.ok(loaded.content.includes(defaultWorksRoot()), '正文要写到默认存放位置')
+    assert.ok(loaded.content.includes('存放位置（插件配置）'), '要有一节说明它从哪来')
+    assert.ok(!loaded.content.includes('{root}'))
+
+    // 改了设置以后，下一次 get 就是新位置（不用重启插件）
+    const custom = join(home, 'Documents', '我的作品')
+    createWorksStore({ dshHome, home }).saveRoot(custom)
+    const again = await provider.get(candidate)
+    assert.ok(again.content.includes(custom), '新位置要立刻生效')
+
+    // 空值不注入：宁可不说，也不编一个路径
+    assert.equal(withWorksRoot({ content: 'x' }, undefined).content, 'x')
+    assert.equal(withWorksRoot({ content: 'x' }, '').content, 'x')
+  } finally {
+    if (previous === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = previous
+  }
+})
+
+test('apply 把宿主 connection 的准入接到作品路由上', async (t) => {
+  const routes = []
+  const fake = fakeContext({
+    webServer: { register: (route) => { routes.push(route); return () => {} } },
+    connection: { requestRejection: () => 401 },
+  })
+  apply(fake.ctx)
+  assert.equal(routes.length, 1)
+  const res = fakeRes()
+  await routes[0].handler(fakeReq({ url: `${WORKS_BASE}/api/works`, headers: { host: '127.0.0.1:1' } }), res)
+  assert.equal(res.status, 401, '宿主说有会话才能读，就必须挡住')
+  assert.equal(res.json().error, 'unauthorized')
+})
+
+test('作品路由：列作品，顺手把默认存放位置建好', async (t) => {
+  const { router, root } = routerFixture(t)
+  assert.equal(existsSync(root), false, '还没打开作品页时不该有目录')
+  const res = fakeRes()
+  await router(fakeReq({ url: `${WORKS_BASE}/api/works`, headers: { host: '127.0.0.1:1234' } }), res)
+  assert.equal(res.status, 200)
+  assert.equal(res.headers['content-type'], 'application/json; charset=utf-8')
+  assert.equal(res.headers['cache-control'], 'no-store')
+  const body = res.json()
+  assert.equal(body.root, root)
+  assert.equal(body.exists, true)
+  assert.equal(body.defaultRoot, root)
+  assert.equal(body.custom, false)
+  assert.deepEqual(body.items, [])
+  assert.equal(existsSync(root), true, '打开作品页就有一个存放结果的地方')
+})
+
+test('作品路由：改存放位置会建目录、落盘，并返回新位置的列表', async (t) => {
+  const { router, home, dshHome } = routerFixture(t)
+  const target = join(home, 'Documents', '我的作品')
+  const res = fakeRes()
+  await router(fakeReq({
+    method: 'POST',
+    url: `${WORKS_BASE}/api/root`,
+    headers: { host: '127.0.0.1:1', 'content-type': 'application/json' },
+    body: JSON.stringify({ path: target }),
+  }), res)
+  assert.equal(res.status, 200)
+  const body = res.json()
+  assert.equal(body.root, target)
+  assert.equal(body.custom, true)
+  assert.equal(existsSync(target), true)
+  // 新实例（等价于重启）读到同一个值
+  assert.equal(createWorksStore({ dshHome, home }).info().root, target)
+
+  // 列表里的作品带上自己的目录：客户端「在文件夹中打开」要用它。
+  put(join(target, '2026-11-27-一条', 'index.html'), '<html></html>')
+  const listed = fakeRes()
+  await router(fakeReq({ url: `${WORKS_BASE}/api/works`, headers: { host: '127.0.0.1:1' } }), listed)
+  const first = listed.json().items[0]
+  assert.equal(first.id, '2026-11-27-一条')
+  assert.equal(first.folder, join(target, '2026-11-27-一条'))
+
+  const reset = fakeRes()
+  await router(fakeReq({
+    method: 'POST',
+    url: `${WORKS_BASE}/api/root/reset`,
+    headers: { host: '127.0.0.1:1', 'content-type': 'application/json' },
+    body: '{}',
+  }), reset)
+  assert.equal(reset.status, 200)
+  assert.equal(reset.json().root, createWorksStore({ dshHome, home }).info().defaultRoot)
+})
+
+test('作品路由：坏输入给 4xx，跨站请求与错误方法一律拒绝', async (t) => {
+  const { router, home } = routerFixture(t)
+  const file = join(home, 'note.txt')
+  put(file, 'x')
+
+  const bad = fakeRes()
+  await router(fakeReq({
+    method: 'POST',
+    url: `${WORKS_BASE}/api/root`,
+    headers: { host: '127.0.0.1:1', 'content-type': 'application/json' },
+    body: JSON.stringify({ path: file }),
+  }), bad)
+  assert.equal(bad.status, 400)
+  assert.equal(bad.json().error, 'is-file')
+
+  const empty = fakeRes()
+  await router(fakeReq({
+    method: 'POST',
+    url: `${WORKS_BASE}/api/root`,
+    headers: { host: '127.0.0.1:1', 'content-type': 'application/json' },
+    body: JSON.stringify({}),
+  }), empty)
+  assert.equal(empty.status, 400)
+  assert.equal(empty.json().error, 'empty')
+
+  const crossSite = fakeRes()
+  await router(fakeReq({
+    method: 'POST',
+    url: `${WORKS_BASE}/api/root`,
+    headers: { host: '127.0.0.1:1', origin: 'https://evil.example', 'content-type': 'application/json' },
+    body: JSON.stringify({ path: join(home, 'x') }),
+  }), crossSite)
+  assert.equal(crossSite.status, 403, '别的站点不能借浏览器改存放位置')
+
+  const wrongMethod = fakeRes()
+  await router(fakeReq({ method: 'PUT', url: `${WORKS_BASE}/api/works`, headers: { host: '127.0.0.1:1' } }), wrongMethod)
+  assert.equal(wrongMethod.status, 405)
+
+  const wrongType = fakeRes()
+  await router(fakeReq({
+    method: 'POST',
+    url: `${WORKS_BASE}/api/root`,
+    headers: { host: '127.0.0.1:1', 'content-type': 'text/plain' },
+    body: 'hello',
+  }), wrongType)
+  assert.equal(wrongType.status, 415)
+
+  const brokenJson = fakeRes()
+  await router(fakeReq({
+    method: 'POST',
+    url: `${WORKS_BASE}/api/root`,
+    headers: { host: '127.0.0.1:1', 'content-type': 'application/json' },
+    body: '{',
+  }), brokenJson)
+  assert.equal(brokenJson.status, 400)
+  assert.equal(brokenJson.json().error, 'bad-json')
+})
+
+test('作品路由：只服务作品目录里的文件，越界一律 404', async (t) => {
+  const { router, root } = routerFixture(t)
+  put(join(root, 'proj', 'index.html'), '<html>ok</html>')
+  put(join(root, 'secret.txt'), 'top secret')
+
+  const hit = fakeRes()
+  const hitDone = finished(hit)
+  await router(fakeReq({ url: `${WORKS_BASE}/works/proj/index.html`, headers: { host: '127.0.0.1:1' } }), hit)
+  await hitDone
+  assert.equal(hit.status, 200)
+  assert.equal(hit.headers['content-type'], 'text/html; charset=utf-8')
+  assert.equal(hit.headers['x-content-type-options'], 'nosniff')
+  assert.equal(hit.text(), '<html>ok</html>')
+
+  const decodedChinese = fakeRes()
+  const chineseDone = finished(decodedChinese)
+  put(join(root, 'proj', '长文.html'), 'x')
+  await router(fakeReq({ url: `${WORKS_BASE}/works/proj/${encodeURIComponent('长文.html')}`, headers: { host: '127.0.0.1:1' } }), decodedChinese)
+  await chineseDone
+  assert.equal(decodedChinese.status, 200, '中文文件名按 URL 编码解析')
+
+  for (const url of [
+    `${WORKS_BASE}/works/proj/%2e%2e/secret.txt`,
+    `${WORKS_BASE}/works/proj/..%2Fsecret.txt`,
+    `${WORKS_BASE}/works/proj/../secret.txt`,
+    `${WORKS_BASE}/works/..%2F/secret.txt`,
+    `${WORKS_BASE}/works/proj/missing.html`,
+    `${WORKS_BASE}/works/`,
+    `${WORKS_BASE}/whatever`,
+  ]) {
+    const res = fakeRes()
+    await router(fakeReq({ url, headers: { host: '127.0.0.1:1' } }), res)
+    assert.equal(res.status, 404, `应拒绝：${url}`)
+  }
+})
+
+test('作品路由：HEAD 只回头不回 body', async (t) => {
+  const { router, root } = routerFixture(t)
+  put(join(root, 'proj', 'index.html'), '<html>ok</html>')
+  const res = fakeRes()
+  await router(fakeReq({ method: 'HEAD', url: `${WORKS_BASE}/works/proj/index.html`, headers: { host: '127.0.0.1:1' } }), res)
+  assert.equal(res.status, 200)
+  assert.equal(res.headers['content-length'], '15')
+  assert.equal(res.text(), '')
+})
+
+test('作品路由：HTML 带 sandbox CSP，SVG 禁脚本（同源新标签页也拿不到宿主身份）', async (t) => {
+  const { router, root } = routerFixture(t)
+  put(join(root, 'proj', 'index.html'), '<html>ok</html>')
+  put(join(root, 'proj', 'logo.svg'), '<svg xmlns="http://www.w3.org/2000/svg"></svg>')
+
+  const html = fakeRes()
+  const htmlDone = finished(html)
+  await router(fakeReq({ url: `${WORKS_BASE}/works/proj/index.html`, headers: { host: '127.0.0.1:1' } }), html)
+  await htmlDone
+  assert.equal(html.status, 200)
+  assert.equal(html.headers['content-security-policy'], 'sandbox allow-scripts allow-popups allow-forms')
+
+  const svg = fakeRes()
+  const svgDone = finished(svg)
+  await router(fakeReq({ url: `${WORKS_BASE}/works/proj/logo.svg`, headers: { host: '127.0.0.1:1' } }), svg)
+  await svgDone
+  assert.equal(svg.headers['content-security-policy'], "script-src 'none'")
+  assert.equal(html.headers['accept-ranges'], 'bytes')
+})
+
+test('作品路由：支持单段 Range，视频能拖动', async (t) => {
+  const { router, root } = routerFixture(t)
+  put(join(root, 'proj', 'clip.mp4'), '0123456789')
+  const res = fakeRes()
+  const done = finished(res)
+  await router(fakeReq({
+    url: `${WORKS_BASE}/works/proj/clip.mp4`,
+    headers: { host: '127.0.0.1:1', range: 'bytes=2-5' },
+  }), res)
+  await done
+  assert.equal(res.status, 206)
+  assert.equal(res.headers['content-range'], 'bytes 2-5/10')
+  assert.equal(res.headers['content-length'], '4')
+  assert.equal(res.headers['accept-ranges'], 'bytes')
+  assert.equal(res.text(), '2345')
+})
+
+test('作品路由：宿主 connection 的准入结果直接生效（401/403），没有围栏时照常放行', async (t) => {
+  const { store, root } = routerFixture(t)
+  put(join(root, 'proj', 'index.html'), '<html>ok</html>')
+  const guarded = (rejection) => createWorksRouter({ store, requestRejection: () => rejection })
+
+  const unauthorized = fakeRes()
+  await guarded(401)(fakeReq({ url: `${WORKS_BASE}/api/works`, headers: { host: '127.0.0.1:1' } }), unauthorized)
+  assert.equal(unauthorized.status, 401)
+  assert.equal(unauthorized.json().error, 'unauthorized')
+
+  const forbidden = fakeRes()
+  await guarded(403)(fakeReq({ url: `${WORKS_BASE}/works/proj/index.html`, headers: { host: '127.0.0.1:1' } }), forbidden)
+  assert.equal(forbidden.status, 403, '文件路由也要先过准入')
+  assert.equal(forbidden.json().error, 'forbidden')
+
+  const open = fakeRes()
+  await guarded(undefined)(fakeReq({ url: `${WORKS_BASE}/api/works`, headers: { host: '127.0.0.1:1' } }), open)
+  assert.equal(open.status, 200, '没有拒绝就照常服务')
+})
+
+test('作品路由：请求体超限回 413，而不是把连接掐断', async (t) => {
+  const { router } = routerFixture(t)
+  const res = fakeRes()
+  await router(fakeReq({
+    method: 'POST',
+    url: `${WORKS_BASE}/api/root`,
+    headers: { host: '127.0.0.1:1', 'content-type': 'application/json' },
+    body: JSON.stringify({ path: 'x'.repeat(20 * 1024) }),
+  }), res)
+  assert.equal(res.status, 413)
+  assert.equal(res.json().error, 'too-large')
+})
+
+test('parseRange：首段/后缀/越界/非法', () => {
+  assert.deepEqual(parseRange('bytes=0-3', 10), { start: 0, end: 3 })
+  assert.deepEqual(parseRange('bytes=5-', 10), { start: 5, end: 9 })
+  assert.deepEqual(parseRange('bytes=-3', 10), { start: 7, end: 9 })
+  assert.deepEqual(parseRange('bytes=-100', 10), { start: 0, end: 9 })
+  assert.deepEqual(parseRange('bytes=0-999', 10), { start: 0, end: 9 })
+  assert.equal(parseRange('bytes=0-1,5-6', 10), null, '多段不支持：回 200 全量，别只回一段')
+  assert.equal(parseRange(undefined, 10), null)
+  assert.equal(parseRange('items=0-1', 10), null)
+  assert.equal(parseRange('bytes=abc', 10), null)
+  assert.equal(parseRange('bytes=9-3', 10), null)
+  assert.equal(parseRange('bytes=10-', 10), null)
+  assert.equal(parseRange('bytes=0-3', 0), null)
+})
+
+test('客户端路由前缀与 Host 的 WORKS_BASE 一致', () => {
+  const client = readFileSync(join(PLUGIN_DIR, 'client.js'), 'utf8')
+  const match = /const PANEL_ID = '([^']+)'/u.exec(client)
+  assert.ok(match !== null, 'client.js 应有 PANEL_ID')
+  assert.equal(WORKS_BASE, `/${match[1]}`, '两处前缀必须一致，否则作品接口整条 404')
+})
+
+test('同源围栏：带 Origin 时必须与 Host 一致', () => {
+  assert.equal(originAllowed({}), true)
+  assert.equal(originAllowed({ host: '127.0.0.1:1', origin: 'http://127.0.0.1:1' }), true)
+  assert.equal(originAllowed({ host: '127.0.0.1:1', origin: 'http://127.0.0.1:2' }), false)
+  assert.equal(originAllowed({ host: '127.0.0.1:1', origin: 'null' }), false)
+  assert.equal(originAllowed({ host: '127.0.0.1:1', origin: 'not a url' }), false)
 })

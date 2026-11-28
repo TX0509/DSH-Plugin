@@ -6,7 +6,8 @@
 //
 // 三件事：
 //   1. 左侧边栏全局面板区（sidebar.panellist）加一个可选入口；
-//   2. 主区域是插件自己的工作台：开始（产物预设 + 一键开始）/ 设置；
+//   2. 主区域是插件自己的工作台，三个页签：开始（产物预设 + 一键开始）/ 作品（读存放位置）/
+//      设置（入口开关 + 存放位置）；作品数据走 `/multichannel-story/api/works`；
 //   3. 设置 → 插件 → 本插件详情页放同一份入口开关，入口关掉后仍能重新打开。
 //
 // 侧栏入口显示与否是纯 UI 偏好（localStorage 一个布尔值），不含个人信息。
@@ -45,6 +46,7 @@ window.__ModuleLoader__.load({
       title: { zh: '内容工作台', en: 'Content Workbench' },
       tabsLabel: { zh: '工作台视图', en: 'Workbench views' },
       tabStart: { zh: '开始', en: 'Start' },
+      tabWorks: { zh: '作品', en: 'Works' },
       tabSettings: { zh: '设置', en: 'Settings' },
 
       pickTitle: { zh: '这次要做什么', en: 'What this run produces' },
@@ -79,6 +81,72 @@ window.__ModuleLoader__.load({
       configNote: { zh: '这个开关只影响界面入口，不影响 multichannel-story 技能；技能始终可用。', en: 'This only controls the UI entry; the multichannel-story skill stays available either way.' },
       startFailed: { zh: '打开新会话失败：', en: 'Could not open a new Session: ' },
       retry: { zh: '重试', en: 'Retry' },
+
+      // ---- 作品页：存放位置下的每个项目目录就是一份作品，不用登记 ----
+      worksTitle: { zh: '我的作品', en: 'My works' },
+      worksCount: { zh: '{n} 份作品', en: '{n} works' },
+      worksRefresh: { zh: '刷新', en: 'Refresh' },
+      worksLoading: { zh: '正在读取作品…', en: 'Loading works…' },
+      revealFailed: { zh: '没能在文件管理器里打开这个位置，可以直接复制上面的路径。', en: 'Could not open that location in the file manager; copy the path above instead.' },
+      worksOpenFolder: { zh: '在文件夹中打开', en: 'Show folder' },
+      worksEmptyTitle: { zh: '还没有作品', en: 'No works yet' },
+      worksEmptyBody: {
+        zh: '做完一条内容，它的项目目录会出现在这里——作品就是存放位置下的一个目录，不用登记。',
+        en: 'Finish a piece and its project folder appears here. A work is just a folder under the storage location — nothing to register.',
+      },
+      worksEmptyFolder: { zh: '这个位置还读不到目录：确认它在设置里存在，或重新保存一次存放位置。', en: 'This location cannot be read yet: check it in Settings, or save the storage location again.' },
+      worksGoStart: { zh: '去做一条', en: 'Start one' },
+      worksError: { zh: '读不到作品列表：', en: 'Could not read the works list: ' },
+      worksUnsupported: {
+        zh: '这个宿主没提供作品接口（没有 Web 服务），作品页不可用；技能与开始页照常可用。',
+        en: 'This host exposes no works endpoint (no web service), so the works page is unavailable. The skill and the Start tab still work.',
+      },
+      // 宿主的准入拦下了页面自己的请求：多半是刚重启 / 会话过期，刷新一次就好。
+      worksUnauthorized: {
+        zh: '页面没有宿主会话（可能刚重启或登录已过期）：刷新页面后重试。',
+        en: 'This page has no host session (just restarted, or signed out): reload the page and try again.',
+      },
+      worksBack: { zh: '返回作品', en: 'Back to works' },
+      worksFiles: { zh: '文件', en: 'Files' },
+      worksPreviewHint: { zh: '预览只是看一眼，打开原文件请用下面的文件列表。', en: 'The preview is a quick look; use the file list for the original files.' },
+      worksNoPreview: { zh: '这种文件不在页内预览，从下面的文件列表打开。', en: 'This file type is not previewed in the panel; open it from the list below.' },
+      worksTruncated: { zh: '只列出最新的 {n} 份，更早的请到存放位置里翻。', en: 'Only the newest {n} are listed; earlier ones are still in the storage location.' },
+      kindPage: { zh: '网页', en: 'Page' },
+      kindVideo: { zh: '视频', en: 'Video' },
+      kindFiles: { zh: '文件', en: 'Files' },
+      metaCards: { zh: '卡片 {n} 张', en: '{n} cards' },
+      metaCovers: { zh: '封面 {n} 张', en: '{n} covers' },
+      timeNow: { zh: '刚刚', en: 'just now' },
+      timeMinutes: { zh: '{n} 分钟前', en: '{n} min ago' },
+      timeHours: { zh: '{n} 小时前', en: '{n} h ago' },
+      timeDays: { zh: '{n} 天前', en: '{n} d ago' },
+
+      // ---- 设置：存放位置 ----
+      locationTitle: { zh: '存放位置', en: 'Storage location' },
+      locationLabel: { zh: '作品默认存放目录', en: 'Default works folder' },
+      locationHint: {
+        zh: '技能会把每次的产物放进这个目录下的一个项目目录里，作品页读的就是它。改完立即生效，不用重启；支持 ~ 与正斜杠。',
+        en: 'The skill writes each run into its own project folder under this path, and the works page reads it. Changes apply immediately, no restart; ~ and forward slashes are accepted.',
+      },
+      locationDefault: { zh: '默认：', en: 'Default: ' },
+      locationSave: { zh: '保存', en: 'Save' },
+      locationSaving: { zh: '正在保存…', en: 'Saving…' },
+      locationReset: { zh: '恢复默认', en: 'Use default' },
+      locationSaved: { zh: '已保存，作品页已经指向新位置。', en: 'Saved. The works page now points there.' },
+      locationError: { zh: '保存失败：', en: 'Could not save: ' },
+      locationErrors: {
+        empty: { zh: '请填一个目录路径。', en: 'Enter a folder path.' },
+        'is-root': { zh: '不能用磁盘根目录，请选一个子目录。', en: 'A drive root is not a works folder; pick a subfolder.' },
+        'is-file': { zh: '这个路径是个文件，请改成目录。', en: 'That path is a file; choose a folder.' },
+        'mkdir-failed': { zh: '建不了这个目录：检查权限或换个位置。', en: 'Could not create that folder; check permissions or pick another path.' },
+        'write-failed': { zh: '目录建好了，但设置没能落盘，请再保存一次。', en: 'The folder was created but the setting could not be saved; try again.' },
+        'read-failed': { zh: '读不到设置，先确认宿主在运行。', en: 'The settings could not be read; check that the host is running.' },
+        failed: { zh: '没有成功，请再试一次。', en: 'That did not work; try again.' },
+      },
+      promptRoot: {
+        zh: '产物目录：本次的项目目录建在 {root} 下（一个作品一个子目录），网页、卡片、封面与视频都放进这个目录。',
+        en: 'Output folder: create this run\u2019s project folder under {root} (one folder per work) and keep the page, cards, covers and video inside it.',
+      },
     }
 
     /**
@@ -253,14 +321,165 @@ window.__ModuleLoader__.load({
       })
     }
 
+    /** 把 `{n}` / `{root}` 这类占位换成实值；文案叶子因此不用拼字符串。 */
+    const fill = (template, values) => template.replace(/\{(\w+)\}/gu, (whole, key) => (values[key] === undefined ? whole : String(values[key])))
+
+    /**
+     * 存放位置写进指令的那一句。
+     * 有位置时才写（宿主没提供作品接口、或列表还没读到就为空），不硬塞一个假路径。
+     */
+    function rootClause(text, root) {
+      if (typeof root !== 'string' || root === '') return ''
+      return fill(text(COPY.promptRoot), { root })
+    }
+
     /** 写进草稿的完整指令：显示与实际写入共用这一份，避免两处各拼一遍。 */
-    function promptFor(presetId, text, choice = DEFAULT_CHOICE) {
+    function promptFor(presetId, text, choice = DEFAULT_CHOICE, context = {}) {
       const preset = PRESETS.find((item) => item.id === presetId) ?? PRESETS[0]
       // 中文句号后不需要空格，英文句子之间需要；用文案叶子让 i18n 服务决定。
       const gap = text({ zh: '', en: ' ' })
       // 内容占位另起一段：指令段和「贴内容」的位置分开，用户不会把文章粘进句子里。
       const block = text({ zh: '\n\n', en: '\n\n' })
-      return `${text(START_PREFIX)}${text(preset.prompt)}${gap}${styleClause(text, choice)}${block}${text(COPY.contentHint)}`
+      const stored = rootClause(text, context?.root)
+      return `${text(START_PREFIX)}${text(preset.prompt)}${gap}${styleClause(text, choice)}${stored === '' ? '' : gap + stored}${block}${text(COPY.contentHint)}`
+    }
+
+    // ---------------------------------------------------------------- 作品接口
+
+    /** 浏览器侧的相对地址：宿主路由按文档 base 解析，反向代理的目录前缀也不会丢。 */
+    function pageUrl(relative) {
+      try {
+        const base = typeof document !== 'undefined' && typeof document.baseURI === 'string' ? document.baseURI : undefined
+        return new URL(relative, base).href
+      } catch {
+        return relative
+      }
+    }
+
+    const apiUrl = (path) => pageUrl(`${PANEL_ID}/${path}`)
+
+    /**
+     * 作品接口的薄封装。注入 fetch 是为了单测：组件只认这个对象，不直接碰全局。
+     * 失败统一抛带 `code` 的错误，界面按 code 取本地化文案。
+     */
+    function createWorksApi(fetchImpl = (input, init) => globalThis.fetch(input, init)) {
+      const request = async (url, init) => {
+        const response = await fetchImpl(url, { cache: 'no-store', credentials: 'same-origin', ...init })
+        const body = await response.json().catch(() => null)
+        if (!response.ok) {
+          const code = body !== null && typeof body.error === 'string' ? body.error : `http-${response.status}`
+          throw Object.assign(new Error(code), { code, status: response.status })
+        }
+        // 没有作品接口的宿主会把这个地址落到 SPA 上：200 + HTML，读出来是 null。
+        // 这跟「真的读失败」不同路径，但对用户是同一件事：这里没有该接口。
+        if (body === null || typeof body !== 'object') {
+          throw Object.assign(new Error('read-failed'), { code: 'read-failed', status: response.status })
+        }
+        return body
+      }
+      return {
+        load: () => request(apiUrl('api/works')),
+        setRoot: (path) => request(apiUrl('api/root'), {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ path }),
+        }),
+        resetRoot: () => request(apiUrl('api/root/reset'), {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: '{}',
+        }),
+        fileUrl: (id, rel) => apiUrl(`works/${encodeURIComponent(id)}/${String(rel).split('/').map(encodeURIComponent).join('/')}`),
+      }
+    }
+
+    /** 宿主的文件管理器，按目录选择器同一套 catalog id（macOS finder / Windows explorer / Linux）。 */
+    const FILE_MANAGER_APPS = ['finder', 'explorer', 'filemanager']
+
+    /**
+     * 能不能「在文件夹中打开」：宿主装了文件管理器才有这个能力。
+     * 探测失败（Web 端不提供、未登录、路由不存在）就返回 null，界面不画这个按钮。
+     */
+    async function probeFileManager(fetchImpl = (input, init) => globalThis.fetch(input, init)) {
+      try {
+        const response = await fetchImpl(pageUrl('open-in-app/apps'), { cache: 'no-store', credentials: 'same-origin' })
+        if (!response.ok) return null
+        const body = await response.json()
+        const apps = Array.isArray(body?.apps) ? body.apps : []
+        return FILE_MANAGER_APPS.find((id) => apps.includes(id)) ?? null
+      } catch {
+        return null
+      }
+    }
+
+    /** 让宿主在文件管理器里打开一个目录；失败只提示，不假装成功。 */
+    function revealFolder(app, path, fetchImpl = (input, init) => globalThis.fetch(input, init)) {
+      if (app === null || typeof path !== 'string' || path === '') return Promise.resolve(false)
+      return fetchImpl(pageUrl('open-in-app/open'), {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify({ app, path }),
+      }).then((response) => response.ok, () => false)
+    }
+
+    /** 界面语言 → Intl 用的 BCP 47 标签（宿主会回传 zh / en / zh-CN / en-US 这类值）。 */
+    const intlLocale = (lang) => (/^zh\b/iu.test(String(lang ?? '')) ? 'zh-CN' : 'en-US')
+
+    /** 相对时间：作品列表只显示「几小时前」，精确到秒没有意义；超过 30 天按本地日期格式显示。 */
+    function relativeTime(iso, text, now = Date.now(), lang = 'zh') {
+      const time = Date.parse(String(iso))
+      if (!Number.isFinite(time)) return ''
+      const minutes = Math.max(0, Math.floor((now - time) / 60000))
+      if (minutes < 1) return text(COPY.timeNow)
+      if (minutes < 60) return fill(text(COPY.timeMinutes), { n: minutes })
+      const hours = Math.floor(minutes / 60)
+      if (hours < 24) return fill(text(COPY.timeHours), { n: hours })
+      const days = Math.floor(hours / 24)
+      if (days < 30) return fill(text(COPY.timeDays), { n: days })
+      // 用 Intl 而不是手拼 YYYY-MM-DD：英文界面该看到 MM/DD/YYYY，中文界面看到本地写法。
+      try {
+        return new Intl.DateTimeFormat(intlLocale(lang), { year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(time))
+      } catch {
+        const date = new Date(time)
+        return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
+      }
+    }
+
+    /** 一份作品那一行说明：有哪些产物 + 更新时间。counts 缺失（旧接口）时只说更新时间。 */
+    function workSummary(work, text, now = Date.now(), lang = 'zh') {
+      const counts = work?.counts ?? {}
+      const parts = []
+      if (counts.pages > 0) parts.push(text(COPY.kindPage))
+      if (counts.cards > 0) parts.push(fill(text(COPY.metaCards), { n: counts.cards }))
+      if (counts.covers > 0) parts.push(fill(text(COPY.metaCovers), { n: counts.covers }))
+      if (counts.videos > 0) parts.push(text(COPY.kindVideo))
+      if (parts.length === 0) parts.push(text(COPY.kindFiles))
+      const when = relativeTime(work?.updatedAt, text, now, lang)
+      if (when !== '') parts.push(when)
+      return parts.join(' · ')
+    }
+
+    /** 服务端错误码 → 本地化文案；认不出的码原样显示，不吞掉。 */
+    function errorText(code, text) {
+      const leaf = COPY.locationErrors[code]
+      if (leaf !== undefined) return text(leaf)
+      return typeof code === 'string' && code !== '' ? code : text(COPY.locationErrors.failed)
+    }
+
+    /**
+     * 详情里的作品目录：能按存放位置的 `~` 缩写就缩，缩不了就原样。
+     * 列表里显示的是 `~` 缩写，详情不该突然变成绝对路径（截图会露用户名）。
+     * @param {{ folder?: string }} work 作品
+     * @param {{ root?: string, displayRoot?: string }} works 作品状态
+     */
+    function displayFolder(work, works) {
+      const folder = typeof work?.folder === 'string' ? work.folder : ''
+      if (folder === '') return ''
+      const root = typeof works?.root === 'string' ? works.root : ''
+      const shown = typeof works?.displayRoot === 'string' ? works.displayRoot : ''
+      if (root === '' || shown === '' || !folder.startsWith(root)) return folder
+      return `${shown}${folder.slice(root.length)}`
     }
 
     // ---------------------------------------------------------------- 样式
@@ -550,6 +769,128 @@ window.__ModuleLoader__.load({
 .mcs-embed { height: auto; background: transparent; overflow: visible; }
 .mcs-embed .mcs-card { margin: 0; }
 
+/* 作品页：一行一份作品（缩略图 + 标题 + 产物说明），点开在页内预览。
+   列表只读存放位置里的目录，所以没有「登记 / 删除」这类动作要画。 */
+.mcs-works-top { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.mcs-works-count { color: var(--ink2); font-size: 13px; line-height: 20px; }
+.mcs-works-actions { display: flex; align-items: center; gap: 8px; margin-left: auto; }
+.mcs-ghost {
+  height: 32px;
+  padding: 0 12px;
+  border-radius: var(--r-sm);
+  box-shadow: inset 0 0 0 .5px var(--line-strong);
+  color: var(--ink2);
+  font-size: 12.5px;
+  line-height: 32px;
+  white-space: nowrap;
+  transition: background .18s var(--ease), color .18s var(--ease);
+}
+.mcs-ghost:hover { background: var(--hover); color: var(--ink); }
+.mcs-ghost[disabled] { cursor: default; opacity: .6; }
+.mcs-path {
+  margin-top: 8px;
+  overflow: hidden;
+  color: var(--ink3);
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 19px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mcs-works { display: flex; flex-direction: column; gap: 8px; margin-top: 16px; }
+.mcs-work {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr) 20px;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  padding: 10px 14px 10px 10px;
+  border-radius: var(--r-lg);
+  background: var(--card);
+  box-shadow: inset 0 0 0 .5px var(--line);
+  text-align: left;
+  transition: box-shadow .18s var(--ease);
+}
+.mcs-work:hover { box-shadow: inset 0 0 0 .5px var(--line-strong); }
+.mcs-work-thumb {
+  width: 96px;
+  height: 64px;
+  border-radius: var(--r-sm);
+  background: color-mix(in srgb, var(--ink) 8%, transparent);
+  object-fit: cover;
+}
+.mcs-work-thumb-empty { display: flex; align-items: center; justify-content: center; color: var(--ink3); }
+.mcs-work-body { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.mcs-work-title {
+  overflow: hidden;
+  color: var(--ink);
+  font-size: 13.5px;
+  line-height: 21px;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mcs-work-meta { overflow: hidden; color: var(--ink3); font-size: 12px; line-height: 18px; text-overflow: ellipsis; white-space: nowrap; }
+.mcs-work-cta { color: var(--ink3); }
+.mcs-work:hover .mcs-work-cta { color: var(--accent); }
+
+.mcs-back { display: inline-flex; align-items: center; gap: 6px; height: 30px; color: var(--ink2); font-size: 12.5px; }
+.mcs-back:hover { color: var(--ink); }
+.mcs-detail-title { margin-top: 8px; font-family: var(--serif); font-size: 22px; line-height: 32px; font-weight: 300; letter-spacing: -.01em; }
+.mcs-detail-meta { margin-top: 4px; color: var(--ink2); font-size: 12.5px; line-height: 19px; }
+.mcs-preview {
+  margin-top: 14px;
+  overflow: hidden;
+  border-radius: var(--r-md);
+  background: var(--card);
+  box-shadow: inset 0 0 0 .5px var(--line);
+}
+.mcs-preview-frame { display: block; width: 100%; height: min(68vh, 520px); border: 0; }
+.mcs-preview-image { display: block; width: 100%; max-height: min(68vh, 520px); object-fit: contain; }
+.mcs-preview-video { display: block; width: 100%; max-height: min(68vh, 520px); }
+.mcs-files { display: flex; flex-direction: column; gap: 2px; margin-top: 10px; }
+.mcs-file { overflow: hidden; color: var(--accent); font-family: var(--mono); font-size: 12px; line-height: 20px; text-overflow: ellipsis; white-space: nowrap; }
+.mcs-file:hover { text-decoration: underline; }
+
+.mcs-empty { padding: 22px 20px; border-radius: var(--r-lg); background: var(--card); box-shadow: inset 0 0 0 .5px var(--line); }
+.mcs-empty-title { font-size: 14px; line-height: 22px; font-weight: 500; }
+.mcs-empty-body { max-width: 34em; margin-top: 6px; color: var(--ink3); font-size: 12.5px; line-height: 20px; }
+.mcs-empty-actions { margin-top: 14px; }
+
+/* 设置里的路径输入：单行、等宽字体，长路径自己截断，不撑破卡片。 */
+.mcs-field-label { display: block; color: var(--ink2); font-size: 12.5px; line-height: 20px; }
+.mcs-field-row { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
+.mcs-input {
+  flex: 1;
+  min-width: 0;
+  height: 36px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  box-shadow: inset 0 0 0 .5px var(--line-strong);
+  color: var(--ink);
+  font-family: var(--mono);
+  font-size: 12.5px;
+}
+.mcs-field-foot { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 12px; }
+.mcs-field-note { color: var(--ink3); font-size: 12px; line-height: 19px; word-break: break-all; }
+.mcs-field-status { margin-top: 10px; color: var(--ink2); font-size: 12.5px; line-height: 20px; }
+.mcs-field-status[data-tone="error"] { color: var(--danger); }
+/* 设置里的保存按钮：和 36px 的输入框同高，比开始页的主按钮小一档。 */
+.mcs-cta-inline { height: 36px; padding: 0 16px; font-size: 12.5px; }
+/* 顶部一行提示（例如「没能在文件夹里打开」）：只占一行，不打断页面结构。 */
+.mcs-notice {
+  flex: none;
+  padding: 8px 20px;
+  border-bottom: .5px solid var(--line);
+  background: color-mix(in srgb, var(--ink) 5%, transparent);
+  color: var(--ink2);
+  font-size: 12.5px;
+  line-height: 19px;
+}
+
 @media (max-width: 720px) {
   .mcs-topbar { flex-wrap: wrap; min-height: 0; padding: 10px 14px; }
   .mcs-tabs { margin-left: 0; width: 100%; }
@@ -560,9 +901,14 @@ window.__ModuleLoader__.load({
   /* 窄窗口把缩略图收成方形小块：文字列只有 16px 圆点 + 文字，不能再让 112px 的图抢宽度。
      SVG 在 64×64 里按 viewBox 等比缩放（xMidYMid meet），横向构图会上下留白，不会裁掉左右两侧。 */
   .mcs-root { --thumb-w: 64px; --thumb-h: 64px; }
+  /* 作品列表同理：缩略图缩到 64×48，标题与说明各占一行。 */
+  .mcs-work { grid-template-columns: 64px minmax(0, 1fr) 16px; gap: 10px; }
+  .mcs-work-thumb { width: 64px; height: 48px; }
+  .mcs-works-actions { margin-left: 0; width: 100%; }
+  .mcs-preview-frame { height: min(58vh, 380px); }
 }
 @media (prefers-reduced-motion: reduce) {
-  .mcs-cta, .mcs-tab, .mcs-preset, .mcs-style, .mcs-theme, .mcs-switch, .mcs-switch::after { transition: none; }
+  .mcs-cta, .mcs-tab, .mcs-preset, .mcs-style, .mcs-theme, .mcs-switch, .mcs-switch::after, .mcs-work, .mcs-ghost { transition: none; }
 }
 
 /* 桌面窗口 chrome（macOS 红绿灯 / 隐藏标题栏）不占布局高度，主区的入口型页面要自己补
@@ -687,6 +1033,7 @@ html[data-platform="darwin"] .mcs-host-main .mcs-topbar {
       ],
       spark: ['M12 4l1.6 5.4L19 11l-5.4 1.6L12 18l-1.6-5.4L5 11l5.4-1.6z'],
       arrow: ['M5 12h13', 'M13 6l6 6-6 6'],
+      back: ['M15 6l-6 6 6 6'],
     }
 
     function Icon({ name, size = 18 }) {
@@ -722,7 +1069,7 @@ html[data-platform="darwin"] .mcs-host-main .mcs-topbar {
     }
 
     /**
-     * 两个页签：role=tablist/tab/tabpanel + 方向键/Home/End，
+     * 页签：role=tablist/tab/tabpanel + 方向键/Home/End，
      * 和宿主自己的视图页签保持同一套语义与键盘行为。
      */
     function Tabs({ view, onView, items, label, baseId }) {
@@ -819,7 +1166,7 @@ html[data-platform="darwin"] .mcs-host-main .mcs-topbar {
       }, (PRESET_ART[preset.id] ?? []).map(([tag, props], index) => h(tag, { key: index, ...props }))))))
     }
 
-    // ---------------------------------------------------------------- 两个视图
+    // ---------------------------------------------------------------- 控件与视图
 
     /** 胶囊单选组：radiogroup + roving tabindex + 方向键 / Home / End，和 Presets 同一套键盘语义。 */
     function ChipGroup({ items, value, onChange, label, describedBy, className, chip, baseId, idPrefix }) {
@@ -972,12 +1319,232 @@ html[data-platform="darwin"] .mcs-host-main .mcs-topbar {
             status === 'done' ? t(COPY.ctaDone) : null)))
     }
 
-    function SettingsPage({ store, i18n, onEntryChange, baseId }) {
+    // ---------------------------------------------------------------- 作品页
+
+    const IMAGE_ENTRY = /\.(?:png|jpe?g|webp|gif|avif)$/iu
+    const VIDEO_ENTRY = /\.(?:mp4|webm|mov)$/iu
+    const PAGE_ENTRY = /\.html?$/iu
+
+    /**
+     * 读不到列表时给人看的说法。
+     * 接口不存在（老宿主、没有 Web 服务）和真正的读取失败要分开说，否则用户会一直点重试。
+     */
+    function worksProblem(works, text) {
+      const code = String(works?.error ?? '')
+      // 401/403 是宿主准入拦下的：不是接口不存在，要引导刷新而不是一直重试。
+      if (code === 'unauthorized' || code === 'http-401' || code === 'http-403' || code === 'forbidden') {
+        return text(COPY.worksUnauthorized)
+      }
+      if (code === '' || code === 'read-failed' || code === 'http-404') return text(COPY.worksUnsupported)
+      return `${text(COPY.worksError)}${errorText(code, text)}`
+    }
+
+    /** 一份作品的详情：能页内预览就预览，文件清单始终在（预览只是看一眼）。 */
+    function WorkDetail({ work, text, api, onBack, reveal, onReveal, displayPath, lang = 'zh' }) {
+      const entryUrl = api.fileUrl(work.id, work.entry)
+      // 视图切换要把焦点带走：列表按钮已经卸载，不留焦点就会落回 body，键盘用户丢失位置。
+      const backRef = useRef(null)
+      useEffect(() => {
+        backRef.current?.focus?.()
+      }, [])
+      const preview = PAGE_ENTRY.test(work.entry)
+        // 作品页面是用户/模型生成的内容：不给 allow-same-origin，它就拿不到宿主页面的
+        // 同源身份，读不到会话与接口；仍然允许脚本，版式与交互照常。
+        ? h('iframe', {
+          className: 'mcs-preview-frame',
+          src: entryUrl,
+          title: work.title,
+          loading: 'lazy',
+          sandbox: 'allow-scripts allow-popups allow-forms',
+        })
+        : IMAGE_ENTRY.test(work.entry)
+          ? h('img', { className: 'mcs-preview-image', src: entryUrl, alt: '' })
+          : VIDEO_ENTRY.test(work.entry)
+            ? h('video', { className: 'mcs-preview-video', src: entryUrl, controls: true, preload: 'metadata' })
+            : h('p', { className: 'mcs-empty-body' }, text(COPY.worksNoPreview))
+
+      return h('div', {
+        className: 'mcs-page',
+        // Esc 返回列表：焦点已经在「返回作品」按钮上，事件会冒泡到这里。
+        onKeyDown: (event) => {
+          if (event.key !== 'Escape') return
+          event.preventDefault()
+          onBack()
+        },
+      },
+        h('button', { type: 'button', className: 'mcs-back', onClick: onBack, ref: backRef },
+          h(Icon, { name: 'back', size: 14 }),
+          text(COPY.worksBack)),
+        h('h1', { className: 'mcs-detail-title' }, work.title),
+        h('p', { className: 'mcs-detail-meta' }, workSummary(work, text, Date.now(), lang)),
+        typeof work.folder === 'string' && work.folder !== ''
+          ? h('p', { className: 'mcs-path', title: work.folder }, displayPath ?? work.folder)
+          : null,
+        h('section', { className: 'mcs-section' },
+          h('div', { className: 'mcs-preview' }, preview),
+          h('p', { className: 'mcs-note' }, text(COPY.worksPreviewHint))),
+        h('section', { className: 'mcs-section' },
+          h('h2', { className: 'mcs-section-title' }, text(COPY.worksFiles)),
+          h('ul', { className: 'mcs-files' }, work.files.map((file) => h('li', { key: file.path },
+            h('a', {
+              className: 'mcs-file',
+              href: api.fileUrl(work.id, file.path),
+              target: '_blank',
+              rel: 'noreferrer noopener',
+            }, file.path))))),
+        reveal === null || reveal === undefined ? null : h('div', { className: 'mcs-field-foot' },
+          h('button', { type: 'button', className: 'mcs-ghost', onClick: () => onReveal(work) }, text(COPY.worksOpenFolder))))
+    }
+
+    /**
+     * 作品页：存放位置 + 作品列表；点开一份进详情。
+     * 不做「登记 / 删除」：作品就是存放位置下的目录，磁盘上增删即所见。
+     */
+    function WorksPage({ works, text, api, selected, onSelect, onRefresh, onStart, reveal, onReveal, lang = 'zh' }) {
+      const current = selected === null || selected === undefined
+        ? undefined
+        : works.items.find((work) => work.id === selected)
+      if (current !== undefined) {
+        return h(WorkDetail, {
+          work: current,
+          text,
+          api,
+          onBack: () => onSelect(null),
+          reveal,
+          onReveal,
+          displayPath: displayFolder(current, works),
+          lang,
+        })
+      }
+
+      const total = typeof works.total === 'number' ? works.total : works.items.length
+      const hasItems = works.items.length > 0
+      let body
+      if (works.status === 'error' && !hasItems) {
+        body = h('div', { className: 'mcs-empty' },
+          h('p', { className: 'mcs-empty-body' }, worksProblem(works, text)),
+          h('div', { className: 'mcs-empty-actions' },
+            h('button', { type: 'button', className: 'mcs-ghost', onClick: onRefresh }, text(COPY.retry))))
+      } else if (!hasItems) {
+        body = h('div', { className: 'mcs-empty' },
+          h('p', { className: 'mcs-empty-title' }, text(COPY.worksEmptyTitle)),
+          h('p', { className: 'mcs-empty-body' }, works.status === 'loading'
+            ? text(COPY.worksLoading)
+            : works.exists === false
+              ? text(COPY.worksEmptyFolder)
+              : text(COPY.worksEmptyBody)),
+          works.status === 'loading' ? null : h('div', { className: 'mcs-empty-actions' },
+            h('button', { type: 'button', className: 'mcs-ghost', onClick: onStart }, text(COPY.worksGoStart))))
+      } else {
+        body = h('ul', { className: 'mcs-works' }, works.items.map((work) => h('li', { key: work.id },
+          h('button', { type: 'button', className: 'mcs-work', onClick: () => onSelect(work.id) },
+            work.cover === null || work.cover === undefined
+              ? h('span', { className: 'mcs-work-thumb mcs-work-thumb-empty', 'aria-hidden': true }, h(Icon, { name: 'workbench', size: 20 }))
+              : h('img', {
+                className: 'mcs-work-thumb',
+                src: api.fileUrl(work.id, work.cover),
+                alt: '',
+                loading: 'lazy',
+              }),
+            h('span', { className: 'mcs-work-body' },
+              h('span', { className: 'mcs-work-title', title: work.title }, work.title),
+              h('span', { className: 'mcs-work-meta' }, workSummary(work, text, Date.now(), lang))),
+            h('span', { className: 'mcs-work-cta', 'aria-hidden': true }, h(Icon, { name: 'arrow', size: 14 }))))))
+      }
+
+      return h('div', { className: 'mcs-page' },
+        h('header', { className: 'mcs-head' },
+          h('h1', { className: 'mcs-title' }, text(COPY.worksTitle))),
+        h('section', { className: 'mcs-section' },
+          h('div', { className: 'mcs-works-top' },
+            h('span', { className: 'mcs-works-count' }, fill(text(COPY.worksCount), { n: total })),
+            h('div', { className: 'mcs-works-actions' },
+              h('button', {
+                type: 'button',
+                className: 'mcs-ghost',
+                onClick: onRefresh,
+                disabled: works.status === 'loading',
+              }, text(COPY.worksRefresh)),
+              reveal === null || reveal === undefined || works.root === ''
+                ? null
+                : h('button', { type: 'button', className: 'mcs-ghost', onClick: () => onReveal(null) }, text(COPY.worksOpenFolder)))),
+          works.root === '' && (works.displayRoot ?? '') === ''
+            ? null
+            : h('p', { className: 'mcs-path', title: works.root }, works.displayRoot || works.root),
+          // 刷新失败但手里还有上一次的列表：保留列表，只在上面加一条错误提示，
+          // 不要整块换成空态（那会让人以为作品没了）。
+          works.status === 'error' && hasItems
+            ? h('p', { className: 'mcs-error', role: 'alert' },
+              h('span', null, worksProblem(works, text)),
+              h('button', { type: 'button', className: 'mcs-retry', onClick: onRefresh }, text(COPY.retry)))
+            : null,
+          body,
+          works.truncated === true
+            ? h('p', { className: 'mcs-note' }, fill(text(COPY.worksTruncated), { n: works.items.length }))
+            : null))
+    }
+
+    // ---------------------------------------------------------------- 设置页
+
+    function SettingsPage({ store, i18n, onEntryChange, baseId, works, api, reveal, onRootSaved, onReveal }) {
       const t = i18n.text
       const enabled = useSyncExternalStore(store.subscribe, store.get)
+      const [draft, setDraft] = useState(works.root === '' ? works.defaultRoot : works.root)
+      const [saving, setSaving] = useState(false)
+      const [status, setStatus] = useState({ kind: 'idle', message: '' })
+      const lastRoot = useRef(works.root)
+      // 宿主没提供作品接口时，这一组不能假装能改：说明原因并停用保存/恢复默认。
+      const problem = works.status === 'error' ? worksProblem(works, t) : ''
+      const locked = problem !== ''
+      // 作品列表先到 / 保存后回到新位置时同步输入框；用户正在改的草稿不被覆盖。
+      useEffect(() => {
+        if (works.root !== '' && works.root !== lastRoot.current) {
+          lastRoot.current = works.root
+          setDraft(works.root)
+        }
+      }, [works.root])
+
+      const done = (data, message) => {
+        lastRoot.current = typeof data?.root === 'string' ? data.root : lastRoot.current
+        setDraft(lastRoot.current)
+        setSaving(false)
+        setStatus({ kind: 'ok', message })
+        onRootSaved(data)
+      }
+      const fail = (error) => {
+        setSaving(false)
+        setStatus({ kind: 'error', message: `${t(COPY.locationError)}${errorText(String(error?.code ?? error?.message ?? ''), t)}` })
+      }
+
+      const save = () => {
+        if (saving || locked) return
+        setSaving(true)
+        setStatus({ kind: 'saving', message: t(COPY.locationSaving) })
+        Promise.resolve()
+          .then(() => api.setRoot(draft))
+          .then((data) => done(data, t(COPY.locationSaved)), fail)
+      }
+
+      const reset = () => {
+        if (saving || locked) return
+        setSaving(true)
+        setStatus({ kind: 'saving', message: t(COPY.locationSaving) })
+        Promise.resolve()
+          .then(() => api.resetRoot())
+          .then((data) => done(data, t(COPY.locationSaved)), fail)
+      }
+
+      const hintId = `${baseId}-location-hint`
+      const errorId = `${baseId}-location-error`
+      const statusId = `${baseId}-location-status`
+      // 两个错误来源（宿主没有接口 / 保存失败）各有自己的 id，描述串按需拼，
+      // 免得同一时刻两个节点抢一个 id。
+      const describedBy = [hintId, problem === '' ? undefined : errorId, status.kind === 'error' ? statusId : undefined]
+        .filter((id) => id !== undefined)
+        .join(' ')
+
       return h('div', { className: 'mcs-page' },
-        // 不再用页面大标题：设置以后还会多出别的分组，这里按「分组标题 + 卡片」组织，
-        // 新增分组时同一层级往下排即可。
+        // 不再用页面大标题：设置按「分组标题 + 卡片」组织，新增分组时同一层级往下排即可。
         h('section', { className: 'mcs-section', 'aria-labelledby': `${baseId}-entry-title` },
           h('h2', { className: 'mcs-section-title', id: `${baseId}-entry-title` }, t(COPY.settingsTitle)),
           h('div', { className: 'mcs-card' },
@@ -988,16 +1555,86 @@ html[data-platform="darwin"] .mcs-host-main .mcs-topbar {
                 label: t(COPY.toggle),
                 labelledBy: `${baseId}-toggle`,
                 onChange: (next) => onEntryChange(next),
-              })))))
+              })))),
+        h('section', { className: 'mcs-section', 'aria-labelledby': `${baseId}-location-title` },
+          h('h2', { className: 'mcs-section-title', id: `${baseId}-location-title` }, t(COPY.locationTitle)),
+          h('div', { className: 'mcs-card' },
+            h('label', { className: 'mcs-field-label', htmlFor: `${baseId}-location-input` }, t(COPY.locationLabel)),
+            h('div', { className: 'mcs-field-row' },
+              h('input', {
+                id: `${baseId}-location-input`,
+                className: 'mcs-input',
+                type: 'text',
+                value: draft,
+                spellCheck: false,
+                autoComplete: 'off',
+                placeholder: works.defaultRoot,
+                // 说明与错误都关联到输入框：读屏在字段上就能听到原因，不用往下找。
+                'aria-describedby': describedBy,
+                'aria-invalid': status.kind === 'error' ? 'true' : undefined,
+                onChange: (event) => {
+                  setDraft(event.target.value)
+                  setStatus({ kind: 'idle', message: '' })
+                },
+                onKeyDown: (event) => {
+                  if (event.key !== 'Enter') return
+                  event.preventDefault()
+                  save()
+                },
+              }),
+              h('button', {
+                type: 'button',
+                className: 'mcs-cta mcs-cta-inline',
+                onClick: save,
+                disabled: saving || locked,
+                // 按钮文字不变：加载态只禁用 + 下面一行状态，避免按钮宽度跳一下。
+                'aria-label': `${t(COPY.locationSave)}：${t(COPY.locationLabel)}`,
+                'aria-busy': saving ? 'true' : undefined,
+              }, t(COPY.locationSave))),
+            h('p', { className: 'mcs-note', id: hintId }, t(COPY.locationHint)),
+            h('div', { className: 'mcs-field-foot' },
+              h('button', { type: 'button', className: 'mcs-ghost', onClick: reset, disabled: saving || locked }, t(COPY.locationReset)),
+              reveal === null || reveal === undefined || works.root === '' || locked
+                ? null
+                : h('button', { type: 'button', className: 'mcs-ghost', onClick: () => onReveal(null) }, t(COPY.worksOpenFolder)),
+              works.defaultRoot === ''
+                ? null
+                : h('span', { className: 'mcs-field-note' }, `${t(COPY.locationDefault)}${works.defaultRoot}`)),
+            problem === ''
+              ? null
+              : h('p', { className: 'mcs-field-status', id: errorId, 'data-tone': 'error', role: 'alert' }, problem),
+            status.kind === 'idle'
+              ? null
+              : h('p', {
+                className: 'mcs-field-status',
+                id: status.kind === 'error' ? statusId : undefined,
+                'data-tone': status.kind === 'error' ? 'error' : undefined,
+                role: status.kind === 'error' ? 'alert' : 'status',
+              }, status.message))))
     }
 
     // ---------------------------------------------------------------- 工作台外壳
+
+    /** 作品页的初始状态：还没读到存放位置。 */
+    const EMPTY_WORKS = {
+      status: 'loading',
+      root: '',
+      displayRoot: '',
+      defaultRoot: '',
+      exists: false,
+      items: [],
+      total: 0,
+      truncated: false,
+      error: '',
+    }
 
     /**
      * @param {object} options
      * @param {'main'|'tab'} [options.host] 面板实例所在的宿主：主区面板与 better-sidebar 标签页行为不同。
      */
     function makePanel({ ctx, store, i18n, host = 'main' }) {
+      // 作品接口一个实例就够：主区面板与侧栏标签页共用同一套地址与错误码。
+      const api = createWorksApi()
       return function Panel() {
         useSyncExternalStore(i18n.store.subscribe, i18n.store.get)
         const t = i18n.text
@@ -1009,9 +1646,55 @@ html[data-platform="darwin"] .mcs-host-main .mcs-topbar {
         const [error, setError] = useState('')
         const [busy, setBusy] = useState(false)
         const [status, setStatus] = useState('idle')
+        const [works, setWorks] = useState(EMPTY_WORKS)
+        const [selectedWork, setSelectedWork] = useState(null)
+        const [reveal, setReveal] = useState(null)
+        const [notice, setNotice] = useState('')
         const alive = useRef(true)
+        // 点「开始」时要立刻知道存放位置（要写进指令），所以另留一份 ref：
+        // 列表还在加载时点下去，指令里就不写产物目录，而不是写一个空路径。
+        const rootRef = useRef('')
+
+        const applySnapshot = (data) => {
+          if (data === null || typeof data !== 'object') return
+          const items = Array.isArray(data.items) ? data.items : []
+          rootRef.current = typeof data.root === 'string' ? data.root : ''
+          setWorks({
+            status: 'ready',
+            root: rootRef.current,
+            displayRoot: typeof data.displayRoot === 'string' ? data.displayRoot : '',
+            defaultRoot: typeof data.defaultRoot === 'string' ? data.defaultRoot : '',
+            exists: data.exists !== false,
+            items,
+            total: typeof data.total === 'number' ? data.total : items.length,
+            truncated: data.truncated === true,
+            error: '',
+          })
+        }
+
+        const loadWorks = () => {
+          setWorks((prev) => ({ ...prev, status: 'loading', error: '' }))
+          Promise.resolve()
+            .then(() => api.load())
+            .then((data) => {
+              if (!alive.current) return
+              applySnapshot(data)
+            })
+            .catch((cause) => {
+              if (!alive.current) return
+              setWorks((prev) => ({ ...prev, status: 'error', error: String(cause?.code ?? cause?.message ?? '') }))
+            })
+        }
+
         useEffect(() => {
           alive.current = true
+          loadWorks()
+          // 「在文件夹中打开」是宿主能力：探测不到（纯浏览器宿主、未登录）就不画这个按钮。
+          probeFileManager()
+            .then((app) => {
+              if (alive.current) setReveal(app)
+            })
+            .catch(() => {})
           return () => {
             alive.current = false
           }
@@ -1029,7 +1712,7 @@ html[data-platform="darwin"] .mcs-host-main .mcs-topbar {
           setError('')
           setStatus('idle')
           setBusy(true)
-          const prompt = promptFor(preset, t, choice)
+          const prompt = promptFor(preset, t, choice, { root: rootRef.current })
           const done = () => {
             if (!alive.current) return
             setBusy(false)
@@ -1090,8 +1773,32 @@ html[data-platform="darwin"] .mcs-host-main .mcs-topbar {
           }
         }
 
+        /** 在文件管理器里打开：`null` 表示存放位置本身，传作品表示它的项目目录。 */
+        const revealTarget = (work) => {
+          const path = work === null || work === undefined
+            ? (works.root === '' ? rootRef.current : works.root)
+            : (typeof work.folder === 'string' && work.folder !== '' ? work.folder : works.root)
+          setNotice('')
+          revealFolder(reveal, path)
+            .then((opened) => {
+              if (opened || !alive.current) return
+              setNotice(t(COPY.revealFailed))
+            })
+            .catch(() => {
+              if (alive.current) setNotice(t(COPY.revealFailed))
+            })
+        }
+
+        const changeView = (next) => {
+          setView(next)
+          setNotice('')
+          // 回到作品页时重读一次：目录可能在别处已经变了。
+          if (next === 'works') loadWorks()
+        }
+
         const tabs = [
           { id: 'start', label: t(COPY.tabStart) },
+          { id: 'works', label: t(COPY.tabWorks) },
           { id: 'settings', label: t(COPY.tabSettings) },
         ]
 
@@ -1102,7 +1809,8 @@ html[data-platform="darwin"] .mcs-host-main .mcs-topbar {
             h('div', { className: 'mcs-brand' },
               h(Icon, { name: 'workbench' }),
               h('span', { className: 'mcs-brand-name' }, t(COPY.sidebar))),
-            h(Tabs, { view, onView: setView, items: tabs, label: t(COPY.tabsLabel), baseId })),
+            h(Tabs, { view, onView: changeView, items: tabs, label: t(COPY.tabsLabel), baseId })),
+          notice === '' ? null : h('p', { className: 'mcs-notice', role: 'status' }, notice),
           h('div', { className: 'mcs-main', role: 'region', 'aria-label': t(COPY.sidebar) },
             h('div', {
               role: 'tabpanel',
@@ -1128,12 +1836,43 @@ html[data-platform="darwin"] .mcs-host-main .mcs-topbar {
               : null),
             h('div', {
               role: 'tabpanel',
+              id: `${baseId}-works-panel`,
+              'aria-labelledby': `${baseId}-works-tab`,
+              hidden: view !== 'works',
+              tabIndex: 0,
+            }, view === 'works'
+              ? h(WorksPage, {
+                works,
+                text: t,
+                api,
+                selected: selectedWork,
+                onSelect: setSelectedWork,
+                onRefresh: loadWorks,
+                onStart: () => changeView('start'),
+                reveal,
+                onReveal: revealTarget,
+                // 日期格式跟界面语言走（Intl），不跟系统区域走。
+                lang: i18n.store.get(),
+              })
+              : null),
+            h('div', {
+              role: 'tabpanel',
               id: `${baseId}-settings-panel`,
               'aria-labelledby': `${baseId}-settings-tab`,
               hidden: view !== 'settings',
               tabIndex: 0,
             }, view === 'settings'
-              ? h(SettingsPage, { store, i18n, onEntryChange: changeEntry, baseId })
+              ? h(SettingsPage, {
+                store,
+                i18n,
+                onEntryChange: changeEntry,
+                baseId,
+                works,
+                api,
+                reveal,
+                onRootSaved: applySnapshot,
+                onReveal: revealTarget,
+              })
               : null)))
       }
     }
@@ -1176,7 +1915,7 @@ html[data-platform="darwin"] .mcs-host-main .mcs-topbar {
         return () => style.remove()
       }, 'dsh-multichannel-story: styles')
 
-      // 主工作台面板（两个视图共用）。
+      // 主工作台面板（三个页签共用）。
       ctx.slots.inject('main', () => ctx.slots.register({ name: 'main', key: PANEL_ID }, Panel))
 
       // 侧栏入口：按偏好动态注册/注销。
@@ -1252,6 +1991,8 @@ html[data-platform="darwin"] .mcs-host-main .mcs-topbar {
         ICONS,
         PRESET_ART,
         promptFor,
+        rootClause,
+        fill,
         styleClause,
         normalizeChoice,
         readChoice,
@@ -1261,6 +2002,17 @@ html[data-platform="darwin"] .mcs-host-main .mcs-topbar {
         writePreference,
         createStore,
         createI18n,
+        createWorksApi,
+        pageUrl,
+        apiUrl,
+        probeFileManager,
+        revealFolder,
+        relativeTime,
+        workSummary,
+        worksProblem,
+        errorText,
+        displayFolder,
+        EMPTY_WORKS,
         Icon,
         Switch,
         Tabs,
@@ -1268,6 +2020,8 @@ html[data-platform="darwin"] .mcs-host-main .mcs-topbar {
         ChipGroup,
         StylePicker,
         StartPage,
+        WorksPage,
+        WorkDetail,
         SettingsPage,
         makePanel,
         makeConfigCard,

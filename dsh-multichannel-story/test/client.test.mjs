@@ -207,6 +207,36 @@ const byClass = (tree, className) => flatten(tree).find((element) => element.pro
 const byClassAll = (tree, className) => flatten(tree).filter((element) => element.props.className === className)
 const byRole = (tree, role) => flatten(tree).filter((element) => element.props.role === role)
 
+/** 作品页 / 设置页要用到的 works 状态；默认「读到位置、还没有作品」。 */
+const sampleWorks = (overrides = {}) => ({
+  ...internals.EMPTY_WORKS,
+  status: 'ready',
+  root: '/tmp/mcs-works',
+  displayRoot: '~/Documents/DSH/内容工作台',
+  defaultRoot: '/tmp/mcs-default',
+  exists: true,
+  items: [],
+  total: 0,
+  error: '',
+  ...overrides,
+})
+
+/** 假的作品接口：只实现组件用到的四个方法，不联网。 */
+const fakeWorksApi = (options = {}) => ({
+  load: async () => options.load ?? sampleWorks(),
+  setRoot: async (path) => (options.setRoot === undefined ? sampleWorks({ root: path }) : options.setRoot(path)),
+  resetRoot: async () => (options.resetRoot === undefined ? sampleWorks({ root: '/tmp/mcs-default' }) : options.resetRoot()),
+  fileUrl: (id, rel) => `multichannel-story/works/${encodeURIComponent(id)}/${rel}`,
+})
+
+/** 等微任务与几个宏任务：组件的 fetch 链、setState 回调都在这一轮里收敛。 */
+const settle = async (rounds = 5) => {
+  for (let index = 0; index < rounds; index += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 0))
+  }
+}
+
+
 function renderPanel(fake) {
   const i18n = internals.createI18n(fake.ctx)
   const panel = internals.makePanel({ ctx: fake.ctx, store: internals.createStore(true), i18n })
@@ -745,29 +775,31 @@ test('面板里选风格与配色后，写进草稿的指令带上 --style / --t
 
 // ---------------------------------------------------------------- 设置页
 
-test('设置页：分组标题 + 一个开关，不再用页面大标题', () => {
+test('设置页：两个分组（入口与偏好 / 存放位置），用分组标题而不是页面大标题', () => {
   const { ctx } = fakeContext()
   const i18n = internals.createI18n(ctx)
   const store = internals.createStore(true)
-  const view = internals.SettingsPage({ store, i18n, onEntryChange: () => {}, baseId: 'test' })
+  const works = sampleWorks({ root: '/tmp/mcs-works', defaultRoot: '/tmp/mcs-default' })
+  const view = internals.SettingsPage({
+    store, i18n, onEntryChange: () => {}, baseId: 'test', works, api: fakeWorksApi(), reveal: null,
+    onRootSaved: () => {}, onReveal: () => {},
+  })
   const all = texts(view)
-  for (const expected of [internals.COPY.settingsTitle.zh, internals.COPY.toggle.zh]) {
+  for (const expected of [internals.COPY.settingsTitle.zh, internals.COPY.toggle.zh, internals.COPY.locationTitle.zh, internals.COPY.locationLabel.zh]) {
     assert.ok(all.includes(expected), `设置页应有「${expected}」`)
   }
-  // 「入口与偏好」只是其中一个分组标题：设置以后还会多出别的分组，
-  // 用 h2.mcs-section-title（15px）而不是开始页那种 30px 的页面大标题。
+  // 分组标题用 h2.mcs-section-title（15px），不是开始页那种 30px 的页面大标题。
   assert.equal(byClass(view, 'mcs-title'), undefined, '设置页不该再用 .mcs-title 大标题')
-  const heading = byClass(view, 'mcs-section-title')
-  assert.ok(heading !== undefined, '设置页应有分组标题')
-  assert.equal(heading.type, 'h2')
-  assert.equal(heading.props.id, 'test-entry-title')
-  assert.deepEqual(texts(heading), [internals.COPY.settingsTitle.zh])
-  const section = byClass(view, 'mcs-section')
-  assert.equal(section.props['aria-labelledby'], 'test-entry-title', '分组要用自己的标题做名字')
-  // 回归：导语、开关说明、存储说明都移除了，不再渲染；开关的可访问名仍来自可见文字。
-  for (const className of ['mcs-lede', 'mcs-note', 'mcs-caption']) {
-    assert.equal(byClass(view, className), undefined, `设置页不应再渲染 .${className}`)
-  }
+  const headings = byClassAll(view, 'mcs-section-title')
+  assert.equal(headings.length, 2, '两个分组各有一个标题')
+  for (const heading of headings) assert.equal(heading.type, 'h2')
+  assert.equal(headings[0].props.id, 'test-entry-title')
+  assert.equal(headings[1].props.id, 'test-location-title')
+  const sections = byClassAll(view, 'mcs-section')
+  assert.equal(sections[0].props['aria-labelledby'], 'test-entry-title', '分组要用自己的标题做名字')
+  assert.equal(sections[1].props['aria-labelledby'], 'test-location-title')
+  // 回归：「入口与偏好」分组仍然只有开关，没有导语/说明；说明放到存放位置这一组。
+  assert.ok(!flatten(sections[0]).some((element) => element.props.className === 'mcs-note'), '入口分组不该再渲染说明')
   for (const removed of [internals.COPY.settingsLede, internals.COPY.toggleNote, internals.COPY.storageNote]) {
     assert.equal(removed, undefined, '被移除的文案键不该残留')
   }
@@ -776,6 +808,22 @@ test('设置页：分组标题 + 一个开关，不再用页面大标题', () =>
   assert.equal(switches[0].props['aria-checked'], 'true')
   assert.equal(switches[0].props['aria-labelledby'], 'test-toggle', '开关要用可见文字做名字')
   assert.equal(switches[0].props['aria-describedby'], undefined)
+
+  // 存放位置：一个可编辑的路径输入 + 保存 + 恢复默认，默认值写在旁边。
+  const input = flatten(view).find((element) => element.type === 'input')
+  assert.ok(input !== undefined, '应有路径输入框')
+  assert.equal(input.props.value, '/tmp/mcs-works')
+  assert.equal(input.props.id, 'test-location-input')
+  const label = flatten(view).find((element) => element.type === 'label')
+  assert.equal(label.props.htmlFor, 'test-location-input', '标签要指向输入框')
+  assert.equal(byClass(view, 'mcs-input').props.spellCheck, false)
+  const save = byClass(view, 'mcs-cta mcs-cta-inline')
+  assert.ok(save !== undefined, '应有保存按钮')
+  assert.equal(save.props['aria-label'], `${internals.COPY.locationSave.zh}：${internals.COPY.locationLabel.zh}`)
+  assert.ok(texts(view).some((value) => typeof value === 'string' && value.includes('/tmp/mcs-default')), '要写出默认位置')
+  // 恢复默认是次要按钮；宿主没有文件管理器时不画「在文件夹中打开」。
+  assert.ok(byClassAll(view, 'mcs-ghost').length >= 1)
+  assert.ok(!texts(view).includes(internals.COPY.worksOpenFolder.zh), '不支持时不该留死按钮')
 })
 
 test('分组标题的字号小于页面大标题（设置页会继续加分组）', () => {
@@ -824,15 +872,13 @@ test('页签：role=tablist/tab，当前页 aria-selected，方向键与 Home/En
   assert.deepEqual(seen, ['settings', 'settings', 'start'])
 })
 
-test('面板：两个 tabpanel 各自带 aria-labelledby，非当前页藏起来', () => {
+test('面板：三个 tabpanel 各自带 aria-labelledby，非当前页藏起来', () => {
   const fake = fakeContext()
   const tree = renderPanel(fake)
   const panels = byRole(tree, 'tabpanel')
-  assert.equal(panels.length, 2)
-  assert.equal(panels[0].props.hidden, false)
-  assert.equal(panels[1].props.hidden, true)
-  assert.equal(panels[0].props['aria-labelledby'], 'test-start-tab')
-  assert.equal(panels[1].props['aria-labelledby'], 'test-settings-tab')
+  assert.equal(panels.length, 3)
+  assert.deepEqual(panels.map((panel) => panel.props.hidden), [false, true, true])
+  assert.deepEqual(panels.map((panel) => panel.props['aria-labelledby']), ['test-start-tab', 'test-works-tab', 'test-settings-tab'])
 })
 
 test('主按钮写入草稿：追加而不是覆盖已有草稿', () => {
@@ -857,7 +903,7 @@ test('主区面板关掉入口：写偏好并回到会话面板', () => {
   internals.writePreference(true)
   const fake = fakeContext()
   const mounted = mountPanel(fake, { host: 'main' })
-  byRole(mounted.tree, 'tab')[1].props.onClick()
+  byRole(mounted.tree, 'tab')[2].props.onClick()
   const toggle = byRole(mounted.tree, 'switch')[0]
   assert.ok(toggle !== undefined, '设置页应有开关')
   toggle.props.onClick()
@@ -871,7 +917,7 @@ test('侧栏标签页里关掉入口：只写偏好，不把主区切走', () =>
   internals.writePreference(true)
   const fake = fakeContext()
   const mounted = mountPanel(fake, { host: 'tab', id: 'tab' })
-  byRole(mounted.tree, 'tab')[1].props.onClick()
+  byRole(mounted.tree, 'tab')[2].props.onClick()
   byRole(mounted.tree, 'switch')[0].props.onClick()
   assert.equal(mounted.store.get(), false)
   assert.equal(internals.readPreference(), false)
@@ -1096,4 +1142,461 @@ test('按钮重置不能压过组件样式（回归：主按钮曾因此只剩�
   // 主按钮必须真有底色与反相字色，不能落回 transparent/currentColor。
   assert.match(source, /\.mcs-cta \{[^}]*background: var\(--primary\)/u)
   assert.match(source, /\.mcs-cta \{[^}]*color: var\(--on-primary\)/u)
+})
+
+// ---------------------------------------------------------------- 作品页与存放位置
+
+test('产物目录写进草稿：有存放位置才写，没有就不编一个路径', () => {
+  const text = (leaf) => leaf.zh
+  const withRoot = internals.promptFor('deck', text, { style: 'auto', theme: 'auto' }, { root: '~/Documents/DSH/内容工作台' })
+  assert.ok(withRoot.includes('产物目录'), '有位置时要点明产物目录')
+  assert.ok(withRoot.includes('~/Documents/DSH/内容工作台'), '指令里要带上真实路径')
+  assert.ok(withRoot.endsWith(internals.COPY.contentHint.zh), '内容占位仍在最后一段')
+  assert.ok(!withRoot.includes('{root}'), '占位要替换掉')
+
+  const without = internals.promptFor('deck', text)
+  assert.ok(!without.includes('产物目录'), '没有位置时不该出现空目录句')
+  assert.equal(internals.rootClause(text, ''), '')
+  assert.equal(internals.rootClause(text, undefined), '')
+})
+
+test('作品接口地址按文档 base 解析，反向代理的目录前缀不会丢', () => {
+  assert.equal(internals.apiUrl('api/works'), 'multichannel-story/api/works')
+  const api = internals.createWorksApi()
+  // 作品目录名与文件名都要逐段编码：中文、空格、`#` 都不能原样进 URL。
+  assert.equal(
+    api.fileUrl('2026-11-27-长文', 'cards/output/xhs-01 封面.png'),
+    'multichannel-story/works/2026-11-27-%E9%95%BF%E6%96%87/cards/output/xhs-01%20%E5%B0%81%E9%9D%A2.png',
+  )
+  globalThis.document.baseURI = 'http://127.0.0.1:9000/app/'
+  try {
+    assert.equal(internals.apiUrl('api/works'), 'http://127.0.0.1:9000/app/multichannel-story/api/works')
+    assert.equal(internals.pageUrl('open-in-app/apps'), 'http://127.0.0.1:9000/app/open-in-app/apps')
+  } finally {
+    delete globalThis.document.baseURI
+  }
+})
+
+test('作品接口：带上凭据、错误翻成 code，读不到 JSON 也算接口不存在', async () => {
+  const seen = []
+  const ok = internals.createWorksApi(async (url, init) => {
+    seen.push({ url, init })
+    return { ok: true, status: 200, json: async () => ({ root: '/x', items: [] }) }
+  })
+  assert.deepEqual(await ok.load(), { root: '/x', items: [] })
+  assert.equal(seen[0].init.credentials, 'same-origin')
+  assert.equal(seen[0].init.cache, 'no-store')
+
+  const denied = internals.createWorksApi(async () => ({ ok: false, status: 403, json: async () => ({ error: 'origin' }) }))
+  await assert.rejects(() => denied.resetRoot(), (error) => error.code === 'origin' && error.status === 403)
+
+  const spa = internals.createWorksApi(async () => ({
+    ok: true,
+    status: 200,
+    json: async () => {
+      throw new SyntaxError('not json')
+    },
+  }))
+  await assert.rejects(() => spa.load(), (error) => error.code === 'read-failed')
+})
+
+test('作品页：空状态说清「作品就是目录」，并给出去开始的动作', () => {
+  const works = sampleWorks()
+  const started = []
+  const tree = internals.WorksPage({
+    works,
+    text: (leaf) => leaf.zh,
+    api: fakeWorksApi(),
+    selected: null,
+    onSelect: () => {},
+    onRefresh: () => {},
+    onStart: () => started.push(true),
+    reveal: null,
+    onReveal: () => {},
+  })
+  const all = texts(tree)
+  assert.ok(all.includes(internals.COPY.worksEmptyTitle.zh))
+  assert.ok(all.includes(internals.COPY.worksEmptyBody.zh))
+  assert.equal(byClass(tree, 'mcs-path').props.title, works.root, '路径要能悬停看全')
+  assert.equal(byClass(tree, 'mcs-works-count').children[0], '0 份作品')
+  // 没有文件管理器时不画「在文件夹中打开」：不留死按钮。
+  assert.ok(!all.includes(internals.COPY.worksOpenFolder.zh))
+  const goStart = byClassAll(tree, 'mcs-ghost').find((button) => texts(button).includes(internals.COPY.worksGoStart.zh))
+  assert.ok(goStart !== undefined, '空状态要有一个开始的动作')
+  goStart.props.onClick()
+  assert.deepEqual(started, [true])
+})
+
+test('作品页：列出作品（封面 + 标题 + 产物说明），点开进详情并能回列表', () => {
+  const work = {
+    id: '2026-11-27-一篇长文',
+    title: '一篇长文',
+    kind: 'video',
+    entry: '一篇长文.html',
+    cover: 'cards/output/xhs-01-cover.png',
+    files: [{ path: '一篇长文.html' }, { path: 'cards/output/xhs-01-cover.png' }],
+    counts: { pages: 1, cards: 6, covers: 2, videos: 1 },
+    updatedAt: new Date().toISOString(),
+    folder: '/tmp/mcs-works/2026-11-27-一篇长文',
+  }
+  const works = sampleWorks({ items: [work], total: 1 })
+  const selected = []
+  const props = {
+    works,
+    text: (leaf) => leaf.zh,
+    api: fakeWorksApi(),
+    selected: null,
+    onSelect: (id) => selected.push(id),
+    onRefresh: () => {},
+    onStart: () => {},
+    reveal: 'explorer',
+    onReveal: () => {},
+  }
+  const list = internals.WorksPage(props)
+  assert.equal(byClass(list, 'mcs-works-count').children[0], '1 份作品')
+  const thumb = byClass(list, 'mcs-work-thumb')
+  assert.equal(thumb.type, 'img')
+  assert.ok(thumb.props.src.includes('xhs-01-cover.png'))
+  assert.equal(thumb.props.loading, 'lazy')
+  const meta = byClass(list, 'mcs-work-meta').children[0]
+  assert.ok(meta.includes('网页') && meta.includes('卡片 6 张') && meta.includes('封面 2 张'), meta)
+  byClass(list, 'mcs-work').props.onClick()
+  assert.deepEqual(selected, [work.id])
+  // 有文件管理器时两条「在文件夹中打开」都会画出来（列表头 + 详情）。
+  assert.ok(texts(list).includes(internals.COPY.worksOpenFolder.zh))
+
+  const back = []
+  const detail = internals.WorksPage({ ...props, selected: work.id })
+  assert.ok(byClass(detail, 'mcs-detail-title') !== undefined, '详情用自己的标题')
+  assert.deepEqual(texts(byClass(detail, 'mcs-detail-title')), [work.title])
+  const frame = byClass(detail, 'mcs-preview-frame')
+  assert.ok(frame !== undefined, 'HTML 产物页内预览')
+  assert.ok(frame.props.sandbox.includes('allow-scripts'), '页面自己的交互要能跑')
+  assert.ok(!frame.props.sandbox.includes('allow-same-origin'), '不能给作品页面宿主同源身份')
+  assert.equal(byClassAll(detail, 'mcs-file').length, 2)
+  byClass(detail, 'mcs-back').props.onClick()
+  assert.deepEqual(back, [])
+  const detailBack = internals.WorksPage({ ...props, selected: work.id, onSelect: (id) => back.push(id) })
+  byClass(detailBack, 'mcs-back').props.onClick()
+  assert.deepEqual(back, [null])
+})
+
+test('作品详情：图片与视频各自用对应的预览元素', () => {
+  const base = {
+    works: sampleWorks(),
+    text: (leaf) => leaf.zh,
+    api: fakeWorksApi(),
+    selected: null,
+    onSelect: () => {},
+    onRefresh: () => {},
+    onStart: () => {},
+    reveal: null,
+    onReveal: () => {},
+  }
+  const image = { id: 'a', title: '图', entry: 'cards/output/xhs-01.png', cover: null, files: [{ path: 'cards/output/xhs-01.png' }], counts: { pages: 0, cards: 1, covers: 0, videos: 0 }, updatedAt: new Date().toISOString() }
+  const video = { ...image, id: 'b', title: '视频', entry: '成片.mp4', counts: { pages: 0, cards: 0, covers: 0, videos: 1 } }
+  assert.equal(byClass(internals.WorkDetail({ ...base, work: image }), 'mcs-preview-image').type, 'img')
+  const player = byClass(internals.WorkDetail({ ...base, work: video }), 'mcs-preview-video')
+  assert.equal(player.type, 'video')
+  assert.equal(player.props.controls, true)
+})
+
+test('作品列表：没有封面的作品画占位图标，不是坏图', () => {
+  const work = {
+    id: 'no-cover',
+    title: '没有封面',
+    kind: 'files',
+    entry: 'notes.pdf',
+    cover: null,
+    files: [{ path: 'notes.pdf' }],
+    counts: { pages: 0, cards: 0, covers: 0, videos: 0 },
+    updatedAt: new Date().toISOString(),
+  }
+  const tree = internals.WorksPage({
+    works: sampleWorks({ items: [work], total: 1 }),
+    text: (leaf) => leaf.zh,
+    api: fakeWorksApi(),
+    selected: null,
+    onSelect: () => {},
+    onRefresh: () => {},
+    onStart: () => {},
+    reveal: null,
+    onReveal: () => {},
+  })
+  assert.equal(byClass(tree, 'mcs-work-thumb mcs-work-thumb-empty') !== undefined, true)
+  assert.equal(byClass(tree, 'mcs-work-thumb'), undefined, '没有封面时不该渲染 <img>')
+})
+
+test('作品详情：选中的作品被删掉后回落到列表，而不是空白页', () => {
+  const tree = internals.WorksPage({
+    works: sampleWorks({ items: [], total: 0 }),
+    text: (leaf) => leaf.zh,
+    api: fakeWorksApi(),
+    selected: '已经不在了',
+    onSelect: () => {},
+    onRefresh: () => {},
+    onStart: () => {},
+    reveal: null,
+    onReveal: () => {},
+  })
+  assert.ok(byClass(tree, 'mcs-works-top') !== undefined, '应回到列表')
+  assert.ok(texts(tree).includes(internals.COPY.worksEmptyTitle.zh))
+})
+
+test('详情里的目录按存放位置缩写（和列表一致），缩不了就原样', () => {
+  const works = sampleWorks({ root: '/tmp/mcs-works', displayRoot: '~/Documents/DSH/内容工作台' })
+  assert.equal(internals.displayFolder({ folder: '/tmp/mcs-works/一条' }, works), '~/Documents/DSH/内容工作台/一条')
+  assert.equal(internals.displayFolder({ folder: '/elsewhere/x' }, works), '/elsewhere/x', '不在存放位置里就原样')
+  assert.equal(internals.displayFolder({}, works), '')
+  assert.equal(internals.displayFolder({ folder: '/tmp/x' }, { root: '', displayRoot: '' }), '/tmp/x')
+})
+
+test('作品页读不到接口：说明宿主没有作品接口，而不是丢一个错误码', () => {
+  const text = (leaf) => leaf.zh
+  assert.equal(internals.worksProblem({ error: 'read-failed' }, text), internals.COPY.worksUnsupported.zh)
+  assert.equal(internals.worksProblem({ error: 'http-404' }, text), internals.COPY.worksUnsupported.zh)
+  // 401/403 是宿主准入拦下的：引导刷新，而不是说「没有接口」。
+  assert.equal(internals.worksProblem({ error: 'unauthorized' }, text), internals.COPY.worksUnauthorized.zh)
+  assert.equal(internals.worksProblem({ error: 'http-401' }, text), internals.COPY.worksUnauthorized.zh)
+  assert.equal(internals.worksProblem({ error: 'forbidden' }, text), internals.COPY.worksUnauthorized.zh)
+  const other = internals.worksProblem({ error: 'mkdir-failed' }, text)
+  assert.ok(other.startsWith(internals.COPY.worksError.zh), other)
+  assert.ok(other.includes(internals.COPY.locationErrors['mkdir-failed'].zh), other)
+})
+
+test('保存存放位置：调用接口、更新页面、给出结果；失败按错误码说明', async () => {
+  const { ctx } = fakeContext()
+  const i18n = internals.createI18n(ctx)
+  const store = internals.createStore(true)
+  const saved = []
+  const snapshots = []
+  const api = fakeWorksApi({
+    setRoot: async (path) => {
+      saved.push(path)
+      return sampleWorks({ root: path, items: [] })
+    },
+  })
+  const props = {
+    store,
+    i18n,
+    onEntryChange: () => {},
+    baseId: 'test',
+    works: sampleWorks(),
+    api,
+    reveal: null,
+    onRootSaved: (data) => snapshots.push(data),
+    onReveal: () => {},
+  }
+  const mounted = mount(internals.SettingsPage, props, { id: 'test' })
+  const input = flatten(mounted.tree).find((element) => element.type === 'input')
+  input.props.onChange({ target: { value: '~/Documents/新位置' } })
+  byClass(mounted.tree, 'mcs-cta mcs-cta-inline').props.onClick()
+  assert.equal(byClass(mounted.tree, 'mcs-cta mcs-cta-inline').props.disabled, true, '保存中禁用，避免连点')
+  await settle()
+  assert.deepEqual(saved, ['~/Documents/新位置'])
+  assert.equal(snapshots.length, 1)
+  assert.equal(snapshots[0].root, '~/Documents/新位置')
+  assert.equal(byClass(mounted.tree, 'mcs-cta mcs-cta-inline').props.disabled, false)
+  assert.ok(texts(mounted.tree).includes(internals.COPY.locationSaved.zh))
+
+  // 失败：显示对应错误码的说明，输入框内容保留，让人改完再存。
+  const failing = mount(internals.SettingsPage, {
+    ...props,
+    api: fakeWorksApi({ setRoot: async () => { throw Object.assign(new Error('is-root'), { code: 'is-root' }) } }),
+  }, { id: 'test2' })
+  flatten(failing.tree).find((element) => element.type === 'input').props.onChange({ target: { value: 'C:\\' } })
+  byClass(failing.tree, 'mcs-cta mcs-cta-inline').props.onClick()
+  await settle()
+  const alert = flatten(failing.tree).find((element) => element.props.role === 'alert')
+  assert.ok(alert !== undefined)
+  assert.deepEqual(alert.children, [`${internals.COPY.locationError.zh}${internals.COPY.locationErrors['is-root'].zh}`])
+})
+
+test('设置页：宿主没有作品接口时说明原因并停用保存/恢复默认', () => {
+  const { ctx } = fakeContext()
+  const i18n = internals.createI18n(ctx)
+  const works = { ...internals.EMPTY_WORKS, status: 'error', error: 'http-404' }
+  const view = internals.SettingsPage({
+    store: internals.createStore(true),
+    i18n,
+    onEntryChange: () => {},
+    baseId: 'test',
+    works,
+    api: fakeWorksApi(),
+    reveal: null,
+    onRootSaved: () => {},
+    onReveal: () => {},
+  })
+  const all = texts(view)
+  assert.ok(all.includes(internals.COPY.worksUnsupported.zh), '要说明宿主没有作品接口')
+  assert.equal(byClass(view, 'mcs-cta mcs-cta-inline').props.disabled, true, '不能假装能保存')
+  assert.equal(byClass(view, 'mcs-ghost').props.disabled, true, '恢复默认也要停用')
+  assert.ok(!all.includes(internals.COPY.locationDefault.zh), '默认位置未知时不要留下空的「默认：」')
+})
+
+test('在文件夹中打开：探测宿主文件管理器；失败不假装成功', async () => {
+  const calls = []
+  const fakeFetch = async (url, init) => {
+    calls.push({ url: String(url), init })
+    if (String(url).endsWith('open-in-app/apps')) {
+      return { ok: true, status: 200, json: async () => ({ apps: ['vscode', 'explorer'] }) }
+    }
+    return { ok: true, status: 200, json: async () => ({}) }
+  }
+  assert.equal(await internals.probeFileManager(fakeFetch), 'explorer')
+  assert.equal(await internals.probeFileManager(async () => ({ ok: false, status: 401, json: async () => ({}) })), null)
+  assert.equal(await internals.probeFileManager(async () => { throw new Error('offline') }), null)
+  assert.equal(await internals.revealFolder('explorer', '/tmp/x', fakeFetch), true)
+  const open = calls.find((call) => call.url.endsWith('open-in-app/open'))
+  assert.equal(open.init.method, 'POST')
+  assert.deepEqual(JSON.parse(open.init.body), { app: 'explorer', path: '/tmp/x' })
+  assert.equal(await internals.revealFolder(null, '/tmp/x', fakeFetch), false, '没有能力时什么都不做')
+  assert.equal(await internals.revealFolder('explorer', '', fakeFetch), false)
+})
+
+test('面板：切到作品页签会渲染作品页并给出空状态', async () => {
+  globalThis.fetch = async (url) => (String(url).endsWith('/api/works')
+    ? {
+      ok: true,
+      status: 200,
+      json: async () => ({ root: '/tmp/works', displayRoot: '/tmp/works', defaultRoot: '/tmp/works', exists: true, items: [], total: 0 }),
+    }
+    : { ok: false, status: 404, json: async () => ({ error: 'not-found' }) })
+  try {
+    const fake = fakeContext()
+    const mounted = mountPanel(fake)
+    await settle()
+    byRole(mounted.tree, 'tab')[1].props.onClick()
+    await settle()
+    assert.ok(byClass(mounted.tree, 'mcs-works-top') !== undefined, '作品页应真的渲染出来')
+    assert.ok(texts(mounted.tree).includes(internals.COPY.worksEmptyTitle.zh))
+    assert.deepEqual(byRole(mounted.tree, 'tabpanel').map((panel) => panel.props.hidden), [true, false, true])
+  } finally {
+    delete globalThis.fetch
+  }
+})
+
+test('面板挂载时读一次作品接口，开始按钮把存放位置写进草稿', async () => {
+  const requested = []
+  globalThis.fetch = async (url) => {
+    requested.push(String(url))
+    if (String(url).endsWith('/api/works')) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ root: '/tmp/works', displayRoot: '/tmp/works', defaultRoot: '/tmp/works', exists: true, items: [], total: 0 }),
+      }
+    }
+    return { ok: false, status: 404, json: async () => ({ error: 'not-found' }) }
+  }
+  try {
+    const fake = fakeContext()
+    const mounted = mountPanel(fake)
+    await settle()
+    assert.ok(requested.some((url) => url.endsWith('/api/works')), '挂载时读作品列表')
+    assert.ok(requested.some((url) => url.endsWith('open-in-app/apps')), '顺带探测文件管理器')
+    byClass(mounted.tree, 'mcs-cta').props.onClick()
+    assert.ok(fake.started[0][1].prompt.includes('/tmp/works'), '存放位置要写进草稿')
+  } finally {
+    delete globalThis.fetch
+  }
+})
+
+test('作品页：刷新失败但已有列表时保留列表，只在上面加一条错误', () => {
+  const work = {
+    id: 'kept',
+    title: '已经读到的作品',
+    kind: 'page',
+    entry: 'index.html',
+    cover: null,
+    files: [{ path: 'index.html' }],
+    counts: { pages: 1, cards: 0, covers: 0, videos: 0 },
+    updatedAt: new Date().toISOString(),
+  }
+  const retried = []
+  const tree = internals.WorksPage({
+    works: sampleWorks({ items: [work], total: 1, status: 'error', error: 'http-500' }),
+    text: (leaf) => leaf.zh,
+    api: fakeWorksApi(),
+    selected: null,
+    onSelect: () => {},
+    onRefresh: () => retried.push(true),
+    onStart: () => {},
+    reveal: null,
+    onReveal: () => {},
+  })
+  assert.equal(byClassAll(tree, 'mcs-work').length, 1, '已有的列表不能被错误整块替换')
+  const alert = flatten(tree).find((element) => element.props.role === 'alert')
+  assert.ok(alert !== undefined, '要在列表上方给出错误')
+  byClass(tree, 'mcs-retry').props.onClick()
+  assert.deepEqual(retried, [true])
+})
+
+test('相对时间：超过 30 天按界面语言用 Intl 格式化', () => {
+  const text = (leaf) => leaf.zh
+  const iso = new Date('2026-01-05T12:00:00Z').toISOString()
+  const now = Date.parse('2026-11-28T00:00:00Z')
+  const zh = internals.relativeTime(iso, text, now, 'zh')
+  const en = internals.relativeTime(iso, text, now, 'en')
+  assert.match(zh, /2026/u)
+  assert.match(en, /2026/u)
+  assert.notEqual(zh, en, '中英日期写法不同，不能手拼 ISO 日期糊弄过去')
+  assert.ok(zh.includes('/') || zh.includes('年'), zh)
+  assert.ok(en.includes('/'), en)
+})
+
+test('作品详情：Esc 返回列表', () => {
+  const work = {
+    id: 'esc',
+    title: '一条',
+    kind: 'page',
+    entry: 'index.html',
+    cover: null,
+    files: [{ path: 'index.html' }],
+    counts: { pages: 1, cards: 0, covers: 0, videos: 0 },
+    updatedAt: new Date().toISOString(),
+  }
+  const back = []
+  const detail = internals.WorkDetail({
+    work,
+    text: (leaf) => leaf.zh,
+    api: fakeWorksApi(),
+    onBack: () => back.push(true),
+    reveal: null,
+    onReveal: () => {},
+  })
+  detail.props.onKeyDown({ key: 'Escape', preventDefault() {} })
+  assert.deepEqual(back, [true])
+})
+
+test('设置页：说明与错误都关联到输入框（aria-describedby / aria-invalid）', async () => {
+  const { ctx } = fakeContext()
+  const i18n = internals.createI18n(ctx)
+  const props = {
+    store: internals.createStore(true),
+    i18n,
+    onEntryChange: () => {},
+    baseId: 'test',
+    works: sampleWorks(),
+    api: fakeWorksApi({
+      setRoot: async () => {
+        throw Object.assign(new Error('is-root'), { code: 'is-root' })
+      },
+    }),
+    reveal: null,
+    onRootSaved: () => {},
+    onReveal: () => {},
+  }
+  const mounted = mount(internals.SettingsPage, props, { id: 'test' })
+  const inputOf = (tree) => flatten(tree).find((element) => element.type === 'input')
+  assert.equal(inputOf(mounted.tree).props['aria-describedby'], 'test-location-hint')
+  assert.equal(inputOf(mounted.tree).props['aria-invalid'], undefined)
+  assert.equal(flatten(mounted.tree).filter((element) => element.props.id === 'test-location-hint').length, 1, '说明节点要存在')
+
+  inputOf(mounted.tree).props.onChange({ target: { value: 'C:\\' } })
+  byClass(mounted.tree, 'mcs-cta mcs-cta-inline').props.onClick()
+  await settle()
+  assert.equal(inputOf(mounted.tree).props['aria-invalid'], 'true')
+  assert.equal(inputOf(mounted.tree).props['aria-describedby'], 'test-location-hint test-location-status')
+  assert.equal(flatten(mounted.tree).filter((element) => element.props.id === 'test-location-status').length, 1)
 })

@@ -60,6 +60,12 @@ if (fs.existsSync(path.join(pkg, 'client.js'))) {
   check('client palette block carries swatches', (split.palette.match(/#[0-9a-fA-F]{6}/g) ?? []).length >= 2)
   check('client avoids packaging its own React', !/require\(['"]react-dom/.test(client))
   check('client avoids internal client packages', !client.includes('@deepseek-ai/dsh-client-'))
+
+  // 产物缩略图是内联 SVG：必须真的被渲染、且不走外部位图（否则又要多一份资源路由与缓存约定）。
+  // 包名从 manifest 取，改名后这条不会静默失效。
+  const assetRoute = new RegExp(`plugins/${manifest.name.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')}/assets`, 'u')
+  check('client renders preset thumbnails', client.includes('PRESET_ART[preset.id]') && client.includes('mcs-preset-thumb'))
+  check('client has no bitmap thumbnail assets', !assetRoute.test(client))
 }
 
 // ---------------------------------------------------------------- README 截图

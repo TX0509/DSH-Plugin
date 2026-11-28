@@ -317,6 +317,8 @@ function replaceBlock(source, block, file) {
 }
 
 const outputs = []
+// 对外输出的路径统一用 `/`：Windows 上 join() 会给反斜杠，测试与文档都按 POSIX 写法匹配。
+const portable = (rel) => rel.replace(/\\/gu, '/')
 for (const [key, rel] of Object.entries(TARGETS)) {
   const file = join(packageDir, rel)
   if (!existsSync(file)) fatal(`找不到目标文件 ${file}`)
@@ -344,7 +346,7 @@ if (flags.has('--check')) {
     process.stdout.write(`已同步，无需改动。\n${summary}\n`)
     process.exit(0)
   }
-  process.stdout.write(`与 ${themesFile} 不一致：\n  ${drift.map((output) => output.rel).join('\n  ')}\n${summary}\n`
+  process.stdout.write(`与 ${themesFile} 不一致：\n  ${drift.map((output) => portable(output.rel)).join('\n  ')}\n${summary}\n`
     + '  跑 node scripts/sync-themes.mjs 同步（会自动重算 MANIFEST）。\n')
   process.exit(1)
 }
@@ -365,13 +367,13 @@ for (const output of drift) {
   try {
     writeAtomic(output.file, output.next)
   } catch (cause) {
-    process.stderr.write(`写入 ${output.rel} 失败：${cause.message}\n`)
+    process.stderr.write(`写入 ${portable(output.rel)} 失败：${cause.message}\n`)
     process.exit(1)
   }
 }
 process.stdout.write(drift.length === 0
   ? `已是最新，未改动。\n${summary}\n`
-  : `已写入：\n  ${drift.map((output) => output.rel).join('\n  ')}\n${summary}\n`)
+  : `已写入：\n  ${drift.map((output) => portable(output.rel)).join('\n  ')}\n${summary}\n`)
 
 // 文档改了就要重算清单，否则 `node --test` 的「副本与 MANIFEST 一致」会失败。
 if (drift.length > 0 && existsSync(join(packageDir, 'scripts', 'sync-assets.mjs'))) {

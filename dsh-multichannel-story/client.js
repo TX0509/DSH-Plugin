@@ -65,6 +65,13 @@ window.__ModuleLoader__.load({
       start: { zh: '开始', en: 'Start' },
       ctaBusy: { zh: '正在打开…', en: 'Opening…' },
       ctaDone: { zh: '已请求写入草稿。去会话里补上文章或选题，再发送（没打开会话时那里会有提示）。', en: 'Asked to write the draft. Add your article or topic in the Session, then send (any failure to open it is reported there).' },
+      // 草稿末尾留一行占位：指令只说了「做什么」，内容还得用户自己给。
+      // 光靠点击后那行状态提示不够——用户经常直接按发送，占位留在输入框里才看得见。
+      // 内容有两条路：贴正文，或用宿主输入框自带的上传/附件（DSH 支持传文件），所以两句都提。
+      contentHint: {
+        zh: '（内容：把文章全文贴在这里，或把文件上传到输入框，贴完再发送）',
+        en: '(Content: paste the article text here, or upload the file into the composer, then send.)',
+      },
       tabDescription: { zh: '一条内容做成网页、卡片、封面，可选视频', en: 'One piece → page, cards, covers, optional video' },
       settingsTitle: { zh: '入口与偏好', en: 'Entry and preference' },
       toggle: { zh: '在左侧边栏显示入口', en: 'Show entry in the left sidebar' },
@@ -110,6 +117,45 @@ window.__ModuleLoader__.load({
         },
       },
     ]
+
+    /**
+     * 产物缩略图：手绘的线性小图（viewBox 112×72），只用矩形与折线路径，元素少、线宽 1.2，
+     * 缩到 64px 也不糊。颜色由 CSS 的 `currentColor` 决定——亮色主题下是墨线、暗色主题下是纸线，
+     * 所以一套图在两种主题里都不用换，也没有额外位图要打包。
+     */
+    const PRESET_ART = {
+      deck: [
+        // 一页长文
+        ['rect', { x: 6, y: 10, width: 30, height: 48, rx: 2 }],
+        ['path', { d: 'M12 20h18M12 27h16M12 34h12' }],
+        // 三张图文卡片
+        ['rect', { x: 44, y: 18, width: 22, height: 32, rx: 2, transform: 'rotate(-8 55 34)' }],
+        ['rect', { x: 50, y: 16, width: 22, height: 32, rx: 2, transform: 'rotate(6 61 32)' }],
+        ['path', { d: 'M52 42h14M52 37h9' }],
+        // 一张 21:9 封面
+        ['rect', { x: 80, y: 22, width: 26, height: 18, rx: 2 }],
+        ['path', { d: 'M84 36l6-7 5 4 7-6' }],
+      ],
+      video: [
+        // 竖屏成片
+        ['rect', { x: 6, y: 10, width: 30, height: 52, rx: 4 }],
+        ['path', { d: 'M17 30l9 6-9 6z' }],
+        // 旁白波形
+        ['path', { d: 'M45 36v-5M51 36v-11M57 36v-16M63 36v-9M69 36v-19M75 36v-13M81 36v-7M87 36v-14M93 36v-6' }],
+        // 时间轴
+        ['path', { d: 'M44 60h60' }],
+        ['path', { d: 'M44 57v6M52 57v6M60 57v6M68 57v6M76 57v6M84 57v6M92 57v6M100 57v6' }],
+      ],
+      page: [
+        // 一张网页长文：标题、正文、图、表
+        ['rect', { x: 10, y: 8, width: 92, height: 56, rx: 2 }],
+        ['path', { d: 'M20 18h52M20 26h44M20 32h38M20 38h26' }],
+        ['rect', { x: 20, y: 44, width: 34, height: 14, rx: 1 }],
+        ['path', { d: 'M25 55l6-6 4 3 6-7 5 4' }],
+        ['rect', { x: 60, y: 44, width: 32, height: 14, rx: 1 }],
+        ['path', { d: 'M60 49h32M60 54h32M76 44v14' }],
+      ],
+    }
 
     // <mcs:themes:begin>
     /**
@@ -212,7 +258,9 @@ window.__ModuleLoader__.load({
       const preset = PRESETS.find((item) => item.id === presetId) ?? PRESETS[0]
       // 中文句号后不需要空格，英文句子之间需要；用文案叶子让 i18n 服务决定。
       const gap = text({ zh: '', en: ' ' })
-      return `${text(START_PREFIX)}${text(preset.prompt)}${gap}${styleClause(text, choice)}`
+      // 内容占位另起一段：指令段和「贴内容」的位置分开，用户不会把文章粘进句子里。
+      const block = text({ zh: '\n\n', en: '\n\n' })
+      return `${text(START_PREFIX)}${text(preset.prompt)}${gap}${styleClause(text, choice)}${block}${text(COPY.contentHint)}`
     }
 
     // ---------------------------------------------------------------- 样式
@@ -236,6 +284,9 @@ window.__ModuleLoader__.load({
   --r-sm: var(--dsw-radius-sm, 8px);
   --r-md: var(--dsw-radius-md, 12px);
   --r-lg: var(--dsw-radius-lg, 16px);
+  /* 预设卡片右端的装饰缩略图尺寸：网格列宽与图本身共用这一份，窄窗口只覆盖这两个变量。 */
+  --thumb-w: 112px;
+  --thumb-h: 72px;
   --serif: "Songti SC", "STSong", "SimSun", "宋体", "Noto Serif SC", "Source Han Serif SC", "Source Han Serif CN", Georgia, serif;
   --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   --ease: cubic-bezier(.2, .8, .2, 1);
@@ -316,12 +367,15 @@ window.__ModuleLoader__.load({
 .mcs-page > .mcs-section:first-child { margin-top: 0; }
 .mcs-presets { display: flex; flex-direction: column; gap: 8px; }
 .mcs-presets-wrap { margin-top: 0; }
-/* 预设做成竖排单选行：标题/标签一行、说明一行，比三列窄卡好读，也不会让标签压住标题。 */
+/* 预设做成竖排单选行：标题/标签一行、说明一行，右端一张装饰缩略图；
+   比三列窄卡好读，也不会让标签压住标题。 */
 .mcs-preset {
   display: grid;
-  grid-template-columns: 16px minmax(0, 1fr) auto;
+  /* 圆点 / 文字 / 缩略图：第三列跟着缩略图尺寸走（--thumb-w 在 .mcs-root 上定义，
+     窄窗口只改变量，列宽与图宽不会各写一份而对不上）。 */
+  grid-template-columns: 16px minmax(0, 1fr) var(--thumb-w);
   grid-template-rows: auto auto;
-  column-gap: 10px;
+  column-gap: 12px;
   row-gap: 3px;
   align-items: start;
   padding: 12px 14px;
@@ -346,11 +400,11 @@ window.__ModuleLoader__.load({
   box-shadow: inset 0 0 0 1px var(--line-strong);
 }
 .mcs-preset[aria-checked="true"] .mcs-preset-dot { background: var(--accent); box-shadow: none; }
-.mcs-preset-title { grid-column: 2; grid-row: 1; color: var(--ink); font-size: 13.5px; line-height: 21px; font-weight: 500; }
+/* 标题与标签同占第 2 列第 1 行：第 3 列让给缩略图。 */
+.mcs-preset-head { grid-column: 2; grid-row: 1; display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
+.mcs-preset-title { min-width: 0; overflow: hidden; color: var(--ink); font-size: 13.5px; line-height: 21px; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
 .mcs-preset-tag {
-  grid-column: 3;
-  grid-row: 1;
-  margin-left: 8px;
+  flex: none;
   padding: 0 7px;
   border-radius: 999px;
   box-shadow: inset 0 0 0 .5px var(--line);
@@ -363,7 +417,22 @@ window.__ModuleLoader__.load({
   color: var(--accent);
   box-shadow: inset 0 0 0 .5px color-mix(in srgb, var(--accent) 45%, transparent);
 }
-.mcs-preset-desc { grid-column: 2 / span 2; grid-row: 2; color: var(--ink2); font-size: 12px; line-height: 19px; }
+.mcs-preset-desc { grid-column: 2; grid-row: 2; color: var(--ink2); font-size: 12px; line-height: 19px; }
+/* 装饰缩略图：内联 SVG 线稿，描边用 currentColor——暗色主题是纸线、亮色主题是墨线，
+   一套图两种主题都成立，也没有位图要打包。线宽与圆角只在这里定，图形数据在 PRESET_ART。 */
+.mcs-preset-thumb {
+  grid-column: 3;
+  grid-row: 1 / span 2;
+  width: var(--thumb-w);
+  height: var(--thumb-h);
+  align-self: center;
+  color: var(--ink2);
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
 
 /* 风格：胶囊单选。选中用实心墨色（和主按钮同一对 token），
    浅色主题下也能看出当前档，不依赖 layer 之间的细微差别。 */
@@ -488,6 +557,9 @@ window.__ModuleLoader__.load({
   .mcs-main { padding: 24px 16px 56px; }
   .mcs-title { font-size: 26px; line-height: 36px; }
   .mcs-cta { width: 100%; }
+  /* 窄窗口把缩略图收成方形小块：文字列只有 16px 圆点 + 文字，不能再让 112px 的图抢宽度。
+     SVG 在 64×64 里按 viewBox 等比缩放（xMidYMid meet），横向构图会上下留白，不会裁掉左右两侧。 */
+  .mcs-root { --thumb-w: 64px; --thumb-h: 64px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .mcs-cta, .mcs-tab, .mcs-preset, .mcs-style, .mcs-theme, .mcs-switch, .mcs-switch::after { transition: none; }
@@ -728,9 +800,23 @@ html[data-platform="darwin"] .mcs-host-main .mcs-topbar {
         onClick: () => onChange(preset.id),
       },
       h('span', { className: 'mcs-preset-dot', 'aria-hidden': true }),
-      h('span', { className: 'mcs-preset-title', id: `${baseId}-preset-${preset.id}-title` }, text(preset.title)),
-      h('span', { className: 'mcs-preset-tag' }, text(preset.tag)),
-      h('span', { className: 'mcs-preset-desc', id: `${baseId}-preset-${preset.id}-desc` }, text(preset.desc)))))
+      // 标题与标签放同一行，把第三列让给缩略图。
+      // 标题给了 ellipsis，窄窗口可能被截断，所以补一条 title 让悬停能看到全称。
+      h('span', { className: 'mcs-preset-head' },
+        h('span', {
+          className: 'mcs-preset-title',
+          id: `${baseId}-preset-${preset.id}-title`,
+          title: text(preset.title),
+        }, text(preset.title)),
+        h('span', { className: 'mcs-preset-tag' }, text(preset.tag))),
+      h('span', { className: 'mcs-preset-desc', id: `${baseId}-preset-${preset.id}-desc` }, text(preset.desc)),
+      // 纯装饰：不进无障碍树，也不表达选中态（选中仍靠圆点 + 描边 + 底色）。
+      h('svg', {
+        className: 'mcs-preset-thumb',
+        viewBox: '0 0 112 72',
+        'aria-hidden': true,
+        focusable: false,
+      }, (PRESET_ART[preset.id] ?? []).map(([tag, props], index) => h(tag, { key: index, ...props }))))))
     }
 
     // ---------------------------------------------------------------- 两个视图
@@ -1164,6 +1250,7 @@ html[data-platform="darwin"] .mcs-host-main .mcs-topbar {
         CHOICE_KEY,
         DEFAULT_CHOICE,
         ICONS,
+        PRESET_ART,
         promptFor,
         styleClause,
         normalizeChoice,

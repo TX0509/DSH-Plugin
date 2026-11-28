@@ -26,18 +26,19 @@
 
 ## 界面：工作台与可选入口
 
-![内容工作台：产物预设 + 风格与配色（瑞士风 · 柠檬黄）](docs/workbench.png)
+![内容工作台：产物预设 + 风格与配色（瑞士风 · 柠檬黄）。这张截图来自 1.4.x，还没有预设缩略图与内容占位](docs/workbench.png)
 
 界面走宿主自己的面板语言（语义 token、宿主字体、衬线标题、克制动效），结构上按**行动优先**组织：
 
 - **入口**：左侧边栏全局面板区多一个「内容工作台」（工作台图标 + 名称，排在 歸藏设计 之后）。
 - **工作台**（主区域）：顶部是品牌 + 两个页签
-  - **开始**：标题「内容工作台」→ **三档产物预设**（网页 + 卡片 + 封面 / 网页 + 卡片 + 封面 + 视频 / 只要网页长文，各带「默认 / 含视频 / 单页」标签与差异说明）→ **风格与配色**（不预设：默认停在「自动」，由技能先给建议；点「杂志风 / 瑞士风」才展开该风格的配色色卡，套数以「歸藏设计」插件的 `themes.json` 为准，当前杂志风 6 套、瑞士风 4 套）→ 主按钮只写「开始」（做哪一档由上面的单选组表达，按钮里不再重复；读屏名是「开始：<档位> · <风格>」）→ 成功后一行状态提示。页面刻意只留行动：导语、kicker、小节标题、CTA 旁注、右侧「开跑前会检查」与四步流程、以及提示词预览都不再渲染（预设分组的无障碍名仍保留在 `aria-label` 上）；
+  - **开始**：标题「内容工作台」→ **三档产物预设**（网页 + 卡片 + 封面 / 网页 + 卡片 + 封面 + 视频 / 只要网页长文，各带「默认 / 含视频 / 单页」标签、差异说明，以及右端一张 112×72 的装饰线稿：长文页 + 图文卡片 + 封面 / 竖屏成片 + 旁白波形 + 时间轴 / 单页长文，各自构图）→ **风格与配色**（不预设：默认停在「自动」，由技能先给建议；点「杂志风 / 瑞士风」才展开该风格的配色色卡，套数以「歸藏设计」插件的 `themes.json` 为准，当前杂志风 6 套、瑞士风 4 套）→ 主按钮只写「开始」（做哪一档由上面的单选组表达，按钮里不再重复；读屏名是「开始：<档位> · <风格>」）→ 成功后一行状态提示。页面刻意只留行动：导语、kicker、小节标题、CTA 旁注、右侧「开跑前会检查」与四步流程、以及提示词预览都不再渲染（预设分组的无障碍名仍保留在 `aria-label` 上）；
   - **设置**：按「分组标题 + 卡片」组织，分组标题用 `h2` + 15px（不是开始页那种 30px 页面大标题，后面再加分组时同层级往下排）。目前只有一个分组「入口与偏好」，里面是「在左侧边栏显示入口」开关。
 - **风格与配色**：两段单选——风格（自动 / 杂志风 / 瑞士风，默认自动）与配色（选定风格后的该风格主题），色卡用主题自己的纸色 + 强调色对角切开预览。选择会以 `--style <id> --theme <id>` 的形式跟在产物指令后面写进草稿，技能照做、不再追问风格；停在「自动」时指令会要求技能先给 2–3 组「风格 + 配色」建议再动手。id 与「歸藏设计」插件的 `themes.json` 同一套（`assets/` 里的技能文档也列了同一张表），选一套就等于同时决定网页、卡片 seed、封面与视频 token。选择是纯 UI 偏好，存在浏览器 `localStorage`（`dsh-multichannel-story:style`），坏值或不兼容组合会回落到「自动」。
-- **一键开始**：主按钮新开会话，把一段**自然语言指令**（点名 `multichannel-story` 技能 + 本次产物 + 风格与配色）写进输入框；**已有草稿时追加**而不是覆盖，也不会自动发送。刻意不用斜杠命令：宿主只在整段草稿以 `/` 开头时把它当命令裁决（`dsh-client-ui-conversation` 的 input machine），而这里会复用「空白会话」的未发送草稿，追加进去的文本不在开头，斜杠就退化成普通消息、技能不会被调用；自然语言点名在两种情况下都成立。斜杠命令仍可手动输入。打开期间按钮禁用并显示「正在打开…」，避免连点开两个会话；失败时 `role="alert"` + 「重试」，成功时给一行状态提示（会话没能打开时由宿主在会话区提示）。
+- **产物缩略图**：**内联 SVG 线稿**，图形数据在 `client.js` 的 `PRESET_ART`（viewBox 112×72，只用 rect / path），描边色是 CSS 的 `currentColor` ——亮色主题下是墨线、暗色主题下是纸线，一套图两种主题都成立。包内没有位图，也不需要包资源路由，所以没有「换图要换文件名」的缓存约定；改图形只改 `PRESET_ART`，线宽/圆角在 `.mcs-preset-thumb` 里。图只做装饰：`aria-hidden`，不参与选中态（选中仍靠圆点 + 描边 + 底色），卡片高度由固定的 112×72 决定。
+- **一键开始**：主按钮新开会话，把一段**自然语言指令**（点名 `multichannel-story` 技能 + 本次产物 + 风格与配色）写进输入框，指令末尾另起一段留一行**内容占位**「（内容：把文章全文贴在这里，或把文件上传到输入框，贴完再发送）」——只写「做什么」不写素材，用户容易直接发送，占位留在输入框里才看得见；素材既可以粘贴正文，也可以用宿主输入框自带的文件上传/附件；**已有草稿时追加**而不是覆盖，也不会自动发送。刻意不用斜杠命令：宿主只在整段草稿以 `/` 开头时把它当命令裁决（`dsh-client-ui-conversation` 的 input machine），而这里会复用「空白会话」的未发送草稿，追加进去的文本不在开头，斜杠就退化成普通消息、技能不会被调用；自然语言点名在两种情况下都成立。斜杠命令仍可手动输入。打开期间按钮禁用并显示「正在打开…」，避免连点开两个会话；失败时 `role="alert"` + 「重试」，成功时给一行状态提示（会话没能打开时由宿主在会话区提示）。
 - **可访问性**：页签是 `role="tablist"/"tab"` + `aria-selected` + 方向键 / Home / End；预设、风格、配色三段都是 `role="radiogroup"/"radio"` + roving tabindex，方向键 / Home / End 换档，预设读屏名只读标题、说明走 `aria-describedby`，色卡用 `aria-hidden` 的色块 + 文本名；开关 `role="switch"` + `aria-checked`，用可见文字做名字；所有实例内 id 都带 `useId` 前缀，主面板与右侧栏标签页同时挂载也不会撞 id；主要控件（页签、主按钮）高度 36–44px，开关视觉 44×24 但命中区撑到 44 高。
-- **视觉约定**：所有界面颜色走 `--dsw-alias-*` 别名层（带 `color-mix` + 宿主 token 兜底）；唯一的字面色值是 `STYLES` 里的色卡数据（内容主题的纸色/强调色，用来画预览色块，不参与界面样式），`test/client.test.mjs` 会断言它只出现在那一个数据块里。圆角用 `--dsw-radius-*`、阴影用 `--dsw-elevation-soft`；支持亮/暗主题、窄窗口（≤720px 预设单列、页签整行、主按钮满宽）、`prefers-reduced-motion` 关动效；中文行宽按 34em 收，避免一行排过长。开始页是单列窄版式（max-width 660px），不再有左右两栏，因此在主区、右侧栏标签页、窄窗口下都不需要切换布局。
+- **视觉约定**：所有界面颜色走 `--dsw-alias-*` 别名层（带 `color-mix` + 宿主 token 兜底）；唯一的字面色值是 `STYLES` 里的色卡数据（内容主题的纸色/强调色，用来画预览色块，不参与界面样式），`test/client.test.mjs` 会断言它只出现在那一个数据块里。产物缩略图是 SVG 线稿，颜色走 `currentColor`（`--ink2`），图形里不写任何颜色，所以不在例外范围内。圆角用 `--dsw-radius-*`、阴影用 `--dsw-elevation-soft`；支持亮/暗主题、窄窗口（≤720px 预设单列、页签整行、主按钮满宽、缩略图收成 64×64）、`prefers-reduced-motion` 关动效；中文行宽按 34em 收，避免一行排过长。开始页是单列窄版式（max-width 660px），不再有左右两栏，因此在主区、右侧栏标签页、窄窗口下都不需要切换布局。
 - **桌面窗口 chrome**：macOS 的红绿灯/隐藏标题栏不占布局高度，主区面板（`mcs-host-main`）用框架发布的 `--dsh-frame-top-clearance` / `--dsh-frame-leading-clearance` 让出顶部与左上角；Windows 的 frame 已经用 padding 让出标题栏高度，所以不再重复补。
 - **开关两处**：工作台里的开关；或 **设置 → 插件 → 内容工作台 → 配置** 里的同一个开关（入口关掉后仍能重新打开）。关掉时如果正停在工作台，会自动回到会话面板，不会把人困在无入口的页面里。
 - 开关与风格选择都是**纯 UI 偏好**（一个布尔值 + 一组 `{style, theme}`，存在浏览器 `localStorage`，不含任何个人信息）。DSH 0.2.2 有 Host settings 服务，但它是**跨浏览器共享**的（写进 profile 的 settings 文档）；这里要的是「每台浏览器各自记一个界面开关」，所以刻意留在客户端，不走 settings 命名空间。卸载插件后这条键不再被读取。
@@ -74,13 +75,13 @@ node scripts/install.mjs --uninstall  # 卸载
 | 项 | 值 |
 | --- | --- |
 | `engines.dsh` | `>=0.2.2-rc.1 <0.3.0`；本机逐条核对的是 DSH `0.2.2-rc.5` 源码（`skills.registerProvider`、`main` keyed slot、`sidebar.panellist`、`plugins.bundle.config`、`uiWorkspace.startSession`、`layout.selectPanel`、locale 的 `resolveText`/`active`）。rc.1 只按文档核对过等价性，没有实机运行 |
-| 本轮安装状态 | 没有安装、卸载或修改任何 profile；界面验证用的是临时 `dsh --profile web` 实例（同一份 bundle），你的 Desktop 没有被重启。装没装请以 `node scripts/install.mjs --check` 为准 |
+| 本轮安装状态 | 本轮**已在 Desktop profile 用 `plugin_manager` 装过 `link:` 依赖**（Web profile 之前就装过）；插件本体、profile 登记与卸载方式见 [INSTALL.md](INSTALL.md)。装没装请以 `node scripts/install.mjs --check` 为准 |
 | Node | `>= 20`（插件运行时无第三方依赖） |
 | 平台 | **macOS**（Node v26 / ffmpeg 9）：脚本层、单测、真实 Web 宿主都跑过；**Windows**：静态检查 + 单测覆盖（junction、homedir、CRLF 归一化、无 shell 调用），但没有 Windows 真机运行记录 |
 
 已验证（本轮，可复现）：
 
-- `node --test` 168 项（167 通过 + 1 项默认跳过的真实上游比对）；其中 `test/platform.test.mjs` 覆盖 macOS / Windows 的跨平台约定（CRLF 归一化、`.gitattributes`、家目录、无 shell 调用、junction），`test/package.test.mjs` 还会解包校验 `npm pack` 的产物没有漏文件。`node --check index.js client.js`；`node scripts/check-package.cjs .` 全绿。
+- `node --test` 170 项（164 通过 + 6 跳过，跳过项里含需要 `MCS_REQUIRE_UPSTREAM=1` 的真实上游比对）；其中 `test/platform.test.mjs` 覆盖 macOS / Windows 的跨平台约定（CRLF 归一化、`.gitattributes`、家目录、无 shell 调用、junction），`test/package.test.mjs` 还会解包校验 `npm pack` 的产物没有漏文件。`node --check index.js client.js`；`node scripts/check-package.cjs .` 全绿。
 - 客户端槽位/服务契约按 rc.5 源码逐条核对；macOS 窗口 chrome 安全区（`--dsh-frame-*`）与空闲状态圆点有静态回归断言；写入草稿的指令有"不能是斜杠命令"的回归断言。
 - `sync-assets`：同目录/大小写/符号链接重叠保护，`--manifest-only` 重算清单（10 项测试）。
 - `mcs`：`--out` 的项目内/符号链接/已存在保护、导出 argv（不打印可粘贴的 shell 命令）、`--cap-fig` 名称注入、`cards` 比例标注与校验器缺失、`brand` 缺参数、`verify` 的帧率容差/响度分析失败/语句落点、`check` 的 CLI 多级发现（30 项测试）。
@@ -97,6 +98,7 @@ node scripts/install.mjs --uninstall  # 卸载
 - 「开始」页新增的**风格与配色**：默认「自动」+ 一行说明；选「杂志风」出现 6 张色卡、选「瑞士风」出现 4 张；色卡用主题纸色/强调色对角预览，选中态有强调色描边。
 - 暗色、亮色（用 CDP 模拟 `prefers-color-scheme: light`，不是宿主自己的亮色主题设置）两套下文字与选中态都可读；430px 窄宽度下色卡自动换行、无横向溢出（`scrollWidth === innerWidth`）、主按钮满宽。
 - 选风格 / 色卡会即时更新主按钮读屏名（「开始：<档位> · <风格>」），并把选择存进 `localStorage`；写进草稿的 `--style / --theme` 由单测断言，没有在真实会话里点「开始」（避免在你的 profile 里留下一批空会话）。
+- **本轮新增的预设缩略图与内容占位还没有真机截图**：缩略图的图形数据、`aria-hidden`、`currentColor` 取色与无障碍名由 `test/client.test.mjs` 断言；视觉是按插件真实 `STYLE` + 真实图形数据在本地静态渲染核对的（亮/暗 × 宽 1060px/窄 560px），**不是**宿主里的真实截图，所以 `docs/workbench.png` 仍是 1.4.x 的旧图（见上方图注）。真机截图待补：headless 访问 `dsh web` 的地址需要凭据 URL，本机拿不到。
 - `page` / `cards` 的**完整视觉验收**（本轮用真实 `dsh-guizang-design` 跑通了最小样例：页脚清理、seed 退出码 3、渲染 + 校验 0 fail；但版式、主题、窄屏与图片加载没有逐项看过）。
 - OpenMotion 工程端到端（`complete_generation` / 导出 / 成片播放）。
 

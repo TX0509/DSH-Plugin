@@ -281,6 +281,65 @@ test('中文文案里不留繁体，预设提示词都以技能名开头', () =>
   assert.equal(internals.promptFor('nope', text), internals.promptFor('deck', text), '未知预设回退第一档')
 })
 
+test('写入草稿的指令末尾留内容占位，并说明可以贴正文或上传文件', () => {
+  for (const preset of internals.PRESETS) {
+    const zh = internals.promptFor(preset.id, (leaf) => leaf.zh)
+    assert.ok(zh.startsWith(internals.START_PREFIX.zh), '指令仍以技能名开头')
+    assert.ok(zh.endsWith(internals.COPY.contentHint.zh), '内容占位要留在指令末尾，光标落在它后面')
+    // 占位单独成段：正文贴在它下面，而不是粘进指令句子里。
+    assert.ok(zh.includes(`\n\n${internals.COPY.contentHint.zh}`), '内容占位要另起一段')
+    const en = internals.promptFor(preset.id, (leaf) => leaf.en)
+    assert.ok(en.endsWith(internals.COPY.contentHint.en), '英文指令同样要有占位')
+  }
+  // 宿主输入框自己支持传文件，占位里两条路都要提到，否则用户以为只能粘贴。
+  assert.ok(internals.COPY.contentHint.zh.includes('上传'), '中文要提到上传文件')
+  assert.ok(internals.COPY.contentHint.en.includes('upload'), '英文要提到上传文件')
+})
+
+test('产物卡片带装饰缩略图：内联 SVG 线稿，且不进无障碍树', () => {
+  const { ctx } = fakeContext()
+  const i18n = internals.createI18n(ctx)
+  assert.deepEqual(
+    Object.keys(internals.PRESET_ART).sort(),
+    internals.PRESETS.map((preset) => preset.id).sort(),
+    '每档产物都要有自己的图形',
+  )
+  for (const [id, parts] of Object.entries(internals.PRESET_ART)) {
+    assert.ok(Array.isArray(parts) && parts.length >= 3, `${id} 的图形不能是空壳`)
+    for (const [tag, props] of parts) {
+      // 只承认实际在用的两种图元：出现新标签说明图形数据变了，这条要同步放宽。
+      assert.ok(['rect', 'path'].includes(tag), `${id} 里出现未知图形 ${tag}`)
+      // 图形只描述几何：颜色、线宽由 CSS token 给，避免在 JS 里写死颜色。
+      assert.equal(props.stroke, undefined, `${id} 不能在图形上写死描边色`)
+      assert.equal(props.fill, undefined, `${id} 不能在图形上写死填充色`)
+    }
+  }
+
+  const tree = internals.Presets({
+    value: 'deck',
+    onChange: () => {},
+    presets: internals.PRESETS,
+    text: i18n.text,
+    label: '产物',
+    baseId: 'test',
+  })
+  const thumbs = flatten(tree).filter((element) => element.props.className === 'mcs-preset-thumb')
+  assert.equal(thumbs.length, internals.PRESETS.length, '三档各一张缩略图')
+  for (const thumb of thumbs) {
+    assert.equal(thumb.type, 'svg', '缩略图是内联 SVG，不是外部位图')
+    assert.equal(thumb.props['aria-hidden'], true, '装饰图不进无障碍树')
+    assert.equal(thumb.props.viewBox, '0 0 112 72')
+    const shapes = flatten(thumb).filter((element) => element.type !== 'svg')
+    assert.ok(shapes.length >= 3, '图形要真的画出来')
+  }
+  // 标题会 ellipsis 截断，所以必须带 title 才能悬停看全称；无障碍名仍指标题节点。
+  for (const radio of flatten(tree).filter((element) => element.props.role === 'radio')) {
+    const title = flatten(tree).find((element) => element.props.id === radio.props['aria-labelledby'])
+    assert.equal(title?.props.className, 'mcs-preset-title', '单选项的无障碍名要指向标题')
+    assert.equal(title.props.title, title.children[0], '标题的 title 要等于全称（截断后可悬停查看）')
+  }
+})
+
 test('非中英界面回退英文，不把中文塞给英文用户', () => {
   const { ctx } = fakeContext({ active: 'fr' })
   const i18n = internals.createI18n(ctx)
@@ -570,6 +629,8 @@ test('指定风格与配色：把 --style / --theme 与名字一并写进指令'
   const prompt = internals.promptFor('deck', text, { style: swiss.id, theme: swissTheme.id })
   assert.ok(prompt.includes(`--style ${swiss.id} --theme ${swissTheme.id}`))
   assert.ok(prompt.includes(swiss.name.zh) && prompt.includes(swissTheme.name.zh))
+  // 风格子句在前、内容占位始终在最后：指定了风格也不能把占位顶到中间。
+  assert.ok(prompt.endsWith(internals.COPY.contentHint.zh), '内容占位要在指定风格之后仍然收尾')
 
   const magazine = styleOf('magazine')
   const magazineTheme = magazine.themes[magazine.themes.length - 1]
@@ -577,6 +638,7 @@ test('指定风格与配色：把 --style / --theme 与名字一并写进指令'
   const enPrompt = internals.promptFor('deck', en, { style: magazine.id, theme: magazineTheme.id })
   assert.ok(enPrompt.includes(`--style ${magazine.id} --theme ${magazineTheme.id}`))
   assert.ok(enPrompt.includes(magazine.name.en) && enPrompt.includes(magazineTheme.name.en))
+  assert.ok(enPrompt.endsWith(internals.COPY.contentHint.en), '英文同样以内容占位收尾')
 })
 
 test('换风格时配色落到该风格的默认主题；非法组合回落到自动', () => {

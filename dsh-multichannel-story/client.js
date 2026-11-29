@@ -69,10 +69,11 @@ window.__ModuleLoader__.load({
       ctaDone: { zh: '已请求写入草稿。去会话里补上文章或选题，再发送（没打开会话时那里会有提示）。', en: 'Asked to write the draft. Add your article or topic in the Session, then send (any failure to open it is reported there).' },
       // 草稿末尾留一行占位：指令只说了「做什么」，内容还得用户自己给。
       // 光靠点击后那行状态提示不够——用户经常直接按发送，占位留在输入框里才看得见。
-      // 内容有两条路：贴正文，或用宿主输入框自带的上传/附件（DSH 支持传文件），所以两句都提。
+      // 正文/文件/链接三条路都写上：贴正文、用宿主输入框自带的上传/附件（DSH 支持传文件）、
+      // 以及 X/推文等原帖链接或现成截图——后者是技能里 ego-browser 硬触发的入口。
       contentHint: {
-        zh: '（内容：把文章全文贴在这里，或把文件上传到输入框，贴完再发送）',
-        en: '(Content: paste the article text here, or upload the file into the composer, then send.)',
+        zh: '（内容：把文章全文贴在这里，或把文件上传到输入框；有推文 / 网页链接、原帖截图也一并贴进来，贴完再发送）',
+        en: '(Content: paste the article text here or upload the file into the composer; include any tweet/web links or original screenshots too, then send.)',
       },
       tabDescription: { zh: '一条内容做成网页、卡片、封面，可选视频', en: 'One piece → page, cards, covers, optional video' },
       settingsTitle: { zh: '入口与偏好', en: 'Entry and preference' },
@@ -125,6 +126,11 @@ window.__ModuleLoader__.load({
       locationTitle: { zh: '存放位置', en: 'Storage location' },
       locationLabel: { zh: '作品默认存放目录', en: 'Default works folder' },
       locationHint: {
+        zh: '技能会把每次的产物放进这个目录下的一个项目目录里，作品页读的就是它。改完立即生效，不用重启；支持 ~ 与正斜杠，也可以点「选择目录…」用系统对话框挑一个。',
+        en: 'The skill writes each run into its own project folder under this path, and the works page reads it. Changes apply immediately, no restart; ~ and forward slashes are accepted, or use “Choose folder…” to pick one in the system dialog.',
+      },
+      // 宿主没有系统选择器（或第一次点选已证明不可用）时用的说明：不要再提一个不存在的按钮。
+      locationHintNoPick: {
         zh: '技能会把每次的产物放进这个目录下的一个项目目录里，作品页读的就是它。改完立即生效，不用重启；支持 ~ 与正斜杠。',
         en: 'The skill writes each run into its own project folder under this path, and the works page reads it. Changes apply immediately, no restart; ~ and forward slashes are accepted.',
       },
@@ -142,6 +148,16 @@ window.__ModuleLoader__.load({
         'write-failed': { zh: '目录建好了，但设置没能落盘，请再保存一次。', en: 'The folder was created but the setting could not be saved; try again.' },
         'read-failed': { zh: '读不到设置，先确认宿主在运行。', en: 'The settings could not be read; check that the host is running.' },
         failed: { zh: '没有成功，请再试一次。', en: 'That did not work; try again.' },
+      },
+      // 目录选择：Windows / macOS 桌面（以及本机 Web）由宿主的系统对话框提供；
+      // 远程浏览器 / 无头会话只组合了应用内浏览后端，pick 会拒绝，届时收起按钮改提示手输。
+      locationPick: { zh: '选择目录…', en: 'Choose folder…' },
+      locationPickHint: { zh: '用系统对话框选一个本机目录', en: 'Pick a local folder in the system dialog' },
+      locationPickFailed: { zh: '打不开目录选择器：', en: 'Could not open the folder chooser: ' },
+      locationPicked: { zh: '已选择「{path}」，点「保存」后生效。', en: 'Selected “{path}”. Click Save to apply.' },
+      locationPickUnavailable: {
+        zh: '这个宿主没有系统目录选择器（远程浏览器或无头会话），请直接把路径填在输入框里。',
+        en: 'This host has no system folder chooser (remote browser or headless session); type the path in the field instead.',
       },
       promptRoot: {
         zh: '产物目录：本次的项目目录建在 {root} 下（一个作品一个子目录），网页、卡片、封面与视频都放进这个目录。',
@@ -421,6 +437,18 @@ window.__ModuleLoader__.load({
         credentials: 'same-origin',
         body: JSON.stringify({ app, path }),
       }).then((response) => response.ok, () => false)
+    }
+
+    /**
+     * 目录选择失败是否等于「这个宿主根本没有系统选择器」。
+     * `uiWorkspace.pickDirectory()` 会把 Remote 的 `directory-picker/unavailable`
+     * 包成普通 Error，稳定错误码可能已经丢了，所以先看 code，再按文案兜底。
+     */
+    function isPickerUnavailable(error) {
+      const code = String(error?.code ?? error?.rpcError?.code ?? '')
+      if (code === 'directory-picker/unavailable') return true
+      const message = String(error?.message ?? error ?? '')
+      return /directory-picker\/unavailable|needs the native capability/iu.test(message)
     }
 
     /** 界面语言 → Intl 用的 BCP 47 标签（宿主会回传 zh / en / zh-CN / en-US 这类值）。 */
@@ -787,6 +815,8 @@ window.__ModuleLoader__.load({
 }
 .mcs-ghost:hover { background: var(--hover); color: var(--ink); }
 .mcs-ghost[disabled] { cursor: default; opacity: .6; }
+/* 设置里与 36px 输入框同高的次级按钮（选择目录…）：不要撑高这一行。 */
+.mcs-ghost-inline { height: 36px; line-height: 36px; padding: 0 12px; }
 .mcs-path {
   margin-top: 8px;
   overflow: hidden;
@@ -860,9 +890,9 @@ window.__ModuleLoader__.load({
 
 /* 设置里的路径输入：单行、等宽字体，长路径自己截断，不撑破卡片。 */
 .mcs-field-label { display: block; color: var(--ink2); font-size: 12.5px; line-height: 20px; }
-.mcs-field-row { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
+.mcs-field-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 .mcs-input {
-  flex: 1;
+  flex: 1 1 200px;
   min-width: 0;
   height: 36px;
   padding: 0 10px;
@@ -1486,13 +1516,17 @@ html[data-platform="darwin"] .mcs-host-main .mcs-topbar {
 
     // ---------------------------------------------------------------- 设置页
 
-    function SettingsPage({ store, i18n, onEntryChange, baseId, works, api, reveal, onRootSaved, onReveal }) {
+    function SettingsPage({ store, i18n, onEntryChange, baseId, works, api, reveal, pickDirectory, onRootSaved, onReveal }) {
       const t = i18n.text
       const enabled = useSyncExternalStore(store.subscribe, store.get)
       const [draft, setDraft] = useState(works.root === '' ? works.defaultRoot : works.root)
       const [saving, setSaving] = useState(false)
+      const [picking, setPicking] = useState(false)
+      const [pickerUnavailable, setPickerUnavailable] = useState(false)
       const [status, setStatus] = useState({ kind: 'idle', message: '' })
       const lastRoot = useRef(works.root)
+      const inputRef = useRef(null)
+      const canPick = typeof pickDirectory === 'function' && !pickerUnavailable
       // 宿主没提供作品接口时，这一组不能假装能改：说明原因并停用保存/恢复默认。
       const problem = works.status === 'error' ? worksProblem(works, t) : ''
       const locked = problem !== ''
@@ -1517,7 +1551,8 @@ html[data-platform="darwin"] .mcs-host-main .mcs-topbar {
       }
 
       const save = () => {
-        if (saving || locked) return
+        // 系统对话框开着时不要提交：选中结果回来会覆盖草稿，先存会让人分不清存的是哪一份。
+        if (saving || picking || locked) return
         setSaving(true)
         setStatus({ kind: 'saving', message: t(COPY.locationSaving) })
         Promise.resolve()
@@ -1526,7 +1561,7 @@ html[data-platform="darwin"] .mcs-host-main .mcs-topbar {
       }
 
       const reset = () => {
-        if (saving || locked) return
+        if (saving || picking || locked) return
         setSaving(true)
         setStatus({ kind: 'saving', message: t(COPY.locationSaving) })
         Promise.resolve()
@@ -1534,12 +1569,46 @@ html[data-platform="darwin"] .mcs-host-main .mcs-topbar {
           .then((data) => done(data, t(COPY.locationSaved)), fail)
       }
 
+      // 系统目录选择：只把选中的路径填进输入框，保存仍由用户点「保存」。
+      // 宿主没有系统选择器（远程 / 无头）时收起按钮并说明，不留下一点就报错的死按钮。
+      const choose = () => {
+        if (!canPick || saving || picking || locked) return
+        setPicking(true)
+        setStatus({ kind: 'idle', message: '' })
+        Promise.resolve()
+          .then(() => pickDirectory())
+          .then((path) => {
+            setPicking(false)
+            if (typeof path !== 'string' || path === '') return
+            setDraft(path)
+            // 选完不是保存：明说还要点「保存」，否则和上面「改完立即生效」的说明会互相误导。
+            setStatus({ kind: 'info', message: fill(t(COPY.locationPicked), { path }) })
+          })
+          .catch((error) => {
+            setPicking(false)
+            if (isPickerUnavailable(error)) {
+              setPickerUnavailable(true)
+              // 这是宿主能力说明，不是输入错误：不要给输入框标 aria-invalid。
+              setStatus({ kind: 'info', message: t(COPY.locationPickUnavailable) })
+              // 按钮马上会被移除；把焦点交给输入框，别让它掉到 body。
+              inputRef.current?.focus?.()
+              return
+            }
+            setStatus({
+              kind: 'error',
+              message: `${t(COPY.locationPickFailed)}${errorText(String(error?.code ?? error?.message ?? ''), t)}`,
+            })
+          })
+      }
+
       const hintId = `${baseId}-location-hint`
       const errorId = `${baseId}-location-error`
       const statusId = `${baseId}-location-status`
-      // 两个错误来源（宿主没有接口 / 保存失败）各有自己的 id，描述串按需拼，
-      // 免得同一时刻两个节点抢一个 id。
-      const describedBy = [hintId, problem === '' ? undefined : errorId, status.kind === 'error' ? statusId : undefined]
+      const noteId = `${baseId}-location-note`
+      // 两种错误来源（宿主没有接口 / 保存失败）与一种能力说明各有自己的 id，
+      // 描述串按需拼，免得同一时刻两个节点抢一个 id。
+      const statusNoteId = status.kind === 'error' ? statusId : status.kind === 'info' ? noteId : undefined
+      const describedBy = [hintId, problem === '' ? undefined : errorId, statusNoteId]
         .filter((id) => id !== undefined)
         .join(' ')
 
@@ -1569,6 +1638,9 @@ html[data-platform="darwin"] .mcs-host-main .mcs-topbar {
                 spellCheck: false,
                 autoComplete: 'off',
                 placeholder: works.defaultRoot,
+                ref: inputRef,
+                // 等系统对话框时不让输入框和选择结果互相覆盖。
+                readOnly: picking,
                 // 说明与错误都关联到输入框：读屏在字段上就能听到原因，不用往下找。
                 'aria-describedby': describedBy,
                 'aria-invalid': status.kind === 'error' ? 'true' : undefined,
@@ -1582,18 +1654,29 @@ html[data-platform="darwin"] .mcs-host-main .mcs-topbar {
                   save()
                 },
               }),
+              canPick
+                ? h('button', {
+                  type: 'button',
+                  className: 'mcs-ghost mcs-ghost-inline',
+                  onClick: choose,
+                  disabled: saving || picking || locked,
+                  title: t(COPY.locationPickHint),
+                  'aria-label': `${t(COPY.locationPick)}：${t(COPY.locationLabel)}`,
+                  'aria-busy': picking ? 'true' : undefined,
+                }, t(COPY.locationPick))
+                : null,
               h('button', {
                 type: 'button',
                 className: 'mcs-cta mcs-cta-inline',
                 onClick: save,
-                disabled: saving || locked,
+                disabled: saving || picking || locked,
                 // 按钮文字不变：加载态只禁用 + 下面一行状态，避免按钮宽度跳一下。
                 'aria-label': `${t(COPY.locationSave)}：${t(COPY.locationLabel)}`,
                 'aria-busy': saving ? 'true' : undefined,
               }, t(COPY.locationSave))),
-            h('p', { className: 'mcs-note', id: hintId }, t(COPY.locationHint)),
+            h('p', { className: 'mcs-note', id: hintId }, canPick ? t(COPY.locationHint) : t(COPY.locationHintNoPick)),
             h('div', { className: 'mcs-field-foot' },
-              h('button', { type: 'button', className: 'mcs-ghost', onClick: reset, disabled: saving || locked }, t(COPY.locationReset)),
+              h('button', { type: 'button', className: 'mcs-ghost', onClick: reset, disabled: saving || picking || locked }, t(COPY.locationReset)),
               reveal === null || reveal === undefined || works.root === '' || locked
                 ? null
                 : h('button', { type: 'button', className: 'mcs-ghost', onClick: () => onReveal(null) }, t(COPY.worksOpenFolder)),
@@ -1607,7 +1690,7 @@ html[data-platform="darwin"] .mcs-host-main .mcs-topbar {
               ? null
               : h('p', {
                 className: 'mcs-field-status',
-                id: status.kind === 'error' ? statusId : undefined,
+                id: status.kind === 'error' ? statusId : status.kind === 'info' ? noteId : undefined,
                 'data-tone': status.kind === 'error' ? 'error' : undefined,
                 role: status.kind === 'error' ? 'alert' : 'status',
               }, status.message))))
@@ -1632,9 +1715,27 @@ html[data-platform="darwin"] .mcs-host-main .mcs-topbar {
      * @param {object} options
      * @param {'main'|'tab'} [options.host] 面板实例所在的宿主：主区面板与 better-sidebar 标签页行为不同。
      */
+    /**
+     * 目录选择的优先级：桌面壳注入的应用内桥 → 宿主的 native 选择器 → 没有。
+     * 与 DSH 自带的目录流程一致（那边也是桥优先），单独抽成纯函数便于测试。
+     * @param {object} ctx - 客户端上下文（需要 uiWorkspace）。
+     * @param {object} [scope] - 取全局桥的对象，默认 globalThis。
+     * @returns {(() => Promise<string | null>) | null}
+     */
+    function resolveDirectoryPicker(ctx, scope = globalThis) {
+      const desktopPicker = scope?.__DSH_DIRECTORY_PICKER__
+      if (typeof desktopPicker?.pick === 'function') return () => desktopPicker.pick()
+      if (typeof ctx?.uiWorkspace?.pickDirectory === 'function') return () => ctx.uiWorkspace.pickDirectory()
+      return null
+    }
+
     function makePanel({ ctx, store, i18n, host = 'main' }) {
       // 作品接口一个实例就够：主区面板与侧栏标签页共用同一套地址与错误码。
       const api = createWorksApi()
+      // 宿主的系统目录选择器：桌面壳会注入 `__DSH_DIRECTORY_PICKER__` 应用内桥，
+      // 与 DSH 自带的目录流程同一优先级（桥优先，其次宿主 native 选择器）；
+      // 远程浏览器 / 无头会话两者都没有，调用会拒绝，界面届时收起按钮。
+      const pickDirectory = resolveDirectoryPicker(ctx)
       return function Panel() {
         useSyncExternalStore(i18n.store.subscribe, i18n.store.get)
         const t = i18n.text
@@ -1870,6 +1971,7 @@ html[data-platform="darwin"] .mcs-host-main .mcs-topbar {
                 works,
                 api,
                 reveal,
+                pickDirectory,
                 onRootSaved: applySnapshot,
                 onReveal: revealTarget,
               })
@@ -2007,6 +2109,8 @@ html[data-platform="darwin"] .mcs-host-main .mcs-topbar {
         apiUrl,
         probeFileManager,
         revealFolder,
+        isPickerUnavailable,
+        resolveDirectoryPicker,
         relativeTime,
         workSummary,
         worksProblem,

@@ -570,13 +570,30 @@ function preflight(args) {
 
   // 素材链路
   if (needImages) {
+    let egoCliReady = false
+    let egoSkillReady = false
     const egoBin = firstWorking([['ego-browser', ['--version']]])
     const egoLocal = join(homedir(), '.local', 'bin', process.platform === 'win32' ? 'ego-browser.exe' : 'ego-browser')
-    if (egoBin !== undefined) pass('素材链路', 'ego-browser CLI', egoBin)
-    else if (existsSync(egoLocal)) pass('素材链路', 'ego-browser CLI', shortenPath(egoLocal))
-    else fail('素材链路', 'ego-browser CLI', '按 ego-browser 技能的 install.md 安装')
-    if (existsSync(join(homedir(), '.agents', 'skills', 'ego-browser', 'SKILL.md'))) pass('素材链路', 'ego-browser skill')
-    else fail('素材链路', 'ego-browser skill', '装到 ~/.agents/skills/')
+    if (egoBin !== undefined) {
+      pass('素材链路', 'ego-browser CLI', egoBin)
+      egoCliReady = true
+    } else if (existsSync(egoLocal)) {
+      pass('素材链路', 'ego-browser CLI', shortenPath(egoLocal))
+      egoCliReady = true
+      // 找到了不等于 Agent 叫得到：技能里的命令是 `ego-browser …`，不在 PATH 上就还是找不到。
+      note('素材链路', 'ego-browser 不在 PATH', 'PATH 里没有 ego-browser；调用前把 ~/.local/bin（Windows 为 %USERPROFILE%\\.local\\bin）加进 PATH，或用该目录里的 ego-browser 完整路径执行')
+    } else {
+      fail('素材链路', 'ego-browser CLI', '按 references/setup.md §5 安装；装过 ego lite 仍报缺时按同节「装了 ego lite 却报缺」修')
+    }
+    if (existsSync(join(homedir(), '.agents', 'skills', 'ego-browser', 'SKILL.md'))) {
+      pass('素材链路', 'ego-browser skill')
+      egoSkillReady = true
+    } else {
+      fail('素材链路', 'ego-browser skill', '装到 ~/.agents/skills/；升级 ego lite 后 junction 悬空时按 setup.md §5 修，不要手删了事')
+    }
+    if (!egoCliReady || !egoSkillReady) {
+      note('素材链路', 'ego lite 修复', '打开 ego lite 完成一次 onboarding（重建 PATH 命令与 ~/.agents/skills/ego-browser），开新终端重跑本命令，再重启 DSH；详见 references/setup.md §5')
+    }
     note('素材链路', 'stock_image_search', '工具在且配置了图库 Key 即可用（Pexels/Unsplash 需 Key，Wikimedia/Openverse 免 Key）')
   }
 

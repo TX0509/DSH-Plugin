@@ -180,6 +180,7 @@ function fakeContext(options = {}) {
           if (options.startSession !== undefined) return options.startSession(...args)
           return Promise.resolve()
         },
+        ...(options.pickDirectory === undefined ? {} : { pickDirectory: options.pickDirectory }),
       },
       layout: { selectPanel: (id) => selected.push(id) },
     },
@@ -324,6 +325,14 @@ test('写入草稿的指令末尾留内容占位，并说明可以贴正文或�
   // 宿主输入框自己支持传文件，占位里两条路都要提到，否则用户以为只能粘贴。
   assert.ok(internals.COPY.contentHint.zh.includes('上传'), '中文要提到上传文件')
   assert.ok(internals.COPY.contentHint.en.includes('upload'), '英文要提到上传文件')
+  // 推文/网页链接与现成截图也要写在占位里：这是技能里 ego-browser 硬触发的素材入口，
+  // 用户不贴链接或截图，agent 就没法判断要不要抓原帖。
+  for (const token of ['推文', '链接', '截图']) {
+    assert.ok(internals.COPY.contentHint.zh.includes(token), `中文占位要提到${token}`)
+  }
+  for (const token of ['tweet', 'link', 'screenshot']) {
+    assert.ok(internals.COPY.contentHint.en.includes(token), `英文占位要提到 ${token}`)
+  }
 })
 
 test('产物卡片带装饰缩略图：内联 SVG 线稿，且不进无障碍树', () => {
@@ -1410,6 +1419,178 @@ test('保存存放位置：调用接口、更新页面、给出结果；失败�
   const alert = flatten(failing.tree).find((element) => element.props.role === 'alert')
   assert.ok(alert !== undefined)
   assert.deepEqual(alert.children, [`${internals.COPY.locationError.zh}${internals.COPY.locationErrors['is-root'].zh}`])
+})
+
+// ---------------------------------------------------------------- 存放位置：系统目录选择
+
+/** 设置页的完整 props；只覆盖目录选择相关的两处。 */
+const settingsProps = (overrides = {}) => {
+  const { ctx } = fakeContext()
+  return {
+    store: internals.createStore(true),
+    i18n: internals.createI18n(ctx),
+    onEntryChange: () => {},
+    baseId: 'test',
+    works: sampleWorks(),
+    api: fakeWorksApi(),
+    reveal: null,
+    onRootSaved: () => {},
+    onReveal: () => {},
+    ...overrides,
+  }
+}
+const pathInput = (tree) => flatten(tree).find((element) => element.type === 'input')
+
+test('目录选择：有系统选择器时选完只填进输入框，保存仍由用户点', async () => {
+  const calls = []
+  const saved = []
+  const mounted = mount(internals.SettingsPage, settingsProps({
+    api: fakeWorksApi({
+      setRoot: async (path) => {
+        saved.push(path)
+        return sampleWorks({ root: path })
+      },
+    }),
+    pickDirectory: async () => {
+      calls.push('pick')
+      return 'C:\\Users\\you\\Documents\\内容工作台'
+    },
+  }), { id: 'test' })
+
+  const pick = byClass(mounted.tree, 'mcs-ghost mcs-ghost-inline')
+  assert.ok(pick !== undefined, '宿主有系统选择器时要画「选择目录…」')
+  assert.equal(pick.props['aria-label'], `${internals.COPY.locationPick.zh}：${internals.COPY.locationLabel.zh}`)
+  pick.props.onClick()
+  await settle()
+
+  assert.deepEqual(calls, ['pick'], '点一次只打开一次系统对话框')
+  assert.equal(pathInput(mounted.tree).props.value, 'C:\\Users\\you\\Documents\\内容工作台', '选中的路径要填回输入框')
+  assert.deepEqual(saved, [], '选目录不等于保存，仍然要用户点「保存」')
+  // 选完要明说还没保存：不能和「改完立即生效」的说明互相误导。
+  const picked = internals.fill(internals.COPY.locationPicked.zh, { path: 'C:\\Users\\you\\Documents\\内容工作台' })
+  const note = flatten(mounted.tree).find((element) => element.props.id === 'test-location-note')
+  assert.ok(note !== undefined, '选完要给一条状态说明')
+  assert.deepEqual(note.children, [picked])
+  assert.ok(pathInput(mounted.tree).props['aria-describedby'].includes('test-location-note'), '状态说明要挂到输入框上')
+  assert.equal(byClass(mounted.tree, 'mcs-cta mcs-cta-inline').props.disabled, false)
+})
+
+test('目录选择：取消时输入框不动，也不报错', async () => {
+  const mounted = mount(internals.SettingsPage, settingsProps({
+    pickDirectory: async () => null,
+  }), { id: 'test' })
+  byClass(mounted.tree, 'mcs-ghost mcs-ghost-inline').props.onClick()
+  await settle()
+  assert.equal(pathInput(mounted.tree).props.value, sampleWorks().root, '取消不该改路径')
+  assert.equal(flatten(mounted.tree).some((element) => element.props.role === 'alert'), false, '取消不是错误')
+})
+
+test('目录选择：系统对话框打开期间按钮、保存、恢复默认都禁用，输入框只读', async () => {
+  let release
+  const gate = new Promise((resolve) => { release = resolve })
+  const mounted = mount(internals.SettingsPage, settingsProps({ pickDirectory: () => gate }), { id: 'test' })
+  byClass(mounted.tree, 'mcs-ghost mcs-ghost-inline').props.onClick()
+  const busy = byClass(mounted.tree, 'mcs-ghost mcs-ghost-inline')
+  assert.equal(busy.props.disabled, true, '等系统对话框时不能连点')
+  assert.equal(busy.props['aria-busy'], 'true')
+  assert.equal(byClass(mounted.tree, 'mcs-cta mcs-cta-inline').props.disabled, true, '选择期间不能保存，避免存到选前的草稿')
+  assert.equal(byClassAll(mounted.tree, 'mcs-ghost').find((button) => texts(button).includes(internals.COPY.locationReset.zh)).props.disabled, true)
+  assert.equal(pathInput(mounted.tree).props.readOnly, true, '选择期间输入框只读，避免结果覆盖用户输入')
+  release('/tmp/picked')
+  await settle()
+  assert.equal(byClass(mounted.tree, 'mcs-ghost mcs-ghost-inline').props.disabled, false)
+  assert.equal(byClass(mounted.tree, 'mcs-cta mcs-cta-inline').props.disabled, false)
+  assert.equal(pathInput(mounted.tree).props.readOnly, false)
+  assert.equal(pathInput(mounted.tree).props.value, '/tmp/picked')
+})
+
+test('目录选择：宿主没有系统选择器时收起按钮，提示手输路径，保存照常可用', async () => {
+  const mounted = mount(internals.SettingsPage, settingsProps({
+    pickDirectory: async () => {
+      throw new Error('directory picker failed: directoryPicker.pick needs the native capability; the composed picker serves "browse"')
+    },
+  }), { id: 'test' })
+  byClass(mounted.tree, 'mcs-ghost mcs-ghost-inline').props.onClick()
+  await settle()
+
+  assert.equal(byClass(mounted.tree, 'mcs-ghost mcs-ghost-inline'), undefined, '不可用后不能留下一点就报错的死按钮')
+  const message = flatten(mounted.tree).find((element) => element.props.id === 'test-location-note')
+  assert.ok(message !== undefined, '能力说明要走 status，而不是字段错误')
+  assert.deepEqual(message.children, [internals.COPY.locationPickUnavailable.zh])
+  assert.ok(pathInput(mounted.tree).props['aria-describedby'].includes('test-location-note'), '说明要挂到输入框上')
+  const hint = flatten(mounted.tree).find((element) => element.props.id === 'test-location-hint')
+  assert.deepEqual(hint.children, [internals.COPY.locationHintNoPick.zh], '按钮没了就别再提示点它')
+  assert.equal(byClass(mounted.tree, 'mcs-cta mcs-cta-inline').props.disabled, false, '手动填路径仍然可用')
+  assert.equal(pathInput(mounted.tree).props['aria-invalid'], undefined, '缺选择器不是路径填错')
+})
+
+test('目录选择：非能力类失败照常报错，按钮保留可重试', async () => {
+  const mounted = mount(internals.SettingsPage, settingsProps({
+    pickDirectory: async () => {
+      throw Object.assign(new Error('helper crashed'), { code: 'helper-crashed' })
+    },
+  }), { id: 'test' })
+  byClass(mounted.tree, 'mcs-ghost mcs-ghost-inline').props.onClick()
+  await settle()
+
+  const alert = flatten(mounted.tree).find((element) => element.props.role === 'alert')
+  assert.ok(alert !== undefined, '真实失败要按字段错误报出来')
+  assert.ok(String(alert.children[0]).startsWith(internals.COPY.locationPickFailed.zh))
+  assert.ok(byClass(mounted.tree, 'mcs-ghost mcs-ghost-inline') !== undefined, '不是能力缺失就保留按钮让人重试')
+  assert.equal(pathInput(mounted.tree).props['aria-invalid'], 'true')
+})
+
+test('目录选择：只有「原生能力缺失」才算不可用，其他失败照常报错', () => {
+  assert.equal(internals.isPickerUnavailable(Object.assign(new Error('x'), { code: 'directory-picker/unavailable' })), true, '稳定错误码优先')
+  assert.equal(internals.isPickerUnavailable(new Error('directory picker failed: directoryPicker.pick needs the native capability; the composed picker serves "browse"')), true)
+  assert.equal(internals.isPickerUnavailable(new Error('directory-picker/unavailable')), true)
+  assert.equal(internals.isPickerUnavailable(new Error('directory picker failed: helper crashed')), false)
+  assert.equal(internals.isPickerUnavailable(undefined), false)
+})
+
+test('目录选择：宿主没提供 uiWorkspace.pickDirectory 时不画按钮', () => {
+  const view = internals.SettingsPage(settingsProps({ pickDirectory: null }))
+  assert.equal(byClass(view, 'mcs-ghost mcs-ghost-inline'), undefined)
+})
+
+test('目录选择：面板从 ctx.uiWorkspace 取选择器，服务缺失时设置页不画按钮', () => {
+  const withPicker = mountPanel(fakeContext({ pickDirectory: async () => '/tmp/picked' }))
+  byRole(withPicker.tree, 'tab')[2].props.onClick()
+  assert.ok(byClass(withPicker.tree, 'mcs-ghost mcs-ghost-inline') !== undefined, '宿主提供服务时要接上按钮')
+
+  const withoutPicker = mountPanel(fakeContext())
+  byRole(withoutPicker.tree, 'tab')[2].props.onClick()
+  assert.equal(byClass(withoutPicker.tree, 'mcs-ghost mcs-ghost-inline'), undefined)
+})
+
+test('目录选择：桌面预加载桥优先于 uiWorkspace，两者都没有则不画按钮', async () => {
+  const calls = []
+  const scope = {
+    __DSH_DIRECTORY_PICKER__: {
+      pick: async () => {
+        calls.push('bridge')
+        return '/tmp/from-bridge'
+      },
+    },
+  }
+  const ctx = {
+    uiWorkspace: {
+      pickDirectory: async () => {
+        calls.push('uiWorkspace')
+        return '/tmp/from-ui'
+      },
+    },
+  }
+  const pick = internals.resolveDirectoryPicker(ctx, scope)
+  assert.equal(typeof pick, 'function')
+  assert.equal(await pick(), '/tmp/from-bridge')
+  assert.deepEqual(calls, ['bridge'], '有桥时不要再绕远程')
+
+  const fallback = internals.resolveDirectoryPicker(ctx, {})
+  assert.equal(await fallback(), '/tmp/from-ui', '没有桥时退回宿主 native 选择器')
+
+  assert.equal(internals.resolveDirectoryPicker({}, {}), null)
+  assert.equal(internals.resolveDirectoryPicker(undefined, {}), null)
 })
 
 test('设置页：宿主没有作品接口时说明原因并停用保存/恢复默认', () => {

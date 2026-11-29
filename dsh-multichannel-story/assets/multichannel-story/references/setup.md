@@ -102,14 +102,26 @@ which ffmpeg ffprobe || brew install ffmpeg
 
 ## 5. ego-browser（抓真实网页/推文截图）
 
+**X / 微博原帖截图是硬触发**：本次要出原帖截图时必须用它（见 `SKILL.md` 第二步），不要用 `web_fetch` 或搜索摘要代替；抓不到就停下来要用户截图或改做中文译文卡。只是正文引用了推文链接、不需要截图时不用抓。
+
 用户级 skill + CLI 两样都要：
 
 ```bash
 ls ~/.agents/skills/ego-browser >/dev/null && which ego-browser && ego-browser skill | tail -3
 ```
 
-没有时按 `~/.agents/skills/ego-browser/references/install.md` 装；`ego-browser` 不在 PATH 时报错就提示用户装 CLI。
-注意：X（Twitter）搜索页游客态可用，`/home` 会跳登录；没有登录态时不要假装能搜到，改用公开网页或让用户提供截图。
+没有时按 `~/.agents/skills/ego-browser/references/install.md` 装；`ego-browser` 不在 PATH 时报错就提示用户装 CLI，不要自己编一个路径。Windows 是下载安装包 + 应用内 onboarding（onboarding 会把 `ego-browser` 命令注册进 PATH），装完要**开新终端**再检查。
+
+### 装了 ego lite 却报缺（升级后常见）
+
+`mcs preflight --images` 报 ego-browser CLI / skill 缺失，但本机其实装了 ego lite（Windows 的安装目录通常在 `%ProgramFiles%\Citro Labs\ego lite\Application\<版本>`，里面有 `ego-browser.exe`；macOS 是 `/Applications/ego lite.app`）时，多半是升级后 `~/.agents/skills/ego-browser` 的 junction 还指着已被删掉的旧版本目录：
+
+1. 打开 ego lite，完成一次 onboarding（会重建 `~/.agents/skills/ego-browser` 与 PATH 里的命令）；
+2. 开一个**新终端**（旧终端保留旧 PATH），重跑 `mcs preflight --images`，两项都 ✅ 才算好；
+3. 重启 DSH 后**新开一个会话**再加载 `ego-browser`；已经在进行的会话可能还拿着旧的技能目录（`skill` 工具报「unknown or no longer available」不代表没装，可以先直接跑 `ego-browser skill` 拿指南，或让用户新开会话）。
+
+不要手删 `~/.agents/skills/ego-browser` 了事，也不要从别处拷一份 skill 冒充安装。
+注意：X（Twitter）搜索页游客态可用，`/home` 会跳登录；没有登录态时不要假装能搜到，改用公开网页或让用户提供截图（中文译文卡要原文才能做）。
 
 ## 6. 图库与生图（配图）
 

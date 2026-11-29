@@ -466,3 +466,52 @@ test('参数解析：`--` 之后的位置参数不会被当成旗标', (t) => {
   // 位置参数只有项目目录，--out 走默认名；没有 guizang 插件时失败点是找不到插件（退出 1），不是参数错误（2）。
   assert.notEqual(code, 2)
 })
+
+/**
+ * 素材链路的自检：X / 微博原帖截图是硬触发，所以缺 ego-browser 必须报得清楚，
+ * 而且要给「ego lite 装了却报缺」的修复路径，不能只说一句「去装」。
+ * 用空 PATH + 空 HOME/DSH_HOME 模拟干净机器，避免依赖本机实际装了什么
+ * （GZ_ROOT 显式清空，否则本机指了上游插件会让默认自检意外全绿）。
+ */
+function cleanEnv(t) {
+  const emptyBin = makeTempDir(t, 'mcs-nobin-')
+  const fakeHome = makeTempDir(t, 'mcs-nohome-')
+  return { PATH: emptyBin, HOME: fakeHome, USERPROFILE: fakeHome, DSH_HOME: join(fakeHome, '.dsh'), GZ_ROOT: '' }
+}
+
+test('preflight --images：缺 ego-browser 时两项都报缺，并给 ego lite 修复路径', (t) => {
+  const { code, output } = run(['preflight', '--images', '--json'], cleanEnv(t))
+  assert.equal(code, 1, output)
+  const parsed = JSON.parse(output)
+  const images = parsed.items.filter((item) => item.section === '素材链路')
+  const missing = images.filter((item) => item.status === 'missing').map((item) => item.label)
+  assert.deepEqual(missing.sort(), ['ego-browser CLI', 'ego-browser skill'].sort(), 'CLI 与 skill 缺哪个都要点名')
+  assert.ok(images.some((item) => item.label === 'ego lite 修复'), '缺依赖时要给修复路径，而不是只说“装”')
+  assert.match(output, /references\/setup\.md/u)
+  assert.match(output, /onboarding/u)
+})
+
+test('preflight 默认不查素材链路（只有 --images 才查）', (t) => {
+  const { code, output } = run(['preflight', '--json'], cleanEnv(t))
+  assert.equal(code, 1, output)
+  const parsed = JSON.parse(output)
+  assert.ok(!parsed.items.some((item) => item.section === '素材链路'), '默认自检不该把 ego-browser 判成必需依赖')
+})
+
+test('preflight --images：只在 ~/.local/bin 找到 CLI 时提示它不在 PATH', (t) => {
+  const emptyBin = makeTempDir(t, 'mcs-nobin-')
+  const fakeHome = makeTempDir(t, 'mcs-nohome-')
+  const localBin = join(fakeHome, '.local', 'bin')
+  mkdirSync(localBin, { recursive: true })
+  writeFileSync(join(localBin, process.platform === 'win32' ? 'ego-browser.exe' : 'ego-browser'), '', 'utf8')
+  const { output } = run(['preflight', '--images', '--json'], {
+    PATH: emptyBin,
+    HOME: fakeHome,
+    USERPROFILE: fakeHome,
+    DSH_HOME: join(fakeHome, '.dsh'),
+    GZ_ROOT: '',
+  })
+  const images = JSON.parse(output).items.filter((item) => item.section === '素材链路')
+  assert.ok(images.some((item) => item.label === 'ego-browser CLI' && item.status === 'ok'), '找到副本仍算就绪')
+  assert.ok(images.some((item) => item.label === 'ego-browser 不在 PATH' && item.status === 'info'), '但必须提醒 Agent 叫不到命令')
+})

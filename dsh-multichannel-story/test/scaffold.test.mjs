@@ -28,8 +28,13 @@ function findPython() {
 
 const PYTHON = findPython()
 
-function runScaffold(args, env) {
-  const result = spawnSync(PYTHON.command, [...PYTHON.prefix, SCAFFOLD, ...args], {
+/**
+ * 默认加 `--no-fonts`：绝大多数用例只关心结构，不该被联网取字体拖慢或拖挂。
+ * 专门测字体内联的用例传 { inline: true }，并用假的 GZ_ROOT 把下载换成桩。
+ */
+function runScaffold(args, env, { inline = false } = {}) {
+  const finalArgs = inline ? args : [...args, '--no-fonts']
+  const result = spawnSync(PYTHON.command, [...PYTHON.prefix, SCAFFOLD, ...finalArgs], {
     encoding: 'utf8',
     windowsHide: true,
     env: env === undefined ? process.env : { ...process.env, ...env },
@@ -71,6 +76,84 @@ test('首次生成：index.html 与每场子合成都在', (t) => {
   assert.ok(existsSync(join(dir, 'index.html')))
   assert.ok(existsSync(join(dir, 'compositions', 's1.html')))
   assert.ok(existsSync(join(dir, 'compositions', 's2.html')))
+})
+
+/** 假 dsh-guizang-design：只提供 gz-fonts.mjs，embedCss 直接返回一段带 data URL 的 CSS。 */
+function makeFakeGuizang(t, { body } = {}) {
+  const root = mkdtempSync(join(tmpdir(), 'mcs-fake-gz-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const scripts = join(root, 'skills', 'guizang-page-skill', 'scripts')
+  mkdirSync(scripts, { recursive: true })
+  writeFileSync(join(scripts, 'gz-fonts.mjs'), body ?? `export async function embedCss(ids, text) {
+  return {
+    css: "@font-face{font-family:'Noto Serif SC';src:url(data:font/woff2;base64,QUJD) format('woff2')}",
+    report: [{ id: ids[0], bytes: 1024 }],
+  }
+}
+`, 'utf8')
+  return root
+}
+
+test('生成的骨架只用 OFL 字体，不带 Songti SC / Heiti SC', (t) => {
+  const reason = skipNoPython()
+  if (reason !== false) {
+    t.skip(reason)
+    return
+  }
+  const dir = makeProject(t)
+  const { code, output } = runScaffold(['--dir', dir, '--scenes', join(dir, 'scenes.json')])
+  assert.equal(code, 0, output)
+  const html = readFileSync(join(dir, 'compositions', 's1.html'), 'utf8')
+  assert.ok(!/SongtiSc|HeitiSc/u.test(html), '不能再生成 Apple 系统字体别名')
+  assert.match(html, /mcs:fonts:start ids=noto-serif-sc,noto-sans-sc/u, '要留字体标记块')
+  assert.match(html, /font-family:'Noto Serif SC',serif/u)
+  assert.match(html, /font-family:'Noto Sans SC',sans-serif/u)
+  assert.ok(!html.includes('data:font/woff2'), '--no-fonts 时不该有内联子集')
+})
+
+test('生成后自动内联字体子集：标记块带 sha，根合成不带（没有正文）', (t) => {
+  const reason = skipNoPython()
+  if (reason !== false) {
+    t.skip(reason)
+    return
+  }
+  const dir = makeProject(t)
+  const gzRoot = makeFakeGuizang(t)
+  const { code, output } = runScaffold(
+    ['--dir', dir, '--scenes', join(dir, 'scenes.json')],
+    { GZ_ROOT: gzRoot },
+    { inline: true },
+  )
+  assert.equal(code, 0, output)
+  assert.match(output, /视频字体/u)
+  const html = readFileSync(join(dir, 'compositions', 's1.html'), 'utf8')
+  assert.ok(html.includes('data:font/woff2;base64,QUJD'), '要真的内联进子合成')
+  assert.match(html, /mcs:fonts:start[^\n]*sha=[0-9a-f]{12} chars=\d+/u)
+  const index = readFileSync(join(dir, 'index.html'), 'utf8')
+  assert.ok(!index.includes('mcs:fonts:start'), '根合成没有正文，不该有标记块')
+  assert.ok(!index.includes('data:font/woff2'), '根合成不需要内联子集')
+})
+
+test('字体内联失败只警告，仍然生成可用的骨架', (t) => {
+  const reason = skipNoPython()
+  if (reason !== false) {
+    t.skip(reason)
+    return
+  }
+  const dir = makeProject(t)
+  const gzRoot = makeFakeGuizang(t, {
+    body: 'export async function embedCss() { throw new Error("fetch failed") }\n',
+  })
+  const { code, output } = runScaffold(
+    ['--dir', dir, '--scenes', join(dir, 'scenes.json')],
+    { GZ_ROOT: gzRoot },
+    { inline: true },
+  )
+  assert.equal(code, 0, output)
+  assert.match(output, /字体内联失败|fetch failed/u)
+  const html = readFileSync(join(dir, 'compositions', 's1.html'), 'utf8')
+  assert.ok(html.includes("local('Noto Serif SC')"), '失败时保留 local() 兜底')
+  assert.ok(!html.includes('data:font/woff2'))
 })
 
 test('不加 --force 时拒绝覆盖逐场手改的 compositions', (t) => {

@@ -16,16 +16,31 @@
 5. `openmotion_import_assets({projectId, requestId, items:[{itemId, name, sourcePath}]})` → 图片/音频逐个导入，用返回的 `assets/imported/…` 路径。中文名用「内容 + 用途」。
 6. **写 `scenes.json`**：场景 id、`start`、`duration`、文案、`photo`/`photoPos`（模板见下面「工程结构」）。先定分镜起点，后面旁白按这些起点对齐。
 7. **旁白（要视频就必做）**：写 TTS `spec.json`（`total_duration` 必填，取最终视频时长）→ `py -3 "<base>/scripts/tts.py" spec.json --out vo.mp3`（macOS/Linux 用 `python3`）→ `openmotion_import_assets` 导入 → 把 `voice.src` 写成**工程内相对路径**（例如 `assets/imported/vo.mp3`；绝对路径或 `../` 会被拒绝）→ 在 `scenes.json` 里加 `voice: {"src": "assets/imported/vo.mp3", "fadeOut": 0.5}`。
-8. **搭结构**：`py -3 "<base>/scripts/scaffold-video.py" --dir <工程目录> --scenes scenes.json`。脚本会**先全量校验**（id 唯一、首场从 0 开始、末场不超时长、旁白存在且时长够）再写文件，失败不会留下半个工程；根合成的 `<audio>` 由它按 `voice.src` 写入，**不要手写**。骨架已存在时重跑会被拒绝，确认要覆盖逐场手改才加 `--force`（同时保护 `index.html` 与 `compositions/sN.html`）。scenes.json 里的文本会 `html.escape` 后写入，不要把 HTML 标签当样式用。
-9. 本地校验：`node "<base>/scripts/mcs.mjs" check <工程目录>`。CLI 定位顺序：`HYPERFRAMES_CLI` → 旧版 `install.json` → `$DSH_HOME/profiles/<profile>/openmotion-onboarding.json` → 已知安装目录直接探测；成功时会打印用的是哪一条。CLI 输出无法解析时按失败退出，`scaffold-video.py --check` 也转发到这一条。**Studio 的 lint 比 CLI 严**，CLI 通过不代表能过 `complete_generation`。
+8. **搭结构**：`py -3 "<base>/scripts/scaffold-video.py" --dir <工程目录> --scenes scenes.json`。脚本会**先全量校验**（id 唯一、首场从 0 开始、末场不超时长、旁白存在且时长够）再写文件，失败不会留下半个工程；根合成的 `<audio>` 由它按 `voice.src` 写入，**不要手写**。骨架已存在时重跑会被拒绝，确认要覆盖逐场手改才加 `--force`（同时保护 `index.html` 与 `compositions/sN.html`）。scenes.json 里的文本会 `html.escape` 后写入，不要把 HTML 标签当样式用。生成后脚本会自动调 `mcs video-fonts`，把 OFL 字体子集内联进每个子合成（见下面「字体」一节）；逐场改完文案要再跑一次，`--no-fonts` 可以跳过但换机器会掉字。
+9. 本地校验：`node "<base>/scripts/mcs.mjs" check <工程目录>`（验收时加 `--strict-fonts`，字体没内联或子集过期会以非 0 退出；不加只警告）。CLI 定位顺序：`HYPERFRAMES_CLI` → 旧版 `install.json` → `$DSH_HOME/profiles/<profile>/openmotion-onboarding.json` → 已知安装目录直接探测；成功时会打印用的是哪一条。CLI 输出无法解析时按失败退出，`scaffold-video.py --check` 也转发到这一条。**Studio 的 lint 比 CLI 严**，CLI 通过不代表能过 `complete_generation`。
 10. `openmotion_open_preview({action:"begin", mode:"create"|"modify"})` → 拿 `workId`。
 11. 若第 10 步之后没有内容变化，`complete_generation` 会报 `GENERATION_CONTENT_UNCHANGED`：**先 begin 再改最后一处内容**，或 begin 后补一个小改动（例如给音频加 `data-fade-out`）。
-12. `openmotion_open_preview({action:"complete_generation", workId, expectedRevision, expectedVersionId})`
+12. 改过文案就先重跑 `node "<base>/scripts/mcs.mjs" video-fonts <工程目录>`（`mcs check` 会把过期子集列出来），再 `openmotion_open_preview({action:"complete_generation", workId, expectedRevision, expectedVersionId})`
 13. `openmotion_open_preview({action:"open", expectedRevision, expectedVersionId})` → 返回 `previewUrl`。
 14. `openmotion_export_request({projectId, requestId, versionId, expectedRevision, audio:"required"})` → 用 `openmotion_get_project({exportJobId})` 轮询到 `completed` 且 `verification.status=passed`。
 15. `node "<base>/scripts/mcs.mjs" verify <mp4> --expect-audio required --expect-dur <秒> --expect-cues scenes.json`，再从成品抽帧核对画面。
     - `verify` 会查分辨率/帧率（29.97 这类用浮点容差）/时长/音轨，响度用 loudnorm 两遍法读积分响度与真峰（默认 -16 LUFS ±1、真峰 ≤ -1.0 dBTP），并按 `--expect-cues` 的场次起点核对语句落点（容差 0.4s）。
     - 不给 `--expect-cues` 时它会明确打印「未校验语句落点」，不会用「全部通过」暗示已经核对过。
+
+## 字体：只用 OFL，子集内联进每个子合成
+
+- 只用 **Noto Serif SC**（标题、数字）与 **Noto Sans SC**（正文、标签）。两款都是 SIL OFL-1.1：免费商用、允许子集化与嵌入，可以随工程分发。
+- **不要用 `Songti SC` / `Heiti SC` / `PingFang SC`**：那是 Apple 的系统字体，不能随工程分发，换到 Windows 渲染直接掉字，成片也会和设计稿不一样。
+- `scaffold-video.py` 生成骨架后会自动跑 `mcs video-fonts`：按**每场实际用字**子集化，把 `@font-face`（`data:font/woff2`）内联进 `compositions/sN.html` 的标记块。字体文件复用「歸藏设计」的缓存（`~/.cache/guizang-design/fonts`），首次需要联网，之后离线可跑。
+- **逐场改完文案必须重跑**（只改了字也要跑）：
+
+  ```bash
+  node "<base>/scripts/mcs.mjs" video-fonts <工程目录>
+  node "<base>/scripts/mcs.mjs" video-fonts <工程目录> --check   # 只检查：stale / local-only / none 都退 1
+  ```
+
+  标记块里的 `sha` 是这场用字的摘要，改了文案不重跑就等于用旧子集渲染，缺的字会掉回通用字体；`mcs check` 和 `--check` 都会提前指出来。
+- 子集体积按场算，通常每场 100–150KB。**换字体要改三处**：`scaffold-video.py` 的 `FONT_BLOCK_OPEN`（标记块里的字体 id）、`FONT_FALLBACK`（本地兜底）与 `SERIF_STACK` / `SANS_STACK`（渲染用的家族），再把新 id 加进 `video-fonts.mjs` 的 `VIDEO_FONT_IDS`（内联时会校验，不在列表里的 id 直接报错）。前提是新字体在「歸藏设计」的字体清单里（那里只收 OFL 等允许内置分发的许可证）。
 
 ## 工程结构（Studio 要求的形状）
 
@@ -57,10 +72,15 @@
 ```html
 <template>
   <style>
-    @font-face { font-family:'SongtiSc'; src: local('Songti SC'), local('STSong'); }
-    @font-face { font-family:'HeitiSc'; src: local('Heiti SC'), local('STHeiti'); }
-    #root{position:absolute;inset:0;overflow:hidden;background:#f1f3f5;color:#0a1f3d;font-family:'HeitiSc',sans-serif}
-    #s1-h{margin:0;position:absolute;left:72px;right:72px;top:900px;font-family:'SongtiSc',serif;font-size:228px;line-height:.94}
+    /* mcs:fonts:start ids=noto-serif-sc,noto-sans-sc */
+    /* ↓ 这一块由 `mcs video-fonts` 换成按本场用字子集化的 data:font/woff2，不要手改 src */
+    @font-face { font-family:'Noto Serif SC'; font-display:block;
+                 src: local('Noto Serif SC'), local('Source Han Serif SC'), local('Songti SC'); }
+    @font-face { font-family:'Noto Sans SC'; font-display:block;
+                 src: local('Noto Sans SC'), local('Source Han Sans SC'), local('PingFang SC'); }
+    /* mcs:fonts:end */
+    #root{position:absolute;inset:0;overflow:hidden;background:#f1f3f5;color:#0a1f3d;font-family:'Noto Sans SC',sans-serif}
+    #s1-h{margin:0;position:absolute;left:72px;right:72px;top:900px;font-family:'Noto Serif SC',serif;font-size:228px;line-height:.94}
   </style>
   <div id="root" data-composition-id="s1" data-width="1080" data-height="1920">
     <h2 id="s1-h" data-hf-id="s1-h">11 天</h2>
@@ -90,7 +110,9 @@
 | `first_frame_empty` | 第 0 帧只有背景（社交平台缩略图和钩子都靠它） | 首场标题/主视觉直接在 0 秒可见，不要从 opacity:0 入场 |
 | `film_silent` | 没有音轨 | 在 `scenes.json` 写 `voice.src`（工程内相对路径）后重跑 `scaffold-video.py`，由它写 `<audio>`；不要手写 |
 | `duplicate_media_discovery_risk` | 同一素材两处出现 | 裁一份不同用途的图（如「全年日线」与「11 月跌段」） |
-| 字体不生效 / lint 报 font-face | 用了非内置字体且没声明 | `@font-face` + `src: local('系统字体名')`；中文用 `Songti SC` / `Heiti SC` |
+| 字体不生效 / lint 报 `font_family_without_font_face` | `font-family` 里写了没有 `@font-face` 的家族（`Songti SC`、`PingFang SC`、`Microsoft YaHei` 都会踩） | `font-family` 只写 `'Noto Serif SC',serif` / `'Noto Sans SC',sans-serif`；系统字体放进 `@font-face` 的 `local()` 兜底 |
+| 改完文案后有字变成系统衬线体 / 掉字 | 字体子集还是旧文案的 | 重跑 `node <base>/scripts/mcs.mjs video-fonts <工程目录>`；`mcs check` 会先提示 `stale` |
+| 换机器渲染字体全变了 | 用了系统字体或没内联 | 只用 OFL 字体并内联子集；`video-fonts --check` 不给 `fresh` 就说明没做 |
 
 ## 保存与版本
 

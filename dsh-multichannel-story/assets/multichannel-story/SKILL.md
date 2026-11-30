@@ -168,8 +168,8 @@ python 脚本（`tts.py`、`scaffold-video.py`）跨平台用：Windows 上写 `
 2. `openmotion_import_assets` 导入图片与（若已有）旁白音频；素材名用中文内容名。
 3. 先写 `scenes.json` 定分镜（id 唯一、首场 `start=0`、末场不超过总时长）。
 4. 旁白：按 `references/voice.md` 用 `py -3 <base>/scripts/tts.py spec.json --out vo.mp3` 生成并混音（`total_duration` 必填、逐句按场次起点延时、句间 ≥0.2s、−16 LUFS / 真峰 −1.5 dB；单句失败会自动重试，最终失败会指出第几句）→ 导入音频 → 在 `scenes.json` 写 `voice.src`（**工程内相对路径**，绝对路径 / `../` 会被拒绝）。
-5. 用 `py -3 <base>/scripts/scaffold-video.py --dir <工程目录> --scenes scenes.json`（macOS/Linux 用 `python3`）生成「根合成 + 每场一个子合成」的骨架（Studio 校验要求子合成，单文件嵌套会被判 error），再逐场改造。脚本会先全量校验再写文件（失败不留半个工程），`<audio>` 由它写入、不要手写；骨架已存在时重跑要 `--force`。
-6. 本地校验：`mcs check <工程目录>` 必须 0 error。CLI 按 `HYPERFRAMES_CLI` → `install.json` → `$DSH_HOME/profiles/<profile>/openmotion-onboarding.json` → 已知目录 的顺序发现，成功时会打印来源；CLI 输出无法解析时按失败退出；Studio 的 lint 比 CLI 更严，CLI 通过不等于能过 `complete_generation`。然后 `complete_generation` → `open_preview` → `export_request(audio: "required")` → 等完成。
+5. 用 `py -3 <base>/scripts/scaffold-video.py --dir <工程目录> --scenes scenes.json`（macOS/Linux 用 `python3`）生成「根合成 + 每场一个子合成」的骨架（Studio 校验要求子合成，单文件嵌套会被判 error），再逐场改造。脚本会先全量校验再写文件（失败不留半个工程），`<audio>` 由它写入、不要手写；骨架已存在时重跑要 `--force`。生成后它会自动把 OFL 字体（Noto Serif SC / Noto Sans SC）子集内联进每个子合成；**逐场改完文案要重跑 `mcs video-fonts <工程目录>`**，否则子集过期会掉字。不要用 `Songti SC` / `Heiti SC`（Apple 系统字体，不可随工程分发）。
+6. 本地校验：`mcs check <工程目录> --strict-fonts` 必须 0 error（`--strict-fonts` 把 `stale` / 未内联 / 标记块损坏也算失败；不加时只警告）。CLI 按 `HYPERFRAMES_CLI` → `install.json` → `$DSH_HOME/profiles/<profile>/openmotion-onboarding.json` → 已知目录 的顺序发现，成功时会打印来源；CLI 输出无法解析时按失败退出；Studio 的 lint 比 CLI 更严，CLI 通过不等于能过 `complete_generation`。然后 `complete_generation` → `open_preview` → `export_request(audio: "required")` → 等完成。
 7. 导出后用 `mcs verify <mp4> --expect-audio required --expect-dur <秒> --expect-cues scenes.json` 复核：分辨率/帧率（29.97 用浮点容差）、时长、音轨、积分响度与真峰（默认 −16 LUFS ±1、真峰 ≤ −1.0 dBTP）、语句落点（容差 0.4s），并从成品抽帧核对画面。**不给 `--expect-cues` 时它只会说「未校验语句落点」**，不要把那当成已核对。
 
 ## 第六步：验收与交付
@@ -208,7 +208,7 @@ python 脚本（`tts.py`、`scaffold-video.py`）跨平台用：Windows 上写 `
 
 | 脚本 | 用途 |
 | --- | --- |
-| `scripts/mcs.mjs` | 跨平台命令行（`preflight` / `page` / `cards` / `brand` / `check` / `verify`），几个 `.sh` 都转发到这里；各子命令 `--help` 列全部参数 |
+| `scripts/mcs.mjs` | 跨平台命令行（`preflight` / `page` / `cards` / `brand` / `check` / `verify` / `video-fonts`），几个 `.sh` 都转发到这里；各子命令 `--help` 列全部参数 |
 | `scripts/page-post.mjs` | 网页后处理（删工具页脚、收窄竖图），由 `mcs page` 调用；纯函数，单独可测 |
 | `scripts/preflight.sh` | 环境自检（按需检查） |
 | `scripts/list-recipes.mjs` | 读插件当前的工作流列表（运行时，不硬编码） |
@@ -216,5 +216,6 @@ python 脚本（`tts.py`、`scaffold-video.py`）跨平台用：Windows 上写 `
 | `scripts/build-page.sh` | 渲染网页 + 注入人像收窄与去页脚 |
 | `scripts/build-cards.sh` | 渲染卡片 + 跑校验 |
 | `scripts/tts.py` | 多句 TTS + 延时混音成一条音轨 |
-| `scripts/scaffold-video.py` | 生成「根合成 + 子合成」视频骨架 |
+| `scripts/scaffold-video.py` | 生成「根合成 + 子合成」视频骨架（生成后自动内联 OFL 字体子集） |
+| `scripts/video-fonts.mjs` | 把 OFL 中文字体按每场用字子集化，内联进 `compositions/sN.html`；`mcs video-fonts` 调它，纯函数单独可测 |
 | `scripts/verify-av.sh` | 成片音轨/画幅/响度/语句落点复核（转发到 `mcs verify`） |

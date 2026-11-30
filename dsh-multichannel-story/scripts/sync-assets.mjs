@@ -71,6 +71,7 @@ const REQUIRED = [
   'scripts/page-post.mjs',
   'scripts/tts.py',
   'scripts/scaffold-video.py',
+  'scripts/video-fonts.mjs',
 ]
 
 function fail(message) {

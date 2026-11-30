@@ -54,6 +54,7 @@ ls -d ~/.dsh/profiles/*/node_modules/dsh-guizang-design/skills/guizang-{page,soc
 - `render.mjs` 报缺 playwright → 插件自带依赖；若确实缺，`cd <插件 skill 目录> && npx playwright install chromium`。
 - 卡片渲染报 `browserType.launch: Executable doesn't exist at …chromium_headless_shell-<版本>`：说明本机已有的 playwright 浏览器版本和插件自带的 playwright 版本对不上。在 `dsh-guizang-design` 插件目录里跑 `npx playwright install chromium` 补齐，不要去改 `PLAYWRIGHT_BROWSERS_PATH` 指向的旧版本目录。
 - 渲染时提示「字体内置失败，改用在线字体：fetch failed」：字体要从网络取，离线环境下先把字体下载好再渲染，否则截图会掉字。
+- 视频侧提示「字体内联失败」、或 `mcs video-fonts --check` 报 `local-only`：视频字体复用同一个缓存（`~/.cache/guizang-design/fonts`），首次要联网；离线且没缓存时会退回系统字体，换机器渲染就掉字。把字体下载到缓存后再跑一次 `mcs video-fonts <工程目录>`。
 
 ## 2. OpenMotion（视频）
 

@@ -81,6 +81,7 @@ const COMPLETE_SOURCE_FILES = {
   'scripts/page-post.mjs': '// page post\n',
   'scripts/tts.py': '# tts\n',
   'scripts/scaffold-video.py': '# scaffold\n',
+  'scripts/video-fonts.mjs': '// video fonts\n',
   'scripts/install.sh': '#!/usr/bin/env bash\n# 不应进入副本\n',
 }
 

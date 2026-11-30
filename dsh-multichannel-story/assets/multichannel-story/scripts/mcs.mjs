@@ -17,9 +17,10 @@
  *                                          [--expect-audio required|silent|optional]
  *                                          [--expect-lufs -16] [--expect-cues scenes.json]
  *   node scripts/mcs.mjs check <OpenMotion 工程目录> [--json]
+ *   node scripts/mcs.mjs video-fonts <OpenMotion 工程目录> [--check] [--json]
  *
  * 依赖的外部程序：node（自身）、python（Pillow / edge-tts）、ffmpeg / ffprobe、
- * 以及 dsh-guizang-design 插件（网页 / 卡片渲染）。
+ * 以及 dsh-guizang-design 插件（网页 / 卡片渲染、视频的字体内联）。
  */
 import {
   copyFileSync,
@@ -32,6 +33,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { homedir } from 'node:os'
 import { spawnSync } from 'node:child_process'
 import { postProcessPage } from './page-post.mjs'
@@ -422,7 +424,7 @@ function preflight(args) {
     out('用法：node scripts/mcs.mjs preflight [--page] [--cards] [--video] [--images] [--all] [--json]')
     out('  --page   网页长文：歸藏设计插件 + page skill 的 render.mjs / export.mjs')
     out('  --cards  小红书/公众号卡片：卡片 skill 的 render.mjs、validate-social-deck.mjs、seed 模板')
-    out('  --video  视频链路：ffmpeg / ffprobe、python + edge-tts、openmotion CLI（多级发现）')
+    out('  --video  视频链路：ffmpeg / ffprobe、python + edge-tts、OFL 视频字体、openmotion CLI（多级发现）')
     out('  --images 素材链路：ego-browser CLI/skill、图库工具')
     out('  --all    以上全部；不带开关时默认只查 --page --cards')
     return 0
@@ -552,6 +554,15 @@ function preflight(args) {
     }
     if (python !== undefined && hasModule('edge_tts')) pass('视频链路', 'edge-tts', moduleVersion('edge_tts', '__version__'))
     else fail('视频链路', 'edge-tts', `${python ?? 'python3'} -m pip install edge-tts（需要联网）`)
+    // 视频字体走 dsh-guizang-design 的 OFL 字体清单；缺了只降级（系统字体兜底），不判 MISSING。
+    const gzFonts = guizangRoot === undefined
+      ? undefined
+      : join(guizangRoot, 'skills', 'guizang-page-skill', 'scripts', 'gz-fonts.mjs')
+    if (gzFonts !== undefined && existsSync(gzFonts)) {
+      pass('视频链路', '视频字体', 'Noto Serif SC / Noto Sans SC（OFL-1.1，按场内联子集）')
+    } else {
+      note('视频链路', '视频字体', '需要 dsh-guizang-design 的 gz-fonts.mjs；缺了退回系统字体，换机器会掉字')
+    }
     // 与 `mcs check` 共用同一套多级发现：preflight 绿了 check 就一定能找到 CLI，不能各查各的。
     const discovery = discoverHyperframes()
     if (discovery.cli !== undefined) {
@@ -1342,15 +1353,19 @@ function summariseCheck(report) {
 }
 
 function checkUsage() {
-  out('用法：node scripts/mcs.mjs check <OpenMotion 工程目录> [--json]')
+  out('用法：node scripts/mcs.mjs check <OpenMotion 工程目录> [--json] [--strict-fonts]')
   out('  hyperframes CLI 按多级顺序发现：HYPERFRAMES_CLI → install.json →')
   out('  $DSH_HOME/profiles/*/openmotion-onboarding.json → 已知安装目录直接探测。')
   out('  找不到时列出尝试过的位置；跑通时会打印用的是哪一条。')
   out('  CLI 输出无法解析时按失败退出（不会把“没校验到”当成通过）。')
+  out('  字体子集（stale / 未内联 / 标记块损坏）默认只警告；加 --strict-fonts 时计入退出码。')
 }
 
-function check(args) {
-  const { values, positional } = parseFlags(args, { json: { type: 'boolean' } })
+async function check(args) {
+  const { values, positional } = parseFlags(args, {
+    json: { type: 'boolean' },
+    'strict-fonts': { type: 'boolean' },
+  })
   const dir = positional[0]
   if (values.help === true) {
     checkUsage()
@@ -1365,9 +1380,19 @@ function check(args) {
     err(`找不到工程目录：${dir}`)
     return 1
   }
+  // 字体先查：它不影响 hyperframes 的结论，但过期子集会在成片里直接掉字。
+  const videoFontsStatus = await readVideoFontStatus(projectDir).catch(() => undefined)
+  const fontIssues = (videoFontsStatus?.report.items ?? []).filter((item) => item.state !== 'fresh')
   const discovery = discoverHyperframes()
   const cli = discovery.cli
   if (cli === undefined) {
+    // CLI 都没找到时也要把字体问题说出来（这一支会在打标题前返回）。
+    if (values.json !== true) {
+      for (const item of fontIssues) {
+        out(`  ! 字体 compositions/${item.file}：${videoFontsStatus.stateText[item.state] ?? item.state}`
+          + '（跑 node "<base>/scripts/mcs.mjs" video-fonts <工程目录>）')
+      }
+    }
     err('找不到 hyperframes CLI（OpenMotion 没装，或安装信息里没有可用的 applicationRoot）。')
     if (discovery.envMissing !== undefined) {
       err(`HYPERFRAMES_CLI 指向的 CLI 不存在：${shortenPath(discovery.envMissing)}`)
@@ -1382,6 +1407,10 @@ function check(args) {
   if (values.json !== true) {
     out(`== hyperframes check：${shortenPath(projectDir)} ==`)
     out(`  CLI：${shortenPath(cli)}（来源：${discovery.source}）`)
+    for (const item of fontIssues) {
+      out(`  ! 字体 compositions/${item.file}：${videoFontsStatus.stateText[item.state] ?? item.state}`
+        + '（跑 node "<base>/scripts/mcs.mjs" video-fonts <工程目录>）')
+    }
   }
   const result = run(nodeBin, [cli, 'check', projectDir, '--json'])
   const stdout = result.stdout.trim()
@@ -1400,11 +1429,23 @@ function check(args) {
     err((stdout !== '' ? stdout : result.stderr).slice(-4000))
     return 1
   }
-  const passed = result.code === 0 && report.ok === true
+  const reportPassed = result.code === 0 && report.ok === true
+  // 默认只警告（旧工程不该因为没重生成就卡住流程）；验收时加 --strict-fonts 让字体问题真的失败。
+  const fontsPassed = values['strict-fonts'] !== true || fontIssues.length === 0
+  const passed = reportPassed && fontsPassed
   if (values.json === true) {
-    out(JSON.stringify({ cli, cliSource: discovery.source, install: discovery.install, onboarding: discovery.onboarding, report }, null, 2))
+    out(JSON.stringify({
+      cli,
+      cliSource: discovery.source,
+      install: discovery.install,
+      onboarding: discovery.onboarding,
+      videoFonts: videoFontsStatus?.report.items ?? [],
+      fontsPassed,
+      report,
+    }, null, 2))
   } else {
-    out(`  通过：${passed === true ? '是' : '否'}${report.browserSkipped === true ? '（只做了静态检查，浏览器被跳过）' : ''}`)
+    out(`  通过：${passed === true ? '是' : '否'}${report.browserSkipped === true ? '（只做了静态检查，浏览器被跳过）' : ''}`
+      + (values['strict-fonts'] === true ? `（--strict-fonts：字体 ${fontIssues.length === 0 ? '通过' : `有 ${fontIssues.length} 个待处理`}）` : ''))
     // 不能“先打印通过、再 exit 1”：report 说 ok 但 CLI 退出码非 0 时，按失败展示并解释原因。
     if (report.ok === true && result.code !== 0) {
       out(`  ! report.ok 为 true 但 CLI 退出码是 ${result.code}：按失败处理`)
@@ -1412,6 +1453,135 @@ function check(args) {
     for (const line of summariseCheck(report)) out(line)
   }
   return passed ? 0 : 1
+}
+
+// ---------------------------------------------------------------- 视频字体
+
+/** 同目录的 video-fonts.mjs 用文件 URL 导入：Windows 上也不能拼成盘符路径直接 import。 */
+function videoFontsModuleUrl() {
+  return pathToFileURL(join(dirname(fileURLToPath(import.meta.url)), 'video-fonts.mjs')).href
+}
+
+/** 只读检查（不联网、不写文件），给 `check` 顺带提示过期子集。 */
+async function readVideoFontStatus(projectDir) {
+  const module = await import(videoFontsModuleUrl())
+  // 状态文案跟状态机放在一起（video-fonts.mjs），两个入口不各维护一份，避免说法漂移。
+  return { report: module.inspectProjectFonts(projectDir), stateText: module.FONT_STATE_TEXT }
+}
+
+function videoFontsUsage() {
+  out('用法：node scripts/mcs.mjs video-fonts <OpenMotion 工程目录> [--check] [--json]')
+  out('  把 Noto Serif SC / Noto Sans SC（OFL-1.1）按每场实际用字子集化，内联进')
+  out('  compositions/sN.html —— 只用可免费商用的字体，换机器渲染也不掉字。')
+  out('  字体文件复用 dsh-guizang-design 的字体缓存（~/.cache/guizang-design/fonts），')
+  out('  首次需要联网；内联过的工程重跑是幂等的。')
+  out('  --check  只检查不写入；有合成没内联、或文案改过导致子集过期时退 1')
+  out('  --json   输出逐文件状态（fresh / stale / local-only / none）')
+}
+
+async function videoFonts(args) {
+  const { values, positional } = parseFlags(args, { check: { type: 'boolean' }, json: { type: 'boolean' } })
+  const dir = positional[0]
+  if (values.help === true) {
+    videoFontsUsage()
+    return 0
+  }
+  if (dir === undefined) {
+    videoFontsUsage()
+    return 2
+  }
+  const projectDir = resolveArg(dir)
+  if (!existsSync(projectDir)) {
+    err(`找不到工程目录：${dir}`)
+    return 1
+  }
+
+  const module = await import(videoFontsModuleUrl())
+  let embedCss
+  if (values.check !== true) {
+    // --check 只读工程文件，不需要字体来源；真要内联时才去找 dsh-guizang-design。
+    const found = module.resolveGuizangRoot()
+    if (found === undefined) {
+      err('找不到 dsh-guizang-design：视频字体要用它的字体清单与子集化实现（不在这里另维护一份）。')
+      err('装好后重试，或设 GZ_ROOT=<插件目录>。')
+      return 1
+    }
+    const gz = await import(pathToFileURL(found.gzFontsPath).href)
+    embedCss = gz.embedCss
+    if (typeof embedCss !== 'function') {
+      err(`gz-fonts.mjs 没有 embedCss：${shortenPath(found.gzFontsPath)}（插件版本不匹配，重装 dsh-guizang-design）`)
+      return 1
+    }
+  }
+
+  if (values.json !== true) out(`== 视频字体：${shortenPath(projectDir)} ==`)
+  let result
+  try {
+    result = await module.inlineProjectFonts(projectDir, {
+      embedCss,
+      dryRun: values.check === true,
+      // --json 时把下载/进度写到 stderr：stdout 只留一份可解析的 JSON。
+      log: (message) => (values.json === true ? err : out)(`  ${message}`),
+    })
+  } catch (error) {
+    // 字体取不到（离线且没缓存）不该让工程变坏：local() 兜底还能渲染，只是换机器会掉字。
+    err(`字体内联失败：${error instanceof Error ? error.message : String(error)}`)
+    err('本次仍可用系统字体渲染，但换机器会掉字；联网后重跑本命令。')
+    return 1
+  }
+  if (result.ok === false) {
+    err(result.error)
+    return 1
+  }
+  if (result.items.length === 0) {
+    err('compositions/ 下没有 html：先跑 scaffold-video.py 生成骨架。')
+    return 1
+  }
+  // 旧骨架（SongtiSc/HeitiSc 时代）没有标记块：这里没有可内联的位置，不能报“成功”。
+  if (result.items.every((item) => item.state === 'none')) {
+    err('没有找到 mcs:fonts 标记块：这是旧骨架或手写合成，没有可内联的位置。')
+    err('重跑 scaffold-video.py --force 生成新骨架，或按 references/video.md 的「字体」一节补标记块。')
+    return 1
+  }
+
+  // 两种模式“成功”的含义不同：--check 要求全部 fresh；内联模式容忍没有标记块的旧文件。
+  const problems = result.items.filter((item) => item.state !== 'fresh')
+  const failed = result.items.filter((item) => item.state !== 'fresh' && item.state !== 'none')
+  const okNow = values.check === true ? problems.length === 0 : failed.length === 0
+
+  if (values.json === true) {
+    out(JSON.stringify({ ok: okNow, items: result.items }, null, 2))
+  } else {
+    for (const item of result.items) {
+      const detail = item.state === 'fresh'
+        ? `${item.chars ?? 0} 字${item.bytes === undefined ? '' : ` / ${Math.round(item.bytes / 1024)}KB`}`
+        : module.FONT_STATE_TEXT[item.state] ?? item.state
+      out(`  ${item.state === 'fresh' ? '✓' : '!'} compositions/${item.file}  ${detail}`
+        + (item.message === undefined ? '' : `（${item.message}）`))
+    }
+  }
+  if (values.check === true) {
+    if (problems.length > 0) {
+      if (values.json !== true) out('  去掉 --check 重跑本命令，把子集更新到当前文案')
+      return 1
+    }
+    return 0
+  }
+  if (failed.length > 0) {
+    if (values.json !== true) {
+      err(`! ${failed.length} 个合成没能内联到最新文案：`
+        + failed.map((item) => item.file).join('、'))
+    }
+    return 1
+  }
+  if (values.json !== true) {
+    const inlined = result.items.filter((item) => item.state === 'fresh')
+    const total = inlined.reduce((sum, item) => sum + (item.bytes ?? 0), 0)
+    const skipped = result.items.length - inlined.length
+    out(`✓ ${inlined.length} 个合成已内联 OFL 字体子集（合计 ${Math.round(total / 1024)}KB）`
+      + (skipped > 0 ? `；另有 ${skipped} 个没有标记块，未处理` : ''))
+  }
+  return 0
 }
 
 // ---------------------------------------------------------------- 入口
@@ -1423,6 +1593,7 @@ const COMMANDS = {
   brand,
   verify,
   check,
+  'video-fonts': videoFonts,
 }
 
 function usage() {
@@ -1436,7 +1607,8 @@ function usage() {
   out('  node scripts/mcs.mjs verify <file.mp4> [--expect-w 1080] [--expect-h 1920] [--expect-fps 30]')
   out('                    [--expect-dur 40.5] [--expect-audio required|silent|optional]')
   out('                    [--expect-lufs -16] [--expect-cues scenes.json]')
-  out('  node scripts/mcs.mjs check <OpenMotion 工程目录> [--json]')
+  out('  node scripts/mcs.mjs check <OpenMotion 工程目录> [--json] [--strict-fonts]')
+  out('  node scripts/mcs.mjs video-fonts <OpenMotion 工程目录> [--check] [--json]')
   out('')
   out('每个子命令都支持 --help；`--` 之后的参数一律当位置参数（但不能以 - 开头）。')
 }
@@ -1453,7 +1625,7 @@ if (command === undefined || command === '-h' || command === '--help' || command
   try {
     // 用 exitCode 而不是 process.exit()：Windows 下 stdout 是管道时，
     // 立即退出可能丢掉还没 flush 的尾部输出。
-    const code = COMMANDS[command](rest)
+    const code = await COMMANDS[command](rest)
     process.exitCode = typeof code === 'number' ? code : 0
   } catch (error) {
     err(error instanceof Error ? error.message : String(error))

@@ -2,7 +2,8 @@
 """生成「根合成 + 每场一个子合成」的竖屏视频骨架（1080×1920 / 30fps）。
 
 用法：
-    python3 scaffold-video.py --dir <OpenMotion 工程目录> --scenes scenes.json [--check] [--force]
+    python3 scaffold-video.py --dir <OpenMotion 工程目录> --scenes scenes.json
+        [--check] [--force] [--no-fonts]
 
 为什么要这样拆：Studio 的 lint 把「一个 .clip 里嵌子元素」判成 error
 （nested_structure_needs_subcomposition），所以根合成只放 host，每个场景独立成
@@ -41,6 +42,8 @@ kind: paper（纸色底）/ ink（墨色底）/ photo（照片全屏，可给 ve
 所有来自 scenes.json 的文本/属性都会 html.escape 后写入；脚本先在内存里全量校验并渲染，
 再写进工程目录下的临时目录，整体替换成功后才算完成——任何校验失败都不会留下半个工程。
 生成后仍要逐场改文案与节奏；脚本只保证结构、字体、安全区、动画基线是对的。
+字体只用 OFL-1.1 的 Noto Serif SC / Noto Sans SC：生成后自动调 `mcs video-fonts`
+把按场子集化的 @font-face 内联进每个子合成；逐场改完文案要再跑一次，否则子集过期。
 """
 import argparse
 import html
@@ -61,9 +64,29 @@ for _stream in (sys.stdout, sys.stderr):
     except Exception:
         pass
 
-FONT_FACES = """  @font-face { font-family: 'SongtiSc'; src: local('Songti SC'), local('STSong'), local('Songti TC'); }
-  @font-face { font-family: 'HeitiSc'; src: local('Heiti SC'), local('STHeiti'), local('PingFang SC'); }
-"""
+# 字体：只用 OFL-1.1 的 Noto Serif SC / Noto Sans SC（免费、可商用、可随工程分发）。
+# 标记块里的 local() 只是兜底；`mcs video-fonts` 会把 OFL 子集按每场用字内联进这块，
+# 换机器渲染也不掉字。不要改回 Songti SC / Heiti SC —— 那是 Apple 的系统字体，
+# 既不能随工程分发，Windows 上也没有。
+FONT_BLOCK_OPEN = "    /* mcs:fonts:start ids=noto-serif-sc,noto-sans-sc */\n"
+FONT_BLOCK_CLOSE = "    /* mcs:fonts:end */\n"
+FONT_FALLBACK = (
+    "    @font-face { font-family:'Noto Serif SC'; font-display:block;"
+    " src: local('Noto Serif SC'), local('Source Han Serif SC'), local('Songti SC'), local('STSong'); }\n"
+    "    @font-face { font-family:'Noto Sans SC'; font-display:block;"
+    " src: local('Noto Sans SC'), local('Source Han Sans SC'), local('PingFang SC'), local('Microsoft YaHei'); }\n"
+)
+FONT_FACES = FONT_BLOCK_OPEN + FONT_FALLBACK + FONT_BLOCK_CLOSE
+# 根合成没有正文，只需要兜底声明，不写标记块（否则内联脚本会白算一份用不到的字体）。
+FONT_FACES_INDEX = FONT_FALLBACK
+# 字体内联要联网取字体：给子进程一个上限，别让卡住的网络拖死生成。
+FONT_TIMEOUT = 180
+
+# 只留已声明 @font-face 的家族 + 通用关键字：HyperFrames 的 lint 会把
+# font-family 里每个没有 @font-face 的家族判成 font_family_without_font_face（error）。
+# 系统字体写在 @font-face 的 local() 里兜底，不要进 font-family 列表。
+SERIF_STACK = "'Noto Serif SC',serif"
+SANS_STACK = "'Noto Sans SC',sans-serif"
 
 # 安全区：1080×1920 基准。顶部 168px 内不放正文；正文下边界 1330px（底部 590px 是抖音文案/按钮）。
 SAFE_TOP = 168
@@ -369,7 +392,7 @@ def scene_css(sid, sc, theme, model):
     fg = "#eef2f6" if ink_kind or kind == "photo" else theme["ink"]
     accent = "#7ea3d1" if ink_kind or kind == "photo" else theme["accent"]
     css = [f"    #root{{position:absolute;inset:0;overflow:hidden;background:{theme['paper']};"
-           f"color:{theme['ink']};font-family:'HeitiSc',sans-serif}}"]
+           f"color:{theme['ink']};font-family:{SANS_STACK}}}"]
     if kind == "photo":
         css.append(f"    #{sid}-photo{{position:absolute;inset:0}}")
         css.append(f"    #{sid}-photo img{{width:100%;height:100%;object-fit:cover;"
@@ -397,10 +420,10 @@ def scene_css(sid, sc, theme, model):
         print(f"  ! {sid} 标题 top={title_top}px 在顶部安全区 {model['safe_top']}px 之内："
               "会被状态栏/搜索栏压住")
     css.append(f"    #{sid}-kicker{{position:absolute;left:72px;right:72px;top:190px;"
-               f"font-family:'HeitiSc',sans-serif;font-size:28px;letter-spacing:.18em;"
+               f"font-family:{SANS_STACK};font-size:28px;letter-spacing:.18em;"
                f"text-transform:uppercase;opacity:.6;color:{fg};margin:0}}")
     css.append(f"    #{sid}-title{{position:absolute;left:72px;right:72px;top:{title_top}px;margin:0;"
-               f"font-family:'SongtiSc',serif;font-weight:600;font-size:{title_size}px;"
+               f"font-family:{SERIF_STACK};font-weight:600;font-size:{title_size}px;"
                f"line-height:1.12;letter-spacing:.01em;color:{fg}}}")
     if body:
         css.append(f"    #{sid}-body{{position:absolute;left:72px;right:72px;top:{body_top}px;margin:0;"
@@ -409,7 +432,7 @@ def scene_css(sid, sc, theme, model):
         css.append(f"    #{sid}-stats{{position:absolute;left:72px;right:72px;top:{stats_top}px;"
                    f"display:flex;gap:64px;color:{fg}}}")
         css.append(f"    #{sid}-stats .lbl{{font-size:28px;letter-spacing:.16em;opacity:.55}}")
-        css.append(f"    #{sid}-stats .val{{font-family:'SongtiSc',serif;font-weight:600;"
+        css.append(f"    #{sid}-stats .val{{font-family:{SERIF_STACK};font-weight:600;"
                    f"font-size:70px;line-height:1.05;margin-top:10px;color:{accent}}}")
     return "\n".join(css)
 
@@ -530,7 +553,7 @@ def render_index(model):
 <title>{esc(model["title"])}</title>
 <script src="assets/gsap.min.js"></script>
 <style>
-{FONT_FACES}  :root{{ --paper:{theme['paper']}; --ink:{theme['ink']}; --accent:{theme['accent']}; }}
+{FONT_FACES_INDEX}  :root{{ --paper:{theme['paper']}; --ink:{theme['ink']}; --accent:{theme['accent']}; }}
   html,body{{margin:0;padding:0;background:{theme['ink']}}}
   #main{{position:relative;width:{width}px;height:{height}px;overflow:hidden;background:var(--paper)}}
   #prog{{position:absolute;left:0;bottom:0;height:6px;width:100%;background:var(--accent);
@@ -608,12 +631,41 @@ def commit_files(proj, files):
         shutil.rmtree(stage, ignore_errors=True)
 
 
+def inline_fonts(proj):
+    """生成后立刻把 OFL 字体子集内联进每个子合成。
+
+    失败只警告、不让骨架生成失败：没有内联时 local() 兜底仍能渲染，
+    只是换机器会掉字。逐场改完文案要重跑 `mcs video-fonts`（`mcs check` 会指出过期）。
+    """
+    mcs = os.path.join(os.path.dirname(os.path.abspath(__file__)), "mcs.mjs")
+    node = shutil.which("node") or shutil.which("node.exe")
+    if node is None or not os.path.exists(mcs):
+        print("  ! 跳过字体内联（找不到 node 或同目录的 mcs.mjs）：本次用系统字体兜底，"
+              "换机器渲染会掉字")
+        return
+    # 先 flush：子进程直接写 stdout，不 flush 会让上面的生成结果排到字体输出后面。
+    sys.stdout.flush()
+    try:
+        # 字体要联网取；fetch 没有默认超时，卡住的网络会让整个生成看起来“死掉”。
+        code = subprocess.run([node, mcs, "video-fonts", proj], timeout=FONT_TIMEOUT).returncode
+    except subprocess.TimeoutExpired:
+        print(f"  ! 字体内联超时（{FONT_TIMEOUT}s，取字体需要联网）：本次用系统字体兜底，"
+              "换机器渲染会掉字；网络恢复后重跑 "
+              "`node <base>/scripts/mcs.mjs video-fonts <工程目录>`")
+        return
+    if code != 0:
+        print("  ! 字体内联失败：本次仍可用系统字体渲染，但换机器会掉字；"
+              "联网后重跑 `node <base>/scripts/mcs.mjs video-fonts <工程目录>`")
+
+
 def main():
     ap = argparse.ArgumentParser(description="生成竖屏视频骨架")
     ap.add_argument("--dir", required=True, help="OpenMotion 工程目录（含 assets/gsap.min.js）")
     ap.add_argument("--scenes", required=True, help="scenes.json")
     ap.add_argument("--check", action="store_true", help="生成后跑 hyperframes check")
     ap.add_argument("--force", action="store_true", help="覆盖已存在的 index.html / compositions")
+    ap.add_argument("--no-fonts", action="store_true",
+                    help="跳过 OFL 字体内联（只要系统字体兜底；换机器渲染会掉字）")
     args = ap.parse_args()
 
     proj = os.path.abspath(args.dir)
@@ -659,6 +711,9 @@ def main():
     print(f"✓ 生成 {len(scenes)} 个场景 + 根合成：{proj}")
     print(f"  时长 {num_text(model['duration'])}s / {model['width']}×{model['height']} / "
           f"{num_text(model['fps'])}fps" + ("  / 含旁白" if model["voice"] else "  / 无音轨"))
+
+    if not args.no_fonts:
+        inline_fonts(proj)
 
     if args.check:
         # 复用 mcs.mjs 的 CLI 探测（install.json / HYPERFRAMES_CLI）：这里再写一份

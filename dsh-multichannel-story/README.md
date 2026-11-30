@@ -227,7 +227,7 @@ MCS_REQUIRE_UPSTREAM=1 node --test test/sync-themes.test.mjs   # 仓库生成块
 
 - `SKILL.md`：流程与硬性约束（先自检 → 选工作流 → 素材/事实 → 网页 → 卡片/封面 → 视频 → 验收）；X / 微博原帖截图是硬触发，只能走 ego-browser
 - `references/`：setup、page、cards、video、voice、copy-and-images、guizang-workflows、checklist
-- `scripts/`：`mcs.mjs`（跨平台 CLI：`preflight` / `page` / `cards` / `brand` / `check` / `verify`）、`page-post.mjs`（网页后处理，纯函数、单独可测）、它的 POSIX 薄壳 `*.sh`、`tts.py`、`scaffold-video.py`、`list-recipes.mjs`
+- `scripts/`：`mcs.mjs`（跨平台 CLI：`preflight` / `page` / `cards` / `brand` / `check` / `verify` / `video-fonts`）、`page-post.mjs`（网页后处理，纯函数、单独可测）、`video-fonts.mjs`（视频字体子集内联，纯函数、单独可测）、它的 POSIX 薄壳 `*.sh`、`tts.py`、`scaffold-video.py`、`list-recipes.mjs`
 - `MANIFEST.json`：副本逐文件 sha256，用来发现"手改副本"或"同步遗漏"
 
 Windows（DSH Desktop）上直接 `node <base>/scripts/mcs.mjs preflight --page --cards`，不要用 `bash`——那里的 `bash` 常常是 WSL。
@@ -236,13 +236,28 @@ Windows（DSH Desktop）上直接 `node <base>/scripts/mcs.mjs preflight --page 
 
 注意：手动安装路线用的 `scripts/install.sh` 不进插件包。装了插件后再跑它，会往 `~/.agents/skills` 拷一份 rank 500 的副本，优先级高于插件的 600，插件更新就不生效了。
 
+## 字体与授权
+
+插件本身**不打包任何字体文件**，也不往系统里装字体；三种字体来源分得很清楚：
+
+| 位置 | 用的字体 | 授权 |
+| --- | --- | --- |
+| 工作台界面（本插件 `client.js`） | 宿主字体 + 系统衬线/等宽栈（`Songti SC`、`SimSun`、`Menlo`…），有的机器上是 `Noto Serif SC` | 只用本机已装字体，不内嵌、不再分发，不涉及字体授权 |
+| 网页长文 / 小红书卡片 / 公众号封面 | 「歸藏设计」主题里的 Inter、Playfair Display、Source Serif 4、Noto Serif SC、Noto Sans SC、DM Sans、Space Grotesk、JetBrains Mono、IBM Plex Mono 等 | 全部 SIL OFL-1.1：免费商用、允许子集化与嵌入；字体清单里只收允许内置分发的许可证 |
+| 抖音视频 | Noto Serif SC（标题/数字）+ Noto Sans SC（正文/标签） | SIL OFL-1.1；`mcs video-fonts` 按每场用字子集化，以 `data:font/woff2` 内联进 `compositions/sN.html` |
+
+- 视频不再用 `Songti SC` / `Heiti SC` / `PingFang SC`：那是 Apple 的系统字体，不能随工程分发，换到 Windows 渲染会掉字，成片也和设计稿对不上。系统字体只出现在 `@font-face` 的 `local()` 兜底里，不进 `font-family` 主栈（HyperFrames 的 lint 会把没有 `@font-face` 的家族判成 `font_family_without_font_face`）。
+- 视频字体的子集**跟着文案走**：逐场改完文案要重跑 `node "<base>/scripts/mcs.mjs" video-fonts <工程目录>`；`mcs check` 和 `video-fonts --check` 会把过期（`stale`）或没内联（`local-only`）的合成列出来，不靠肉眼发现掉字。`mcs check` 默认只警告，验收时用 `mcs check --strict-fonts` 让字体问题真正失败。
+- 字体文件复用「歸藏设计」的下载缓存（`~/.cache/guizang-design/fonts`），首次需要联网，之后离线可用；缓存缺失时内联会失败并退回系统字体，命令会明确提示，不会假装成功。
+- 自己往字体系统里加字体（`GUIZANG_USER_FONTS`）时，授权由加进来的那份字体决定——插件不做校验，只用 OFL 等允许嵌入的字体就不会有这个问题。
+
 ## 依赖（技能会自己检查）
 
 | 产物 | 必需 |
 | --- | --- |
 | 网页长文 | `dsh-guizang-design` 插件（含 `guizang-page-skill` 的 `render.mjs` / `export.mjs`）、node |
 | 小红书 / 公众号封面 | `dsh-guizang-design` 插件（`render.mjs` / `validate-social-deck.mjs` / seed 模板）、可用的 playwright chromium（macOS `~/Library/Caches/ms-playwright`） |
-| 抖音视频 | OpenMotion（MCP + 本机 Studio）、ffmpeg/ffprobe、python `edge-tts` |
+| 抖音视频 | OpenMotion（MCP + 本机 Studio）、ffmpeg/ffprobe、python `edge-tts`、`dsh-guizang-design`（只借它的 OFL 字体缓存做视频字体内联） |
 | 抓真实网页/推文截图 | `ego-browser`（X / 微博原帖截图硬触发：先 `mcs preflight --images` 再加载技能；装了 ego lite 却报缺时按技能内 `references/setup.md` §5 修） |
 | 免费图库配图 | `dsh-stock-images` |
 
@@ -271,7 +286,7 @@ node scripts/check-package.cjs .           # 交付前静态检查（清单/图�
 
 同步是"先校验源、复制到临时目录、再整体替换"：源不完整或源/目标重叠时会直接失败，现有副本保持不变。大小写不看平台猜——脚本会探测目标文件系统是否折叠大小写，再用 `dev+ino` 兜底，避免把「副本自己」当源删掉。
 
-改了 skill 之后：副本可现场维护时先 `--manifest-only`（否则 `node --test` 会因为 MANIFEST 哈希不一致而失败），能拿到上游源时再跑完整 `sync-assets`；然后重启 DSH 或重新安装 bundle 让新的 `SKILL.md` 生效。
+改了 skill 之后：副本可现场维护时先 `--manifest-only`（否则 `node --test` 会因为 MANIFEST 哈希不一致而失败），能拿到上游源时再跑完整 `sync-assets`；然后重启 DSH 或重新安装 bundle 让新的 `SKILL.md` 生效。上游副本还没包含 `scripts/video-fonts.mjs` 时，完整同步会以「缺必需文件」失败——先更新上游，或这一轮只用 `--manifest-only`。
 
 ## 卸载
 

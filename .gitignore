@@ -17,3 +17,6 @@ dsh-image-gen/
 .DS_Store
 *.log
 *.bak-*
+
+# 根目录的抓取配图（stock-images 的落盘位置）；锚定根目录，别误伤各插件自带的 assets/
+/assets/

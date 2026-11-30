@@ -154,6 +154,25 @@ window.__ModuleLoader__.load({
       viewerOtherFiles: { zh: '其他文件 {n} 个', en: 'Other files ({n})' },
       viewerOtherHint: { zh: '这些文件不在面板里预览，用上面的「在文件夹中打开」看原文件。', en: 'These are not previewed here; use “Show folder” above to open the originals.' },
       brandTheme: { zh: '品牌主题', en: 'Brand theme' },
+      // 自定义配色：一个基准色 → --brand，整套由上游收敛。下面几句把边界说在前面，
+      // 免得用户以为「给什么色就出什么色」。
+      brandName: { zh: '自定义', en: 'Custom' },
+      brandLabel: { zh: '品牌色', en: 'Brand colour' },
+      brandHex: { zh: '品牌色的十六进制值', en: 'Brand colour hex' },
+      brandPresets: { zh: '基准色预设', en: 'Base colour presets' },
+      brandNote: {
+        zh: '给一个颜色就够：技能按当前风格收敛出整套配色，对比度由上游体检。杂志风会压饱和度，瑞士风要求高饱和。',
+        en: 'One colour is enough: the skill folds it into a full palette for the current style, contrast-checked upstream. Magazine mutes saturation; Swiss needs a saturated colour.',
+      },
+      brandInvalid: { zh: '不是一个颜色值：用 #RGB 或 #RRGGBB。', en: 'Not a colour: use #RGB or #RRGGBB.' },
+      brandSwiss: {
+        zh: '这个颜色太灰：瑞士风要求高饱和（彩度约 0.15 以上），技能会拒绝它并回落到预设配色。',
+        en: 'Too grey for Swiss: it needs a saturated accent (chroma about 0.15+), so the skill would reject this and fall back to a preset.',
+      },
+      brandNeutral: {
+        zh: '接近中性灰：杂志风会把它当墨色，强调色退回墨色（等于墨水经典）。',
+        en: 'Close to neutral grey: Magazine treats it as ink, so the accent falls back to ink (same as Ink Classic).',
+      },
       worksTruncated: { zh: '只列出最新的 {n} 份，更早的请到存放位置里翻。', en: 'Only the newest {n} are listed; earlier ones are still in the storage location.' },
       kindPage: { zh: '网页', en: 'Page' },
       kindVideo: { zh: '视频', en: 'Video' },
@@ -311,6 +330,82 @@ window.__ModuleLoader__.load({
     ]
     // <mcs:themes:end>
 
+    /**
+     * 「自定义」在主题列表里的 id。它不是一个 themes.json 里的主题：上游 render.mjs 收到
+     * `--brand "#rrggbb"` 时会现场算出一整套受约束配色，并在设置面板里多一张「品牌色」色卡，
+     * 所以这里只把基准色写进指令，不编一个 `--theme brand`（那会被上游当成不存在的主题回落）。
+     */
+    const BRAND_THEME = 'brand'
+
+    // <mcs:brand:begin>
+    /**
+     * 预设「基准色」：给一个颜色就够，整套配色由上游按当前风格收敛。
+     *
+     * 色值来源：Open Color（MIT，© 2017 Heeyeun Jeong，https://github.com/yeun/open-color）的第 7 档。
+     * 选它是因为许可宽松、可商用，且每个色相只有一条基准色，不用替用户挑「第几档」。
+     *
+     * 这里只存基准色，不存「收敛后的纸色/强调色」：那两栏会随上游色带变而漂移，而且画在色卡上
+     * 会和「点下去色卡变成基准色」互相打架（色卡表示的是「给你的颜色」，不是「成品颜色」）。
+     * 收敛结果由上游在渲染时现算；哪一档在当前风格下会变灰，交给 brandWarning 提前说。
+     */
+    const BRAND_PRESETS = [
+      { id: 'vermilion', name: { zh: '朱砂', en: 'Vermilion' }, seed: '#f03e3e' },
+      { id: 'rose', name: { zh: '玫瑰', en: 'Rose' }, seed: '#e64980' },
+      { id: 'wisteria', name: { zh: '藤紫', en: 'Wisteria' }, seed: '#7950f2' },
+      { id: 'ultramarine', name: { zh: '群青', en: 'Ultramarine' }, seed: '#4c6ef5' },
+      { id: 'celadon', name: { zh: '天青', en: 'Celadon' }, seed: '#15aabf' },
+      { id: 'pine', name: { zh: '松绿', en: 'Pine' }, seed: '#12b886' },
+      { id: 'lime', name: { zh: '青柠', en: 'Lime' }, seed: '#82c91e' },
+      { id: 'amber', name: { zh: '琥珀', en: 'Amber' }, seed: '#fab005' },
+    ]
+    // <mcs:brand:end>
+
+    const HEX_COLOR = /^#?(?:[0-9a-f]{3}|[0-9a-f]{6})$/iu
+
+    /**
+     * 把用户输入的颜色收敛成小写 `#rrggbb`。认不出返回 null——调用方据此保留上一次的合法值，
+     * 而不是把半截输入（`#7`）当成颜色写进指令。
+     */
+    function normalizeBrandColor(input) {
+      const raw = String(input ?? '').trim()
+      if (!HEX_COLOR.test(raw)) return null
+      const hex = raw.startsWith('#') ? raw.slice(1) : raw
+      const full = hex.length === 3 ? hex.replace(/./gu, (char) => char + char) : hex
+      return `#${full.toLowerCase()}`
+    }
+
+    const toLinear = (channel) => (channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4)
+
+    /**
+     * 一个颜色的 OKLCH 彩度。只用来**预告**上游会怎么处理它（收窄还是拒绝），
+     * 不复刻上游的配色推导：把整套 derive/审计算法搬进客户端只会和上游各改各的、慢慢漂移。
+     * 常数与 gz-theme.mjs 的 sRGB → OKLab 同一份（Björn Ottosson 2020）。
+     */
+    function brandChroma(input) {
+      const color = normalizeBrandColor(input)
+      if (color === null) return null
+      const [r, g, b] = [1, 3, 5].map((index) => toLinear(parseInt(color.slice(index, index + 2), 16) / 255))
+      const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b)
+      const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b)
+      const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b)
+      const a = 1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s
+      const bb = 0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s
+      return Math.hypot(a, bb)
+    }
+
+    /**
+     * 这个基准色在当前风格下会不会被上游改掉，说人话提前告知。
+     * 两条阈值抄的是上游的分支条件：瑞士风要求彩度 ≥ 0.04（再收进 0.15–0.32 的高饱和带），
+     * 杂志风彩度 < 0.02 时按中性灰处理、强调色退回墨色。返回空串表示没有需要提醒的。
+     */
+    function brandWarning(styleId, brand, text) {
+      const chroma = brandChroma(brand)
+      if (chroma === null) return text(COPY.brandInvalid)
+      if (styleId === 'swiss' && chroma < 0.04) return text(COPY.brandSwiss)
+      if (styleId === 'magazine' && chroma < 0.02) return text(COPY.brandNeutral)
+      return ''
+    }
+
     /** 未选风格时：让技能先给建议，而不是替用户定一个默认值。 */
     const AUTO_CHOICE = 'auto'
     const CHOICE_KEY = 'dsh-multichannel-story:style'
@@ -321,10 +416,15 @@ window.__ModuleLoader__.load({
     /**
      * 把任意来源（localStorage、旧版本记录、点了某个按钮）的选择收敛成合法值：
      * 风格优先，主题必须属于该风格；主题缺省或不属于该风格时用该风格在 themes.json 里的 default。
+     * 「自定义」例外：它只在带着一个合法颜色时才成立，否则退回该风格的默认主题（不留半个自定义）。
      */
     function normalizeChoice(input) {
       const style = findStyle(input?.style)
       if (style === undefined) return { ...DEFAULT_CHOICE }
+      if (input?.theme === BRAND_THEME) {
+        const brand = normalizeBrandColor(input?.brand)
+        if (brand !== null) return { style: style.id, theme: BRAND_THEME, brand }
+      }
       const theme = style.themes.find((item) => item.id === input?.theme)
         ?? style.themes.find((item) => item.id === style.defaultTheme)
         ?? style.themes[0]
@@ -362,6 +462,14 @@ window.__ModuleLoader__.load({
         return text({
           zh: '风格与配色我没定：先按内容给 2–3 组「风格 + 配色」建议让我挑，再动手。',
           en: 'Style and palette are unspecified: suggest two or three style + palette options for this content, let me pick, then start.',
+        })
+      }
+      if (normalized.theme === BRAND_THEME) {
+        const brand = normalized.brand
+        // 写 --brand 而不是 --theme brand：上游没有 brand 这个主题，它是由 render.mjs 现算的。
+        return text({
+          zh: `风格与配色已定：${text(style.name)}·品牌色 ${brand}（--style ${style.id} --brand "${brand}"），整套配色按这个颜色收敛；本次产物都沿用这一套。`,
+          en: `Style and palette are set: ${text(style.name)} / brand ${brand} (--style ${style.id} --brand "${brand}"); the whole palette is derived from that colour, and every deliverable in this run uses it.`,
         })
       }
       const theme = style.themes.find((item) => item.id === normalized.theme) ?? style.themes[0]
@@ -880,6 +988,56 @@ window.__ModuleLoader__.load({
   box-shadow: inset 0 0 0 .5px color-mix(in srgb, var(--ink) 24%, transparent);
 }
 
+/* 自定义配色：取色器 + 十六进制 + 一排基准色。
+   容器、边框、字色都走 token；只有基准色和取色器里的颜色是字面色值——那是内容色，
+   和上面主题色卡同一类，不是界面配色。 */
+.mcs-brand-editor { margin-top: 12px; padding: 12px; border-radius: var(--r-md); background: var(--hover); }
+.mcs-brand-editor-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.mcs-brand-editor-swatch {
+  flex: none;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: none;
+  cursor: pointer;
+}
+/* 原生取色器自带的 inset 边框/留白要去掉，否则和旁边输入框对不齐。 */
+.mcs-brand-editor-swatch::-webkit-color-swatch-wrapper { padding: 0; }
+.mcs-brand-editor-swatch::-webkit-color-swatch { border: .5px solid var(--line-strong); border-radius: var(--r-sm); }
+.mcs-brand-editor-swatch::-moz-color-swatch { border: .5px solid var(--line-strong); border-radius: var(--r-sm); }
+.mcs-brand-editor-hex {
+  width: 96px;
+  height: 34px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--r-sm);
+  box-shadow: inset 0 0 0 .5px var(--line-strong);
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--mono);
+  font-size: 12.5px;
+  line-height: 32px;
+}
+.mcs-brand-editor-hex:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.mcs-brand-editor-presets { display: flex; flex-wrap: wrap; gap: 6px; }
+/* 28px 是「看得清 + 点得中」的折中：22px 在触屏上偏小，34px 又会把 8 个圆点挤成两行。 */
+.mcs-brand-editor-dot {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 .5px color-mix(in srgb, var(--ink) 24%, transparent);
+  transition: transform .15s var(--ease), box-shadow .15s var(--ease);
+}
+.mcs-brand-editor-dot:hover { transform: scale(1.08); }
+/* 选中环用「底色一圈 + 墨色一圈」：任何基准色上都看得出当前选的是哪一个。 */
+.mcs-brand-editor-dot[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--bg), 0 0 0 3.5px var(--ink); }
+.mcs-brand-editor-warn { max-width: 36em; margin-top: 8px; color: var(--danger); font-size: 12px; line-height: 19px; }
+/* live region 常驻：没有预警时不占位（有文字才让出上边距）。 */
+.mcs-brand-editor-warn:empty { margin-top: 0; }
+.mcs-brand-editor .mcs-note { margin-top: 6px; }
+
 .mcs-cta-row { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin-top: 10px; }
 .mcs-cta {
   display: inline-flex;
@@ -1197,7 +1355,7 @@ html[data-platform="darwin"] .mcs-host-main .mcs-viewer-bar {
 .mcs-root.mcs-compact .mcs-viewer-bar { padding: 8px 10px; }
 .mcs-root.mcs-compact .mcs-viewer-title { flex-basis: 100%; order: -1; }
 @media (prefers-reduced-motion: reduce) {
-  .mcs-cta, .mcs-nav-item, .mcs-preset, .mcs-style, .mcs-theme, .mcs-switch, .mcs-switch::after, .mcs-work, .mcs-ghost { transition: none; }
+  .mcs-cta, .mcs-nav-item, .mcs-preset, .mcs-style, .mcs-theme, .mcs-switch, .mcs-switch::after, .mcs-work, .mcs-ghost, .mcs-brand-editor-dot { transition: none; }
   .mcs-viewer { animation: none; }
 }
 
@@ -1544,29 +1702,108 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
         onClick: () => onChange(item.id),
       },
       // 色卡由主题数据提供纸色与强调色；对角切一半，和网页里设置面板的色块同一套画法。
-      item.swatch === undefined ? null : h('span', {
-        className: 'mcs-theme-chip',
-        'aria-hidden': true,
-        style: { background: `linear-gradient(135deg, ${item.swatch.paper} 0 50%, ${item.swatch.accent} 50% 100%)` },
-      }),
+      // 「自定义」没有「纸色 / 强调色」两个已知值，只画用户选中的那一个颜色，不假装是整套配色。
+      item.swatch !== undefined
+        ? h('span', {
+          className: 'mcs-theme-chip',
+          'aria-hidden': true,
+          style: { background: `linear-gradient(135deg, ${item.swatch.paper} 0 50%, ${item.swatch.accent} 50% 100%)` },
+        })
+        : item.dot === undefined ? null : h('span', {
+          className: 'mcs-theme-chip',
+          'aria-hidden': true,
+          style: { background: item.dot },
+        }),
       item.label)))
+    }
+
+    /**
+     * 自定义配色：取色器 + 十六进制输入 + 一排基准色。
+     *
+     * 输入过程不做「回退」：文本先跟着用户敲，合法才提交，非法只是不生效（输入框里仍显示他敲的字，
+     * 失焦再收回已提交的值）。这样敲 `#7` 这种半截值不会被抹掉，也不会把半截值写进指令。
+     */
+    function BrandEditor({ styleId, brand, onChange, text, baseId }) {
+      // null 表示「显示已提交的值」；有草稿时优先显示草稿，避免打字被归一化后的值顶回去。
+      const [draft, setDraft] = useState(null)
+      const warning = brandWarning(styleId, brand, text)
+      const typed = (value) => {
+        setDraft(value)
+        const next = normalizeBrandColor(value)
+        if (next !== null) onChange(next)
+      }
+      // 两个输入都指向「会不会被上游改」和「怎么收敛」两段说明：读屏用户不该只有视觉提示。
+      const hintIds = `${baseId}-brand-warn ${baseId}-brand-note`
+      return h('div', { className: 'mcs-brand-editor' },
+        h('div', { className: 'mcs-brand-editor-row' },
+          h('input', {
+            id: `${baseId}-brand-color`,
+            type: 'color',
+            className: 'mcs-brand-editor-swatch',
+            value: brand,
+            'aria-label': text(COPY.brandLabel),
+            'aria-describedby': hintIds,
+            onChange: (event) => typed(event.target.value),
+          }),
+          h('input', {
+            id: `${baseId}-brand-hex`,
+            type: 'text',
+            className: 'mcs-brand-editor-hex',
+            value: draft ?? brand,
+            spellCheck: false,
+            autoComplete: 'off',
+            'aria-label': text(COPY.brandHex),
+            'aria-describedby': hintIds,
+            onChange: (event) => typed(event.target.value),
+            // 失焦把非法草稿收回去：屏幕上留的永远是「真的会生效的颜色」。
+            onBlur: () => setDraft(null),
+          }),
+          h('div', { className: 'mcs-brand-editor-presets', role: 'group', 'aria-label': text(COPY.brandPresets) },
+            BRAND_PRESETS.map((preset) => h('button', {
+              key: preset.id,
+              type: 'button',
+              className: 'mcs-brand-editor-dot',
+              'aria-pressed': preset.seed === brand,
+              title: text(preset.name),
+              'aria-label': text(preset.name),
+              style: { background: preset.seed },
+              onClick: () => {
+                setDraft(null)
+                onChange(preset.seed)
+              },
+            }))),
+        ),
+        // 常驻节点：live region 要先在树里，再把文字填进去，读屏才会播报（和主按钮状态同一套）。
+        // 空的时候由 CSS 的 :empty 去掉上边距，不会占一行空白。
+        h('p', { id: `${baseId}-brand-warn`, className: 'mcs-brand-editor-warn', role: 'status' }, warning),
+        h('p', { id: `${baseId}-brand-note`, className: 'mcs-note' }, text(COPY.brandNote)),
+      )
     }
 
     /**
      * 风格 + 配色：默认停在「自动」，选了具体风格才展开该风格的配色。
      * 两段都是单选组，键盘行为与预设一致；选择会写进指令，技能不再重复问。
+     * 配色行末尾是「自定义」：给一个品牌色，整套由上游收敛（不是本地算颜色）。
      */
-    function StylePicker({ choice = DEFAULT_CHOICE, onStyle, onTheme, text, baseId }) {
+    function StylePicker({ choice = DEFAULT_CHOICE, onStyle, onTheme, onBrand, text, baseId }) {
       const style = findStyle(choice.style)
+      // 自定义色卡画「点进去会拿到的起点色」：已经选过自定义就是那个品牌色，
+      // 否则退回当前主题的强调色（点进去时工作台还会先试上次用过的品牌色）。
+      const currentTheme = style?.themes.find((item) => item.id === choice.theme)
+      const brand = choice.brand ?? currentTheme?.accent ?? BRAND_PRESETS[0].seed
       const styleItems = [
         { id: AUTO_CHOICE, label: text(COPY.styleAuto) },
         ...STYLES.map((item) => ({ id: item.id, label: text(item.name) })),
       ]
-      const themeItems = style === undefined ? [] : style.themes.map((item) => ({
-        id: item.id,
-        label: text(item.name),
-        swatch: { paper: item.paper, accent: item.accent },
-      }))
+      const themeItems = style === undefined ? [] : [
+        ...style.themes.map((item) => ({
+          id: item.id,
+          label: text(item.name),
+          swatch: { paper: item.paper, accent: item.accent },
+        })),
+        // 排在最后：先给现成的，再给一个口子。
+        { id: BRAND_THEME, label: text(COPY.brandName), dot: brand },
+      ]
       return h('section', { className: 'mcs-section', 'aria-labelledby': `${baseId}-style-title` },
         h('h2', { className: 'mcs-section-title', id: `${baseId}-style-title` }, text(COPY.styleTitle)),
         h(ChipGroup, {
@@ -1596,15 +1833,29 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
               baseId,
               idPrefix: 'theme',
             }),
+            choice.theme === BRAND_THEME
+              ? h(BrandEditor, {
+                key: 'brand',
+                styleId: style.id,
+                brand,
+                onChange: onBrand ?? (() => {}),
+                text,
+                baseId,
+              })
+              : null,
             h('p', { className: 'mcs-note', key: 'note' }, text(COPY.stylePinnedNote)),
           ])
     }
 
-    function StartPage({ preset, onPreset, choice = DEFAULT_CHOICE, onStyle, onTheme, onStart, error, onRetry, busy, status, baseId, i18n }) {
+    function StartPage({ preset, onPreset, choice = DEFAULT_CHOICE, onStyle, onTheme, onBrand, onStart, error, onRetry, busy, status, baseId, i18n }) {
       const t = i18n.text
       const current = PRESETS.find((item) => item.id === preset) ?? PRESETS[0]
       const style = findStyle(choice.style)
       const styleName = style === undefined ? t(COPY.styleAuto) : t(style.name)
+      // 读屏名里带上配色：选了自定义品牌色的人，按下按钮前应该听得出这次用的是哪个颜色。
+      const paletteName = choice.theme === BRAND_THEME && choice.brand !== undefined
+        ? ` · ${t(COPY.brandLabel)} ${choice.brand}`
+        : ''
       return h('div', { className: 'mcs-page' },
         h('header', { className: 'mcs-head' },
           h('h1', { className: 'mcs-title' }, t(COPY.startTitle))),
@@ -1621,7 +1872,7 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
               baseId,
             }))),
 
-        h(StylePicker, { choice, onStyle, onTheme, text: t, baseId }),
+        h(StylePicker, { choice, onStyle, onTheme, onBrand, text: t, baseId }),
 
         h('section', { className: 'mcs-section' },
           h('div', { className: 'mcs-cta-row' },
@@ -1631,7 +1882,7 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
               onClick: onStart,
               disabled: busy,
               // 可见文字只有「开始」，读屏名补上当前档位与风格，免得按下去不知道会用哪一档。
-              'aria-label': busy ? t(COPY.ctaBusy) : `${t(COPY.start)}：${t(current.title)} · ${styleName}`,
+              'aria-label': busy ? t(COPY.ctaBusy) : `${t(COPY.start)}：${t(current.title)} · ${styleName}${paletteName}`,
             },
             h(Icon, { name: 'spark', size: 16 }),
             busy ? t(COPY.ctaBusy) : t(COPY.start))),
@@ -2261,6 +2512,9 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
         const [preset, setPreset] = useState(PRESETS[0].id)
         // 风格与配色也是这次交付的一部分：选择记在本机，下次打开还是上次那一套。
         const [choice, setChoice] = useState(readChoice)
+        // 上一次真正用过的品牌色：只在内存里，不进 choice（切到预设主题时 choice.brand 会被清掉，
+        // 免得留下一个用不上的字段），也不落盘。用途只有一个——再点「自定义」时起点还是它。
+        const lastBrand = useRef(choice.brand)
         const [error, setError] = useState('')
         const [busy, setBusy] = useState(false)
         const [status, setStatus] = useState('idle')
@@ -2473,21 +2727,48 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
           setError('')
         }
 
-        // 换风格时配色跟着切到该风格的默认主题：否则会留下一个属于上一个风格的主题 id。
-        const chooseStyle = (next) => {
-          const normalized = normalizeChoice({ style: next })
-          setChoice(normalized)
-          writeChoice(normalized)
+        /** 选择落库 + 清掉上一次的报错：三个选择入口共用这一份，避免各写一遍。 */
+        const applyChoice = (next) => {
+          if (next.brand !== undefined) lastBrand.current = next.brand
+          setChoice(next)
+          writeChoice(next)
           setStatus('idle')
           setError('')
         }
 
+        // 换风格时配色跟着切到该风格的默认主题：否则会留下一个属于上一个风格的主题 id。
+        // 但「自定义」不是某个风格的主题，换风格不该把它丢掉——给的还是同一个品牌色，收敛规则跟着换。
+        const chooseStyle = (next) => {
+          const brand = choice.theme === BRAND_THEME ? choice.brand : undefined
+          applyChoice(normalizeChoice(brand === undefined
+            ? { style: next }
+            : { style: next, theme: BRAND_THEME, brand }))
+        }
+
+        /**
+         * 切到「自定义」时先带一个起点色：上一次用过的品牌色 → 当前主题的强调色 → 第一个预设。
+         * 空着输入框会让人以为要重新找色，而这时他多半只是想「在这个基础上改一点」。
+         */
+        const brandSeed = () => {
+          if (lastBrand.current !== undefined) return lastBrand.current
+          const style = findStyle(choice.style)
+          const current = style?.themes.find((item) => item.id === choice.theme)
+          return current?.accent ?? BRAND_PRESETS[0].seed
+        }
+
         const chooseTheme = (next) => {
-          const normalized = normalizeChoice({ style: choice.style, theme: next })
-          setChoice(normalized)
-          writeChoice(normalized)
-          setStatus('idle')
-          setError('')
+          applyChoice(normalizeChoice({
+            style: choice.style,
+            theme: next,
+            brand: next === BRAND_THEME ? brandSeed() : undefined,
+          }))
+        }
+
+        // 取色 / 输入 / 点预设都走这里：非法值在上游就被挡住（normalizeBrandColor 返回 null），
+        // 所以这里只认能收敛成 #rrggbb 的值，不留半个自定义。
+        const chooseBrand = (brand) => {
+          const next = normalizeChoice({ style: choice.style, theme: BRAND_THEME, brand })
+          if (next.theme === BRAND_THEME) applyChoice(next)
         }
 
         const changeEntry = (next) => {
@@ -2558,6 +2839,7 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
           choice,
           onStyle: chooseStyle,
           onTheme: chooseTheme,
+          onBrand: chooseBrand,
           onStart: start,
           error,
           onRetry: error === '' ? undefined : start,
@@ -2758,6 +3040,11 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
         readChoice,
         writeChoice,
         findStyle,
+        BRAND_THEME,
+        BRAND_PRESETS,
+        normalizeBrandColor,
+        brandChroma,
+        brandWarning,
         readPreference,
         writePreference,
         createStore,
@@ -2785,6 +3072,7 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
         WorkbenchNav,
         Presets,
         ChipGroup,
+        BrandEditor,
         StylePicker,
         StartPage,
         WorksPage,

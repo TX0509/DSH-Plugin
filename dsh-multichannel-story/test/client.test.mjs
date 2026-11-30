@@ -751,7 +751,8 @@ test('选择器：自动档不画色卡，选定风格才出现该风格的配�
 
   for (const style of internals.STYLES) {
     const picker = internals.StylePicker({ ...props, choice: { style: style.id, theme: style.defaultTheme } })
-    assert.equal(byClassAll(picker, 'mcs-theme').length, style.themes.length, `${style.id} 的色卡数要等于主题数`)
+    // 配色行末尾多一个「自定义」入口：主题数 + 1。
+    assert.equal(byClassAll(picker, 'mcs-theme').length, style.themes.length + 1, `${style.id} 的色卡数要等于主题数 + 自定义`)
   }
   // 色卡用主题自己的纸色/强调色画：对角各一半
   const magazine = internals.StylePicker({ ...props, choice: { style: 'magazine', theme: styleOf('magazine').defaultTheme } })
@@ -785,6 +786,190 @@ test('选择器：点风格送回风格 id，点色卡送回主题 id', () => {
   assert.equal(radiosOf(groups[0]).filter((radio) => radio.props.tabIndex === 0).length, 1)
 })
 
+// ---------------------------------------------------------------- 自定义配色（品牌色）
+
+test('品牌色输入：三位/六位、带不带井号都收敛成小写 #rrggbb，认不出的返回 null', () => {
+  const { normalizeBrandColor } = internals
+  assert.equal(normalizeBrandColor('#ABC'), '#aabbcc')
+  assert.equal(normalizeBrandColor('abc'), '#aabbcc')
+  assert.equal(normalizeBrandColor(' #A1B2C3 '), '#a1b2c3')
+  assert.equal(normalizeBrandColor('#76b900'), '#76b900')
+  for (const bad of ['', '#12', '#12345', 'red', 'rgb(0,0,0)', null, undefined, 42]) {
+    assert.equal(normalizeBrandColor(bad), null, `${String(bad)} 不该被当成颜色`)
+  }
+})
+
+test('彩度预告与上游分支一致：瑞士风拒绝中性灰，杂志风把中性灰当墨色', () => {
+  const text = internals.createI18n(fakeContext().ctx).text
+  assert.ok(internals.brandChroma('#888888') < 0.01, '纯灰彩度应接近 0')
+  assert.ok(internals.brandChroma('#f03e3e') > 0.15, '鲜艳红彩度应远高于两条阈值')
+  assert.equal(internals.brandChroma('nope'), null)
+  assert.equal(internals.brandWarning('swiss', '#888888', text), internals.COPY.brandSwiss.zh)
+  assert.equal(internals.brandWarning('magazine', '#888888', text), internals.COPY.brandNeutral.zh)
+  assert.equal(internals.brandWarning('swiss', '#f03e3e', text), '')
+  assert.equal(internals.brandWarning('magazine', '#4c6ef5', text), '')
+  assert.equal(internals.brandWarning('swiss', '不是颜色', text), internals.COPY.brandInvalid.zh)
+})
+
+test('自定义配色：带上合法颜色才成立，颜色非法就回落到该风格的默认主题', () => {
+  const swiss = styleOf('swiss')
+  assert.deepEqual(
+    internals.normalizeChoice({ style: 'swiss', theme: 'brand', brand: '#ABC' }),
+    { style: 'swiss', theme: 'brand', brand: '#aabbcc' },
+  )
+  // 带不合法颜色 / 干脆没带颜色 → 退回默认主题，而不是留一个「自定义但没颜色」的状态
+  assert.deepEqual(
+    internals.normalizeChoice({ style: 'swiss', theme: 'brand', brand: '#12' }),
+    { style: 'swiss', theme: swiss.defaultTheme },
+  )
+  assert.deepEqual(
+    internals.normalizeChoice({ style: 'swiss', theme: 'brand' }),
+    { style: 'swiss', theme: swiss.defaultTheme },
+  )
+  // 选了具体主题时颜色不参与，不往结果里塞 brand
+  assert.deepEqual(
+    internals.normalizeChoice({ style: 'swiss', theme: 'ikb', brand: '#f03e3e' }),
+    { style: 'swiss', theme: 'ikb' },
+  )
+  // 自定义也记在本机，下次打开还是同一个品牌色
+  storage.delete(internals.CHOICE_KEY)
+  const saved = { style: 'swiss', theme: 'brand', brand: '#76b900' }
+  internals.writeChoice(saved)
+  assert.deepEqual(internals.readChoice(), saved)
+  storage.delete(internals.CHOICE_KEY)
+})
+
+test('自定义配色：写进指令的是 --brand，不是 --theme brand', () => {
+  const zh = (leaf) => leaf.zh
+  const prompt = internals.promptFor('deck', zh, { style: 'swiss', theme: 'brand', brand: '#76B900' })
+  assert.ok(prompt.includes('--style swiss --brand "#76b900"'), prompt)
+  assert.ok(!prompt.includes('--theme brand'), prompt)
+  assert.ok(prompt.includes('品牌色'), prompt)
+  assert.ok(prompt.endsWith(internals.COPY.contentHint.zh), '内容占位仍然收尾')
+
+  const en = internals.promptFor('deck', (leaf) => leaf.en, { style: 'magazine', theme: 'brand', brand: '#4c6ef5' })
+  assert.ok(en.includes('--style magazine --brand "#4c6ef5"'), en)
+  assert.ok(en.includes('Magazine'), en)
+  assert.ok(en.endsWith(internals.COPY.contentHint.en), '英文同样以内容占位收尾')
+})
+
+test('选择器：配色行末尾是「自定义」，选中后出现取色器、十六进制与基准色', () => {
+  const text = internals.createI18n(fakeContext().ctx).text
+  const base = { onStyle: () => {}, onTheme: () => {}, onBrand: () => {}, text, baseId: 'test' }
+  const magazine = styleOf('magazine')
+  // 没选自定义时只有一排现成色卡，不占地方
+  const plain = internals.StylePicker({ ...base, choice: { style: magazine.id, theme: magazine.defaultTheme } })
+  assert.equal(byClass(plain, 'mcs-brand-editor'), undefined, '没选自定义不该展开编辑器')
+  const plainRadios = flatten(byRole(plain, 'radiogroup')[1]).filter((element) => element.props.role === 'radio')
+  assert.equal(plainRadios[plainRadios.length - 1].props.id, 'test-theme-brand', '「自定义」排在最后')
+
+  // 选中自定义：两个输入（取色器 + 十六进制）+ 一排基准色
+  const selected = internals.StylePicker({ ...base, choice: { style: magazine.id, theme: 'brand', brand: '#76b900' } })
+  assert.ok(byClass(selected, 'mcs-brand-editor') !== undefined, '选中后要展开自定义配色')
+  const inputs = flatten(selected).filter((element) => element.type === 'input')
+  assert.equal(inputs.length, 2)
+  assert.equal(inputs[0].props.type, 'color')
+  assert.equal(inputs[0].props.value, '#76b900', '取色器要落在当前品牌色上')
+  assert.equal(inputs[1].props.value, '#76b900', '十六进制输入要显示当前值')
+  // 预警是常驻 live region（读屏才播报得到），两个输入都用 aria-describedby 指向它和说明
+  assert.ok(byClass(selected, 'mcs-brand-editor-warn') !== undefined, '预警节点要常驻，不能按需挂载')
+  assert.equal(inputs[0].props['aria-describedby'], 'test-brand-warn test-brand-note')
+  const dots = byClassAll(selected, 'mcs-brand-editor-dot')
+  assert.equal(dots.length, internals.BRAND_PRESETS.length, '基准色预设要全画出来')
+  assert.equal(dots.filter((dot) => dot.props['aria-pressed']).length, 0, '自定义色不等于任何预设时不该有选中环')
+  assert.ok(texts(selected).includes(internals.COPY.brandNote.zh), '要说清这套色是上游收敛出来的')
+
+  // 命中某个预设时那一档亮起
+  const presetSeed = internals.BRAND_PRESETS[0].seed
+  const onPreset = internals.StylePicker({ ...base, choice: { style: magazine.id, theme: 'brand', brand: presetSeed } })
+  assert.equal(byClassAll(onPreset, 'mcs-brand-editor-dot').filter((dot) => dot.props['aria-pressed']).length, 1)
+
+  // 上游会拒绝的颜色要在选的时候就提醒，而不是渲染完才发现回落了
+  const grey = internals.StylePicker({ ...base, choice: { style: 'swiss', theme: 'brand', brand: '#888888' } })
+  assert.ok(texts(grey).includes(internals.COPY.brandSwiss.zh), '瑞士风 + 中性灰要提前告知会被拒绝')
+})
+
+test('自定义配色：敲到一半不提交，合法才提交，失焦收回草稿', () => {
+  const calls = []
+  const text = internals.createI18n(fakeContext().ctx).text
+  // props 跟着 onChange 一起更新：模拟真实父组件的受控行为，断言才看得出屏幕上最终是什么。
+  const props = {
+    styleId: 'magazine',
+    brand: '#4c6ef5',
+    onChange: (next) => {
+      calls.push(next)
+      props.brand = next
+    },
+    text,
+    baseId: 'test',
+  }
+  const mounted = mount(internals.BrandEditor, props)
+  const hexInput = () => flatten(mounted.tree).filter((element) => element.type === 'input')[1]
+  hexInput().props.onChange({ target: { value: '#7' } })
+  assert.deepEqual(calls, [], '#7 不是颜色，不该提交')
+  assert.equal(hexInput().props.value, '#7', '草稿期间显示用户敲的值，不把他敲的字抹掉')
+  hexInput().props.onBlur()
+  assert.equal(hexInput().props.value, '#4c6ef5', '失焦后收回已提交的值')
+
+  hexInput().props.onChange({ target: { value: '#f03e3e' } })
+  assert.deepEqual(calls, ['#f03e3e'], '合法值立即提交')
+  // 点基准色：立即提交，并丢掉草稿
+  byClassAll(mounted.tree, 'mcs-brand-editor-dot')[0].props.onClick()
+  assert.deepEqual(calls, ['#f03e3e', internals.BRAND_PRESETS[0].seed])
+  assert.equal(hexInput().props.value, internals.BRAND_PRESETS[0].seed, '点预设后输入框跟着变')
+})
+
+test('基准色预设：id 唯一、色值合法，且每一档在两种风格下都过得了彩度门槛', () => {
+  const text = internals.createI18n(fakeContext().ctx).text
+  const ids = new Set()
+  assert.ok(internals.BRAND_PRESETS.length >= 6, '预设太少就失去了「不限死配色」的意义')
+  for (const preset of internals.BRAND_PRESETS) {
+    assert.ok(!ids.has(preset.id), `${preset.id} 重复`)
+    ids.add(preset.id)
+    assert.equal(internals.normalizeBrandColor(preset.seed), preset.seed, `${preset.id} 的基准色要是规范的小写 #rrggbb`)
+    // 瑞士风对彩度有硬门槛：预设必须都能过，否则用户点下去就被上游拒绝、悄悄回落
+    assert.ok(internals.brandChroma(preset.seed) >= 0.04, `${preset.id} 彩度太低，瑞士风会拒绝`)
+    assert.equal(internals.brandWarning('swiss', preset.seed, text), '', `${preset.id} 不该在瑞士风下报警`)
+    assert.equal(internals.brandWarning('magazine', preset.seed, text), '', `${preset.id} 不该在杂志风下报警`)
+  }
+})
+
+test('自定义配色：换风格不丢品牌色，切回现成主题才丢', () => {
+  const fake = fakeContext()
+  storage.delete(internals.CHOICE_KEY)
+  const mounted = mountPanel(fake)
+  const groups = () => byRole(mounted.tree, 'radiogroup')
+  const radiosOf = (group) => flatten(group).filter((element) => element.props.role === 'radio')
+
+  // 选瑞士风，再点配色行最后一个「自定义」：起点色自动取当前主题的强调色
+  const swissIndex = internals.STYLES.findIndex((style) => style.id === 'swiss')
+  radiosOf(groups()[1])[swissIndex + 1].props.onClick()
+  const themeRadios = () => radiosOf(byRole(mounted.tree, 'radiogroup')[2])
+  themeRadios()[themeRadios().length - 1].props.onClick()
+  const chosen = internals.readChoice()
+  assert.equal(chosen.theme, 'brand')
+  assert.equal(internals.normalizeBrandColor(chosen.brand), chosen.brand, '起点色要是规范的 #rrggbb')
+
+  // 换成杂志风：品牌色跟着走（收敛规则换，颜色不换）
+  const magazineIndex = internals.STYLES.findIndex((style) => style.id === 'magazine')
+  radiosOf(groups()[1])[magazineIndex + 1].props.onClick()
+  assert.deepEqual(internals.readChoice(), { style: 'magazine', theme: 'brand', brand: chosen.brand })
+
+  // 切回现成主题：自定义状态要清干净，不留一个没用的 brand 字段
+  themeRadios()[0].props.onClick()
+  const after = internals.readChoice()
+  assert.notEqual(after.theme, 'brand')
+  assert.equal('brand' in after, false)
+
+  // 再点回「自定义」：起点是上次用过的品牌色（lastBrand 只活在内存里），
+  // 而不是刚切到的那个主题的强调色——否则改一笔就得重新找色。
+  themeRadios()[themeRadios().length - 1].props.onClick()
+  assert.deepEqual(internals.readChoice(), { style: 'magazine', theme: 'brand', brand: chosen.brand })
+  // 读屏名要听得出这次用的是哪个品牌色
+  assert.match(byClass(mounted.tree, 'mcs-cta').props['aria-label'], new RegExp(chosen.brand, 'u'))
+  storage.delete(internals.CHOICE_KEY)
+})
+
 test('面板里选风格与配色后，写进草稿的指令带上 --style / --theme', () => {
   const fake = fakeContext()
   storage.delete(internals.CHOICE_KEY)
@@ -798,7 +983,7 @@ test('面板里选风格与配色后，写进草稿的指令带上 --style / --t
   const afterStyle = byRole(mounted.tree, 'radiogroup')
   assert.equal(afterStyle.length, 3, '选定风格后是三段单选：预设 + 风格 + 配色')
   const themeRadios = radiosOf(afterStyle[2])
-  assert.equal(themeRadios.length, swiss.themes.length, '色卡数要等于该风格的主题数')
+  assert.equal(themeRadios.length, swiss.themes.length + 1, '色卡数要等于该风格的主题数，外加「自定义」')
   themeRadios[0].props.onClick()
 
   byClass(mounted.tree, 'mcs-cta').props.onClick()
@@ -1195,14 +1380,46 @@ test('client.js 只用主题 token，不写死颜色', () => {
   const source = readFileSync(CLIENT_FILE, 'utf8')
   assert.ok(source.includes('--dsw-alias-'), '应使用 --dsw-alias-* 主题 token')
   assert.ok(source.includes('--dsw-radius-') && source.includes('--dsw-elevation-'), '应使用宿主圆角与阴影 token')
-  // 唯一的例外是 STYLES 里的色卡数据：那是「内容主题」的纸色/强调色，只用来画色卡，
-  // 不是界面配色。它必须集中在一个数据块里，其余任何位置（含 CSS）仍不许出现字面色值。
-  // 与 check-package 共用同一份切片实现（scripts/theme-block.cjs），按 mcs:themes 标记，不靠变量名。
+  // 例外是两块配色数据：STYLES 的色卡（内容主题的纸色/强调色）和自定义配色的基准色预设，
+  // 都只用来画色卡，不是界面配色。它们必须集中在各自的数据块里，其余任何位置（含 CSS）仍不许出现字面色值。
+  // 与 check-package 共用同一份切片实现（scripts/theme-block.cjs），按标记切，不靠变量名。
   const split = splitThemes(source)
   assert.ok(split.ok, '找不到 mcs:themes:begin/end 标记')
+  assert.ok(split.brandOk, '找不到 mcs:brand:begin/end 标记')
   assert.ok((split.palette.match(/#[0-9a-fA-F]{6}/g) ?? []).length >= 2, '色卡数据应有纸色与强调色')
+  assert.ok((split.brand.match(/#[0-9a-fA-F]{6}/g) ?? []).length >= 2, '基准色预设块应有色值')
   const literals = split.outside.match(/#[0-9a-fA-F]{3,8}\b/g) ?? []
   assert.deepEqual(literals, [], `不应出现字面色值：${literals.join(', ')}`)
+})
+
+test('样式表里同一个类只定义一次（改前缀时踩过 .mcs-brand 撞上侧栏品牌行）', () => {
+  const source = readFileSync(CLIENT_FILE, 'utf8')
+  // 只比「顶层、整条选择器都是简单类」的规则（含逗号分隔的多选择器）；带伪类、属性、组合符的
+  // 规则本来就会重复出现，@media / @supports 里的重复是合法的断点覆盖，都跳过。
+  // 撞名的后果是后一条规则悄悄改写前一条（布局塌掉），单测看不出来，所以单独守一条。
+  const SIMPLE = /^\.[a-z0-9-]+(?:\s*,\s*\.[a-z0-9-]+)*$/u
+  // 只在 STYLE 模板串里数括号：整份 client.js 的 JS 括号不配对，数出来的深度没有意义。
+  const cssStart = source.indexOf('const STYLE = `')
+  const cssEnd = source.indexOf('\n`', cssStart)
+  assert.ok(cssStart !== -1 && cssEnd > cssStart, '找不到 STYLE 模板串')
+  const names = []
+  let depth = 0
+  for (const line of source.slice(cssStart, cssEnd).split('\n')) {
+    const brace = line.indexOf('{')
+    if (brace !== -1 && depth === 0) {
+      const selector = line.slice(0, brace).trim()
+      if (SIMPLE.test(selector)) {
+        for (const match of selector.matchAll(/\.mcs-[a-z0-9-]+/gu)) names.push(match[0])
+      }
+    }
+    depth += (line.match(/\{/gu) ?? []).length
+    depth -= (line.match(/\}/gu) ?? []).length
+    if (depth < 0) depth = 0
+  }
+  assert.ok(names.length > 50, `应解析出足够多的顶层类规则（只解析到 ${names.length} 条，检查可能失效了）`)
+  const seen = new Set()
+  const dupes = names.filter((name) => (seen.has(name) ? true : (seen.add(name), false)))
+  assert.deepEqual([...new Set(dupes)], [], `同一个类被定义多次：${[...new Set(dupes)].join(', ')}`)
 })
 
 test('桌面窗口 chrome 安全区：主区面板只补顶部，不按 leading 缩进导航列', () => {

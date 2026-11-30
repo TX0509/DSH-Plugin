@@ -1,6 +1,6 @@
 {
   "name": "dsh-multichannel-story",
-  "version": "1.9.0",
+  "version": "1.10.0",
   "description": "把一篇文章一次做成网页长文、小红书图文、公众号封面，可选再出一条带男声旁白的抖音竖屏视频；产物落在可修改的存放位置，工作台里能直接看作品（为 DSH Desktop / Web 提供 multichannel-story skill 与可选的侧栏入口）。",
   "type": "module",
   "main": "index.js",

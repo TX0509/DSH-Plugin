@@ -88,13 +88,18 @@ if (fs.existsSync(path.join(pkg, 'client.js'))) {
     check('docs state the compact breakpoint', silent.length === 0, silent.join(', '))
     check('docs agree on the compact breakpoint', wrong.length === 0, wrong.join(', '))
   }
-  // 唯一的例外是 STYLES 色卡数据：内容主题的纸色/强调色，用来画预览色块，不参与界面样式。
-  // 切片逻辑与 test/client.test.mjs 共用 scripts/theme-block.cjs（按 mcs:themes 标记，不靠行号/变量名）。
+  // 例外是两块配色数据：STYLES 色卡（内容主题的纸色/强调色）与自定义配色的基准色预设，
+  // 都只用来画预览色块，不参与界面样式。
+  // 切片逻辑与 test/client.test.mjs 共用 scripts/theme-block.cjs（按标记，不靠行号/变量名）。
   const split = splitThemes(client)
   const clientColorLiterals = split.outside.match(/#[0-9a-fA-F]{3,8}\b/g) ?? []
   check('client has no literal colors (palette swatches excepted)', clientColorLiterals.length === 0, clientColorLiterals.join(', '))
   check('client palette block is marked (mcs:themes:begin/end)', split.ok)
   check('client palette block carries swatches', (split.palette.match(/#[0-9a-fA-F]{6}/g) ?? []).length >= 2)
+  check('client brand-preset block is marked (mcs:brand:begin/end)', split.brandOk)
+  // 这里只要求“块里有色值”，和上面 palette 那条同一口径；预设够不够用（至少 6 档）
+  // 由能读到 BRAND_PRESETS 的 test/client.test.mjs 断言，免得两处各写一个魔法数字。
+  check('client brand-preset block carries base colours', (split.brand.match(/#[0-9a-fA-F]{6}/g) ?? []).length >= 2)
   check('client avoids packaging its own React', !/require\(['"]react-dom/.test(client))
   check('client avoids internal client packages', !client.includes('@deepseek-ai/dsh-client-'))
 

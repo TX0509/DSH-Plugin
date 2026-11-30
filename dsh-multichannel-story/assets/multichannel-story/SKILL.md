@@ -120,7 +120,7 @@ python 脚本（`tts.py`、`scaffold-video.py`）跨平台用：Windows 上写 `
    - 瑞士风 `swiss`：`ikb` 克莱因蓝 / `lemon` 柠檬黄 / `lemon-green` 柠檬绿 / `safety-orange` 安全橙
    <!-- mcs:themes:end -->
    - 可以随选项附一句适配说明（例如技术/数据长文配靛蓝瓷、发布说明配克莱因蓝），但**不要替用户决定，也不要因为「用户没说」就按某个默认风格开跑**。
-   - 用户已在指令里写明风格或主题（`--style swiss --theme ikb`、「瑞士风·克莱因蓝」都算）就照做，不再问这一项。
+   - 用户已在指令里写明风格或配色（`--style swiss --theme ikb`、`--style magazine --brand "#4c6ef5"`、「瑞士风·克莱因蓝」、直接给了品牌色，都算）就照做，不再问这一项；给了品牌色就走 `brand-kit`，别把它当「没定配色」再问一遍。
 
 这套风格与配色会贯穿网页、卡片 seed、封面和视频 token，改一处就等于全都改。
 

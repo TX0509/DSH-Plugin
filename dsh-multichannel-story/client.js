@@ -124,11 +124,6 @@ window.__ModuleLoader__.load({
         zh: '页面没有宿主会话（可能刚重启或登录已过期）：刷新页面后重试。',
         en: 'This page has no host session (just restarted, or signed out): reload the page and try again.',
       },
-      // 作品页的说明：这一行要同时讲清「点哪」「能做什么」，卡片上没有别的引导文字。
-      worksDesc: {
-        zh: '点封面打开预览：网页作品里点右下角的设置能换配色和字体；「做同款」按这套风格再做一份，「删除」把作品移到存放位置的 .trash（可找回）。',
-        en: 'Click a cover to preview. Inside a page, the settings button in the corner switches palette and fonts. “Same style” starts a new piece on this look; “Delete” moves the work into the storage location’s .trash (recoverable).',
-      },
       workOpen: { zh: '打开预览', en: 'Open preview' },
       workTheme: { zh: '主题 {theme}', en: 'Theme {theme}' },
       workRemix: { zh: '做同款', en: 'Same style' },
@@ -173,16 +168,6 @@ window.__ModuleLoader__.load({
       // ---- 设置：存放位置 ----
       locationTitle: { zh: '存放位置', en: 'Storage location' },
       locationLabel: { zh: '作品默认存放目录', en: 'Default works folder' },
-      locationHint: {
-        zh: '技能会把每次的产物放进这个目录下的一个项目目录里，作品页读的就是它。改完立即生效，不用重启；支持 ~ 与正斜杠，也可以点「选择目录…」用系统对话框挑一个。',
-        en: 'The skill writes each run into its own project folder under this path, and the works page reads it. Changes apply immediately, no restart; ~ and forward slashes are accepted, or use “Choose folder…” to pick one in the system dialog.',
-      },
-      // 宿主没有系统选择器（或第一次点选已证明不可用）时用的说明：不要再提一个不存在的按钮。
-      locationHintNoPick: {
-        zh: '技能会把每次的产物放进这个目录下的一个项目目录里，作品页读的就是它。改完立即生效，不用重启；支持 ~ 与正斜杠。',
-        en: 'The skill writes each run into its own project folder under this path, and the works page reads it. Changes apply immediately, no restart; ~ and forward slashes are accepted.',
-      },
-      locationDefault: { zh: '默认：', en: 'Default: ' },
       locationSave: { zh: '保存', en: 'Save' },
       locationSaving: { zh: '正在保存…', en: 'Saving…' },
       locationReset: { zh: '恢复默认', en: 'Use default' },
@@ -971,7 +956,6 @@ window.__ModuleLoader__.load({
 /* 作品页：一行一份作品（缩略图 + 标题 + 产物说明），点开在页内预览。
    列表只读存放位置里的目录，所以没有「登记 / 删除」这类动作要画。 */
 .mcs-works-top { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
-.mcs-works-desc { margin-top: 6px; max-width: 46em; color: var(--ink3); font-size: 12.5px; line-height: 20px; }
 .mcs-works-count { color: var(--ink2); font-size: 13px; line-height: 20px; }
 .mcs-works-actions { display: flex; align-items: center; gap: 8px; margin-left: auto; }
 .mcs-ghost {
@@ -989,17 +973,6 @@ window.__ModuleLoader__.load({
 .mcs-ghost[disabled] { cursor: default; opacity: .6; }
 /* 设置里与 36px 输入框同高的次级按钮（选择目录…）：不要撑高这一行。 */
 .mcs-ghost-inline { height: 36px; line-height: 36px; padding: 0 12px; }
-.mcs-path {
-  margin-top: 8px;
-  overflow: hidden;
-  color: var(--ink3);
-  font-family: var(--mono);
-  font-size: 12px;
-  line-height: 19px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .mcs-works { display: grid; grid-template-columns: repeat(auto-fill, minmax(238px, 1fr)); gap: 14px; margin-top: 16px; }
 /* 卡片：封面在上、文字在中、动作在底。整张卡跟着卡片底色走，不做浮起来的阴影——
    DSH 面板里层的层次靠一条内描边，弹窗才需要投影。 */
@@ -1173,7 +1146,6 @@ html[data-platform="darwin"] .mcs-host-main .mcs-viewer-bar {
   font-size: 12.5px;
 }
 .mcs-field-foot { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 12px; }
-.mcs-field-note { color: var(--ink3); font-size: 12px; line-height: 19px; word-break: break-all; }
 .mcs-field-status { margin-top: 10px; color: var(--ink2); font-size: 12.5px; line-height: 20px; }
 .mcs-field-status[data-tone="error"] { color: var(--danger); }
 /* 设置里的保存按钮：和 36px 的输入框同高，比开始页的主按钮小一档。 */
@@ -2024,8 +1996,7 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
 
       return h('div', { className: 'mcs-page mcs-page-wide' },
         h('header', { className: 'mcs-head' },
-          h('h1', { className: 'mcs-title' }, text(COPY.worksTitle)),
-          h('p', { className: 'mcs-note mcs-works-desc' }, text(COPY.worksDesc))),
+          h('h1', { className: 'mcs-title' }, text(COPY.worksTitle))),
         h('section', { className: 'mcs-section' },
           h('div', { className: 'mcs-works-top' },
             h('span', { className: 'mcs-works-count' }, fill(text(COPY.worksCount), { n: total })),
@@ -2039,9 +2010,6 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
               reveal === null || reveal === undefined || works.root === ''
                 ? null
                 : h('button', { type: 'button', className: 'mcs-ghost', onClick: () => onReveal(null) }, text(COPY.worksOpenFolder)))),
-          works.root === '' && (works.displayRoot ?? '') === ''
-            ? null
-            : h('p', { className: 'mcs-path', title: works.root }, works.displayRoot || works.root),
           // 刷新失败但手里还有上一次的列表：保留列表，只在上面加一条错误提示，
           // 不要整块换成空态（那会让人以为作品没了）。
           works.status === 'error' && hasItems
@@ -2142,14 +2110,13 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
           })
       }
 
-      const hintId = `${baseId}-location-hint`
       const errorId = `${baseId}-location-error`
       const statusId = `${baseId}-location-status`
       const noteId = `${baseId}-location-note`
       // 两种错误来源（宿主没有接口 / 保存失败）与一种能力说明各有自己的 id，
       // 描述串按需拼，免得同一时刻两个节点抢一个 id。
       const statusNoteId = status.kind === 'error' ? statusId : status.kind === 'info' ? noteId : undefined
-      const describedBy = [hintId, problem === '' ? undefined : errorId, statusNoteId]
+      const describedBy = [problem === '' ? undefined : errorId, statusNoteId]
         .filter((id) => id !== undefined)
         .join(' ')
 
@@ -2183,7 +2150,7 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
                 // 等系统对话框时不让输入框和选择结果互相覆盖。
                 readOnly: picking,
                 // 说明与错误都关联到输入框：读屏在字段上就能听到原因，不用往下找。
-                'aria-describedby': describedBy,
+                'aria-describedby': describedBy === '' ? undefined : describedBy,
                 'aria-invalid': status.kind === 'error' ? 'true' : undefined,
                 onChange: (event) => {
                   setDraft(event.target.value)
@@ -2215,15 +2182,11 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
                 'aria-label': `${t(COPY.locationSave)}：${t(COPY.locationLabel)}`,
                 'aria-busy': saving ? 'true' : undefined,
               }, t(COPY.locationSave))),
-            h('p', { className: 'mcs-note', id: hintId }, canPick ? t(COPY.locationHint) : t(COPY.locationHintNoPick)),
             h('div', { className: 'mcs-field-foot' },
               h('button', { type: 'button', className: 'mcs-ghost', onClick: reset, disabled: saving || picking || locked }, t(COPY.locationReset)),
               reveal === null || reveal === undefined || works.root === '' || locked
                 ? null
-                : h('button', { type: 'button', className: 'mcs-ghost', onClick: () => onReveal(null) }, t(COPY.worksOpenFolder)),
-              works.defaultRoot === ''
-                ? null
-                : h('span', { className: 'mcs-field-note' }, `${t(COPY.locationDefault)}${works.defaultRoot}`)),
+                : h('button', { type: 'button', className: 'mcs-ghost', onClick: () => onReveal(null) }, t(COPY.worksOpenFolder))),
             problem === ''
               ? null
               : h('p', { className: 'mcs-field-status', id: errorId, 'data-tone': 'error', role: 'alert' }, problem),

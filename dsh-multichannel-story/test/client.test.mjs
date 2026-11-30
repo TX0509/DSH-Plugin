@@ -858,7 +858,8 @@ test('设置页：两个分组（入口与偏好 / 存放位置），用分组�
   const save = byClass(view, 'mcs-cta mcs-cta-inline')
   assert.ok(save !== undefined, '应有保存按钮')
   assert.equal(save.props['aria-label'], `${internals.COPY.locationSave.zh}：${internals.COPY.locationLabel.zh}`)
-  assert.ok(texts(view).some((value) => typeof value === 'string' && value.includes('/tmp/mcs-default')), '要写出默认位置')
+  assert.equal(input.props.placeholder, '/tmp/mcs-default', '默认位置仍作为输入框占位符，不再单独占一行')
+  assert.equal(byClass(view, 'mcs-field-note'), undefined, '不再渲染「默认：…」那一行')
   // 恢复默认是次要按钮；宿主没有文件管理器时不画「在文件夹中打开」。
   assert.ok(byClassAll(view, 'mcs-ghost').length >= 1)
   assert.ok(!texts(view).includes(internals.COPY.worksOpenFolder.zh), '不支持时不该留死按钮')
@@ -1351,7 +1352,8 @@ test('作品页：空状态说清「作品就是目录」，并给出去开始�
   const all = texts(tree)
   assert.ok(all.includes(internals.COPY.worksEmptyTitle.zh))
   assert.ok(all.includes(internals.COPY.worksEmptyBody.zh))
-  assert.equal(byClass(tree, 'mcs-path').props.title, works.root, '路径要能悬停看全')
+  assert.equal(byClass(tree, 'mcs-path'), undefined, '作品页不显示存放位置路径')
+  assert.equal(byClass(tree, 'mcs-works-desc'), undefined, '作品页不再有顶部说明段')
   assert.equal(byClass(tree, 'mcs-works-count').children[0], '0 份作品')
   // 没有文件管理器时不画「在文件夹中打开」：不留死按钮。
   assert.ok(!all.includes(internals.COPY.worksOpenFolder.zh))
@@ -1853,8 +1855,6 @@ test('目录选择：宿主没有系统选择器时收起按钮，提示手输�
   assert.ok(message !== undefined, '能力说明要走 status，而不是字段错误')
   assert.deepEqual(message.children, [internals.COPY.locationPickUnavailable.zh])
   assert.ok(pathInput(mounted.tree).props['aria-describedby'].includes('test-location-note'), '说明要挂到输入框上')
-  const hint = flatten(mounted.tree).find((element) => element.props.id === 'test-location-hint')
-  assert.deepEqual(hint.children, [internals.COPY.locationHintNoPick.zh], '按钮没了就别再提示点它')
   assert.equal(byClass(mounted.tree, 'mcs-cta mcs-cta-inline').props.disabled, false, '手动填路径仍然可用')
   assert.equal(pathInput(mounted.tree).props['aria-invalid'], undefined, '缺选择器不是路径填错')
 })
@@ -1947,7 +1947,7 @@ test('设置页：宿主没有作品接口时说明原因并停用保存/恢复�
   assert.ok(all.includes(internals.COPY.worksUnsupported.zh), '要说明宿主没有作品接口')
   assert.equal(byClass(view, 'mcs-cta mcs-cta-inline').props.disabled, true, '不能假装能保存')
   assert.equal(byClass(view, 'mcs-ghost').props.disabled, true, '恢复默认也要停用')
-  assert.ok(!all.includes(internals.COPY.locationDefault.zh), '默认位置未知时不要留下空的「默认：」')
+  assert.equal(byClass(view, 'mcs-field-note'), undefined, '不再显示默认存放路径')
 })
 
 test('在文件夹中打开：探测宿主文件管理器；失败不假装成功', async () => {
@@ -2203,14 +2203,14 @@ test('设置页：说明与错误都关联到输入框（aria-describedby / aria
   }
   const mounted = mount(internals.SettingsPage, props, { id: 'test' })
   const inputOf = (tree) => flatten(tree).find((element) => element.type === 'input')
-  assert.equal(inputOf(mounted.tree).props['aria-describedby'], 'test-location-hint')
+  assert.equal(inputOf(mounted.tree).props['aria-describedby'], undefined, '没有说明段时不要留空引用')
   assert.equal(inputOf(mounted.tree).props['aria-invalid'], undefined)
-  assert.equal(flatten(mounted.tree).filter((element) => element.props.id === 'test-location-hint').length, 1, '说明节点要存在')
+  assert.equal(flatten(mounted.tree).filter((element) => element.props.id === 'test-location-hint').length, 0, '说明段已移除')
 
   inputOf(mounted.tree).props.onChange({ target: { value: 'C:\\' } })
   byClass(mounted.tree, 'mcs-cta mcs-cta-inline').props.onClick()
   await settle()
   assert.equal(inputOf(mounted.tree).props['aria-invalid'], 'true')
-  assert.equal(inputOf(mounted.tree).props['aria-describedby'], 'test-location-hint test-location-status')
+  assert.equal(inputOf(mounted.tree).props['aria-describedby'], 'test-location-status')
   assert.equal(flatten(mounted.tree).filter((element) => element.props.id === 'test-location-status').length, 1)
 })

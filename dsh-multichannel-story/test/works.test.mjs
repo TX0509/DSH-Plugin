@@ -4,7 +4,7 @@
  * 全部在临时目录里跑，不碰真实家目录；时间相关的断言用 utimes 固定 mtime。
  */
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve, sep } from 'node:path'
 import test from 'node:test'
@@ -304,7 +304,9 @@ test('文件服务：只放行作品目录内的普通文件', (t) => {
 
   const hit = resolveWorkFile(root, 'proj', 'cards/output/xhs-01-cover.png')
   assert.ok(hit !== null)
-  assert.equal(hit.file, resolve(join(work, 'cards', 'output', 'xhs-01-cover.png')))
+  // 返回的是 realpath：macOS 的 /var 是指向 /private/var 的符号链接，
+  // 直接跟 resolve() 的字面路径比会在 macOS 上误报。
+  assert.equal(hit.file, realpathSync(join(work, 'cards', 'output', 'xhs-01-cover.png')))
   assert.ok(hit.size > 0)
 
   assert.equal(resolveWorkFile(root, 'proj', '../outside.txt'), null, '不能跳出作品目录')

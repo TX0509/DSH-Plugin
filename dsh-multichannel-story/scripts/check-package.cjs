@@ -55,7 +55,39 @@ if (fs.existsSync(path.join(pkg, 'client.js'))) {
   check('client uses host radii and elevation', client.includes('--dsw-radius-') && client.includes('--dsw-elevation-'))
   check('client switches are accessible', client.includes('role: \'switch\'') && client.includes("'aria-checked'"))
   check('client respects reduced motion', client.includes('prefers-reduced-motion'))
-  check('client adapts to narrow width', client.includes('@media (max-width'))
+  // 窄面板形态是算出来的（量面板宽度写 mcs-compact 类），不是靠视口媒体查询：
+  // 右侧栏一开，视口可能很宽而面板已经很窄。断点常量、compact 样式与两次测量都要在，
+  // 只断言「字符串出现过」太松：少了任一条，这个场景会静默失效。
+  check(
+    'client adapts to narrow width',
+    client.includes('const COMPACT_WIDTH') &&
+      client.includes('mcs-compact .mcs-rail') &&
+      client.includes('ResizeObserver') &&
+      client.includes("window.addEventListener('resize'"),
+  )
+
+  // 断点数字在客户端常量与文档里必须一致（DESIGN.md §4.3 的要求）。
+  // 只挑「断点表述」里的数字，避免误伤示例值（例如「720px 面板时内容只剩 464px」）。
+  const breakpoint = /const COMPACT_WIDTH = (\d+)/u.exec(client)?.[1]
+  check('client declares the compact breakpoint', breakpoint !== undefined)
+  if (breakpoint !== undefined) {
+    const BREAKPOINT_PHRASE = /(?:≥|当前取 |拉到 |拉窄到 |小于约 |宽度小于约 )(\d{2,4})px/gu
+    const docs = ['README.md', 'INSTALL.md', path.join('..', 'DESIGN.md')]
+    const silent = []
+    const wrong = []
+    for (const file of docs) {
+      const full = path.join(pkg, file)
+      // 仓库根的 DESIGN.md 在独立发布包里不存在，跳过而不是判失败。
+      if (!fs.existsSync(full)) continue
+      const values = [...fs.readFileSync(full, 'utf8').matchAll(BREAKPOINT_PHRASE)].map((match) => match[1])
+      if (values.length === 0) silent.push(file)
+      for (const value of values) {
+        if (value !== breakpoint) wrong.push(`${file}:${value}`)
+      }
+    }
+    check('docs state the compact breakpoint', silent.length === 0, silent.join(', '))
+    check('docs agree on the compact breakpoint', wrong.length === 0, wrong.join(', '))
+  }
   // 唯一的例外是 STYLES 色卡数据：内容主题的纸色/强调色，用来画预览色块，不参与界面样式。
   // 切片逻辑与 test/client.test.mjs 共用 scripts/theme-block.cjs（按 mcs:themes 标记，不靠行号/变量名）。
   const split = splitThemes(client)

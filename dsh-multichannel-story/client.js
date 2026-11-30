@@ -6,8 +6,10 @@
 //
 // 三件事：
 //   1. 左侧边栏全局面板区（sidebar.panellist）加一个可选入口；
-//   2. 主区域是插件自己的工作台，三个页签：开始（产物预设 + 一键开始）/ 作品（读存放位置）/
-//      设置（入口开关 + 存放位置）；作品数据走 `/multichannel-story/api/works`；
+//   2. 主区域是插件自己的工作台：**功能入口在左、内容在右**——左侧导航是品牌 + 分组入口
+//      （创作：开始 / 作品）与底部固定的设置，右侧是当前视图（开始：产物预设 + 一键开始 /
+//      作品：读存放位置 / 设置：入口开关 + 存放位置）；作品数据走 `/multichannel-story/api/works`；
+//      面板窄于 COMPACT_WIDTH（880px，或实例在右侧栏标签页里）时导航收成顶部一行横排；
 //   3. 设置 → 插件 → 本插件详情页放同一份入口开关，入口关掉后仍能重新打开。
 //
 // 侧栏入口显示与否是纯 UI 偏好（localStorage 一个布尔值），不含个人信息。
@@ -17,12 +19,21 @@ window.__ModuleLoader__.load({
     const React = require('react')
     const h = React.createElement
     const { useEffect, useId, useRef, useState, useSyncExternalStore } = React
+    // 首帧就要定下导航形态，否则窄面板会先画一帧左侧导航再收缩。
+    // 单测里的假 React 没有 useLayoutEffect，退回 useEffect。
+    const useLayoutEffect = React.useLayoutEffect ?? useEffect
 
     /** 与 package.json 的 name 一致；侧栏入口 id、main 面板 key、bundle 配置 key 都用它。 */
     const PACKAGE_NAME = 'dsh-multichannel-story'
     const PANEL_ID = 'multichannel-story'
     const PREF_KEY = 'dsh-multichannel-story:sidebar-entry'
     const ENTRY_ORDER = 7
+    /**
+     * 面板窄到这个宽度以下就把左侧导航收成顶部横排。
+     * 880px ≈ 导航列 208 + 内容内边距 48 + 最小内容列 620：再窄，左侧导航就开始挤压预设卡片的
+     * 说明列（例如面板 720px 时内容只剩 464px），反而不如横排（横排时内容列拿到整幅宽度）。
+     */
+    const COMPACT_WIDTH = 880
 
     /**
      * 写进草稿的指令前缀：刻意用自然语言点名技能，而不是斜杠命令。
@@ -43,11 +54,17 @@ window.__ModuleLoader__.load({
      */
     const COPY = {
       sidebar: { zh: '内容工作台', en: 'Content Workbench' },
-      title: { zh: '内容工作台', en: 'Content Workbench' },
-      tabsLabel: { zh: '工作台视图', en: 'Workbench views' },
-      tabStart: { zh: '开始', en: 'Start' },
-      tabWorks: { zh: '作品', en: 'Works' },
-      tabSettings: { zh: '设置', en: 'Settings' },
+      // 开始页的标题：品牌已经在左侧导航里，页面标题换成「这次要做什么」的动作句，
+      // 免得同一屏出现两个「内容工作台」。
+      startTitle: { zh: '开始一条内容', en: 'Start a piece' },
+      // 左侧导航：分组标题只是视觉分隔，入口名尽量短（窄栏要放下三行）。
+      navLabel: { zh: '工作台导航', en: 'Workbench navigation' },
+      navGroupCreate: { zh: '创作', en: 'Create' },
+      navStart: { zh: '开始', en: 'Start' },
+      navWorks: { zh: '作品', en: 'Works' },
+      // 导航里的作品计数读屏名：别和页面上的 worksCount 拼成「作品，2 份作品」。
+      navWorksCount: { zh: '作品，{n} 份', en: 'Works, {n}' },
+      navSettings: { zh: '设置', en: 'Settings' },
 
       pickTitle: { zh: '这次要做什么', en: 'What this run produces' },
       styleTitle: { zh: '风格与配色', en: 'Style and palette' },
@@ -534,6 +551,8 @@ window.__ModuleLoader__.load({
   /* 预设卡片右端的装饰缩略图尺寸：网格列宽与图本身共用这一份，窄窗口只覆盖这两个变量。 */
   --thumb-w: 112px;
   --thumb-h: 72px;
+  /* 左侧导航列宽：208px 是宿主侧栏（280px）收窄一档的宽度，放得下三行入口且不抢内容。 */
+  --rail-w: 208px;
   --serif: "Songti SC", "STSong", "SimSun", "宋体", "Noto Serif SC", "Source Han Serif SC", "Source Han Serif CN", Georgia, serif;
   --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   --ease: cubic-bezier(.2, .8, .2, 1);
@@ -559,44 +578,76 @@ window.__ModuleLoader__.load({
 .mcs-root :where(button) { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; text-align: inherit; }
 .mcs-root :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
-.mcs-topbar {
-  flex: none;
+/* 工作台外壳：功能入口在左，内容在右。
+   左侧导航是「一块面 + 一条线」，不画窗口 chrome；右侧只有一条滚动的内容列。 */
+.mcs-shell {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: var(--rail-w) minmax(0, 1fr);
+}
+.mcs-rail {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-height: 0;
+  padding: 14px 12px 12px;
+  overflow: hidden auto;
+  /* 用宿主侧栏那一块填充色：和 DSH 自己的侧栏是同一层「面」，不是另起一套底色。 */
+  background: var(--dsw-specific-sidebar-fill, transparent);
+  border-right: .5px solid var(--line);
+}
+.mcs-brand { display: flex; align-items: center; gap: 9px; min-width: 0; padding: 2px 10px 0; color: var(--ink2); }
+/* 品牌只有「图标 + 名称」：名称自己承担截断（min-width:0 + ellipsis），不再套一层文字容器。 */
+.mcs-brand-name {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--ink);
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 600;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.mcs-nav { display: flex; flex: 1 0 auto; flex-direction: column; gap: 2px; min-height: 0; margin-top: 14px; }
+/* 分组标题只是视觉分隔，读屏靠 nav 的 aria-label 和按钮本身，所以 aria-hidden 且不占标题层级。 */
+.mcs-nav-group { padding: 10px 10px 4px; color: var(--ink3); font-family: var(--mono); font-size: 10.5px; line-height: 16px; letter-spacing: .09em; }
+.mcs-nav-group:first-child { padding-top: 0; }
+.mcs-nav-item {
   display: flex;
   align-items: center;
-  gap: 16px;
-  min-height: 56px;
-  padding: 0 20px;
-  border-bottom: .5px solid var(--line);
-  background: var(--bg);
-}
-.mcs-brand { display: flex; align-items: center; gap: 9px; min-width: 0; color: var(--ink2); }
-.mcs-brand-name { font-family: var(--serif); font-size: 14px; letter-spacing: .01em; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-
-/* 页签用下划线指示，不依赖「面」的 token：浅色主题下 layer-1/2/3 几乎同色，
-   做成胶囊会分辨不出当前页；下划线在明暗两套主题里都成立。 */
-.mcs-tabs { margin-left: auto; display: flex; align-items: center; gap: 20px; }
-.mcs-tab {
-  position: relative;
-  height: 36px;
-  padding: 0 2px;
+  gap: 9px;
+  width: 100%;
+  height: 34px;
+  padding: 0 10px;
+  border-radius: var(--r-sm);
   color: var(--ink2);
   font-size: 13px;
-  line-height: 36px;
+  line-height: 20px;
+  text-align: left;
   white-space: nowrap;
-  transition: color .18s var(--ease);
+  transition: background .18s var(--ease), color .18s var(--ease);
 }
-.mcs-tab:hover { color: var(--ink); }
-.mcs-tab[aria-selected="true"] { color: var(--ink); }
-.mcs-tab[aria-selected="true"]::after {
-  content: "";
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 2px;
-  height: 2px;
-  border-radius: 2px;
-  background: var(--accent);
+.mcs-nav-item:hover { background: var(--hover); color: var(--ink); }
+/* 当前页用「实心墨色 + 反相字」：和主按钮、选中胶囊同一对 token，明暗两套主题都成立。
+   不只靠底色：同时加粗字重，并用 aria-current 给出语义。 */
+.mcs-nav-item[aria-current="page"] { background: var(--primary); color: var(--on-primary); font-weight: 500; }
+.mcs-nav-label { overflow: hidden; text-overflow: ellipsis; }
+.mcs-nav-count {
+  margin-left: auto;
+  padding: 0 6px;
+  border-radius: 999px;
+  color: var(--ink3);
+  font-size: 11px;
+  line-height: 16px;
+  font-variant-numeric: tabular-nums;
 }
+.mcs-nav-item[aria-current="page"] .mcs-nav-count { color: inherit; opacity: .72; }
+/* 分隔线把「设置」压到侧栏底部（margin-top:auto）：它和「创作」里的入口不在同一簇。 */
+.mcs-nav-sep { flex: none; height: .5px; margin: auto 10px 10px; background: var(--line); }
+
+.mcs-body { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 
 .mcs-main { flex: 1; min-height: 0; overflow-y: auto; padding: 36px 24px 72px; }
 .mcs-page { max-width: 660px; margin: 0 auto; }
@@ -921,42 +972,69 @@ window.__ModuleLoader__.load({
   line-height: 19px;
 }
 
-@media (max-width: 720px) {
-  .mcs-topbar { flex-wrap: wrap; min-height: 0; padding: 10px 14px; }
-  .mcs-tabs { margin-left: 0; width: 100%; }
-  .mcs-tab { flex: 1; height: 44px; line-height: 44px; text-align: center; }
-  .mcs-main { padding: 24px 16px 56px; }
-  .mcs-title { font-size: 26px; line-height: 36px; }
-  .mcs-cta { width: 100%; }
-  /* 窄窗口把缩略图收成方形小块：文字列只有 16px 圆点 + 文字，不能再让 112px 的图抢宽度。
-     SVG 在 64×64 里按 viewBox 等比缩放（xMidYMid meet），横向构图会上下留白，不会裁掉左右两侧。 */
-  .mcs-root { --thumb-w: 64px; --thumb-h: 64px; }
-  /* 作品列表同理：缩略图缩到 64×48，标题与说明各占一行。 */
-  .mcs-work { grid-template-columns: 64px minmax(0, 1fr) 16px; gap: 10px; }
-  .mcs-work-thumb { width: 64px; height: 48px; }
-  .mcs-works-actions { margin-left: 0; width: 100%; }
-  .mcs-preview-frame { height: min(58vh, 380px); }
+/* 收成顶部横排：右侧栏标签页（host='tab'）和窄面板（<880px）共用这一套。
+   面板宽度由 Panel 量出来写进 mcs-compact（见 makePanel），不用视口媒体查询——
+   右侧栏打开、或主区被挤窄时，视口可能很宽而面板本身已经窄了。 */
+.mcs-root.mcs-compact .mcs-shell { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+.mcs-root.mcs-compact .mcs-rail {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  padding: 9px 14px;
+  overflow: visible;
+  border-right: 0;
+  border-bottom: .5px solid var(--line);
 }
+.mcs-root.mcs-compact .mcs-brand { padding: 0; }
+.mcs-root.mcs-compact .mcs-nav { flex: 1 1 240px; flex-direction: row; flex-wrap: wrap; align-items: center; gap: 4px; margin-top: 0; }
+.mcs-root.mcs-compact .mcs-nav-group,
+.mcs-root.mcs-compact .mcs-nav-sep,
+.mcs-root.mcs-compact .mcs-nav-count { display: none; }
+.mcs-root.mcs-compact .mcs-nav-item { width: auto; padding: 0 10px; }
+/* 横排是内容宽度：选中态再加粗会把相邻入口挤动，这里固定字重（左侧导航列宽固定，可以加粗）。 */
+.mcs-root.mcs-compact .mcs-nav-item[aria-current="page"] { font-weight: inherit; }
+/* 横排时「设置」靠右：不再需要那条把设置压到底部的分隔线。 */
+.mcs-root.mcs-compact .mcs-nav-item[data-view="settings"] { margin-left: auto; }
+.mcs-root.mcs-compact .mcs-main { padding: 24px 16px 56px; }
+.mcs-root.mcs-compact .mcs-title { font-size: 26px; line-height: 36px; }
+.mcs-root.mcs-compact .mcs-cta { width: 100%; }
+/* 窄面板把缩略图收成方形小块：文字列只有 16px 圆点 + 文字，不能再让 112px 的图抢宽度。
+   SVG 在 64×64 里按 viewBox 等比缩放（xMidYMid meet），横向构图会上下留白，不会裁掉左右两侧。 */
+.mcs-root.mcs-compact { --thumb-w: 64px; --thumb-h: 64px; }
+/* 作品列表同理：缩略图缩到 64×48，标题与说明各占一行。 */
+.mcs-root.mcs-compact .mcs-work { grid-template-columns: 64px minmax(0, 1fr) 16px; gap: 10px; }
+.mcs-root.mcs-compact .mcs-work-thumb { width: 64px; height: 48px; }
+.mcs-root.mcs-compact .mcs-works-actions { margin-left: 0; width: 100%; }
+.mcs-root.mcs-compact .mcs-preview-frame { height: min(58vh, 380px); }
 @media (prefers-reduced-motion: reduce) {
-  .mcs-cta, .mcs-tab, .mcs-preset, .mcs-style, .mcs-theme, .mcs-switch, .mcs-switch::after, .mcs-work, .mcs-ghost { transition: none; }
+  .mcs-cta, .mcs-nav-item, .mcs-preset, .mcs-style, .mcs-theme, .mcs-switch, .mcs-switch::after, .mcs-work, .mcs-ghost { transition: none; }
 }
 
-/* 桌面窗口 chrome（macOS 红绿灯 / 隐藏标题栏）不占布局高度，主区的入口型页面要自己补
-   顶部安全区，否则品牌行和页签会压在 chrome 下面（框架只发布变量，不替页面留白）。
+/* 桌面窗口 chrome（macOS 红绿灯 / 隐藏标题栏）不占布局高度，入口型页面得自己补安全区，
+   否则品牌名与导航会压在 chrome 下面（框架只发布变量，不替页面留白）。
    只在 darwin 生效：Windows 的 frame 已经用 padding 让出标题栏高度，再补一次会多一截空白。
-   变量含义见 dsh-client-ui-layout：--dsh-frame-top-clearance 是顶栏占用，
-   --dsh-frame-leading-clearance 是左上角控制区（收起侧栏时才有值）。 */
-html[data-platform="darwin"] .mcs-host-main .mcs-topbar {
-  min-height: calc(56px + var(--dsh-frame-top-clearance, 0px));
-  padding-top: var(--dsh-frame-top-clearance, 0px);
-  padding-left: calc(20px + var(--dsh-frame-leading-clearance, 0px));
+
+   只用 --dsh-frame-top-clearance（macOS 48px，正好是窗口顶部那一条的占用量）：
+   红绿灯与 shell.leading 里的按钮都在这条里（按截图折算底边约 39px），把导航整体推到它下面就够了。
+   这条依赖 DSH 0.2.2 的「顶部条固定 48px」；哪天顶部条变高、chrome 控制簇换成两行，
+   需要回来重新评估（先看 --dsh-frame-top-clearance 的实际值）。
+   不要再按 --dsh-frame-leading-clearance 做左右缩进：那个变量是「chrome 横向占用的宽度」
+   （收起侧栏时约 160px），用在 208px 的导航列上会把列挤成一条 20 多像素的竖条，
+   字全部竖排（这是桌面端收起侧栏时的回归）。内容列本来就离左边缘 208px 远，也不需要它。
+
+   展开态：导航列与内容列各补顶部，标题不会顶进 chrome。
+   收成顶部横排时：留白只给导航这一行，内容列不再重复补（否则顶部空出一截）。 */
+html[data-platform="darwin"] .mcs-host-main .mcs-rail {
+  padding-top: calc(14px + var(--dsh-frame-top-clearance, 0px));
 }
-@media (max-width: 720px) {
-  html[data-platform="darwin"] .mcs-host-main .mcs-topbar {
-    min-height: 0;
-    padding: calc(10px + var(--dsh-frame-top-clearance, 0px)) 14px 10px calc(14px + var(--dsh-frame-leading-clearance, 0px));
-  }
+html[data-platform="darwin"] .mcs-host-main .mcs-main {
+  padding-top: calc(36px + var(--dsh-frame-top-clearance, 0px));
 }
+html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-rail {
+  padding-top: calc(9px + var(--dsh-frame-top-clearance, 0px));
+}
+html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top: 24px; }
 `
 
     // ---------------------------------------------------------------- 偏好存储
@@ -1062,6 +1140,29 @@ html[data-platform="darwin"] .mcs-host-main .mcs-topbar {
         'M14.4 9.2v9.6',
       ],
       spark: ['M12 4l1.6 5.4L19 11l-5.4 1.6L12 18l-1.6-5.4L5 11l5.4-1.6z'],
+      // 左侧导航的三个入口图标：房子 / 画框 / 齿轮，都是 24 网格、1.5 描边，和上面同一套线条。
+      home: [
+        'M3.9 10.7 12 4.1l8.1 6.6',
+        'M6.2 9.4V18.9h11.6V9.4',
+        'M10.2 18.9v-4.6h3.6v4.6',
+      ],
+      works: [
+        'M4.6 5.7h14.8v12.6H4.6z',
+        'M4.6 15.6l4.7-4.4 3.4 3.2 2.3-2.1 4.4 3.9',
+        'M15.1 9.5a1.15 1.15 0 1 1 0-.02',
+      ],
+      // 齿轮用「圆 + 八根齿」近似：比嵌套贝塞尔好维护，16px 下轮廓也清楚。
+      settings: [
+        'M12 15.4a3.4 3.4 0 1 0 0-6.8 3.4 3.4 0 0 0 0 6.8z',
+        'M12 2.9v2.2',
+        'M12 18.9v2.2',
+        'M2.9 12h2.2',
+        'M18.9 12h2.2',
+        'M5.6 5.6l1.6 1.6',
+        'M16.8 16.8l1.6 1.6',
+        'M18.4 5.6l-1.6 1.6',
+        'M7.2 16.8l-1.6 1.6',
+      ],
       arrow: ['M5 12h13', 'M13 6l6 6-6 6'],
       back: ['M15 6l-6 6 6 6'],
     }
@@ -1099,40 +1200,44 @@ html[data-platform="darwin"] .mcs-host-main .mcs-topbar {
     }
 
     /**
-     * 页签：role=tablist/tab/tabpanel + 方向键/Home/End，
-     * 和宿主自己的视图页签保持同一套语义与键盘行为。
+     * 左侧导航：品牌下面的入口列表（分组标题 + 图标 + 文字 + 可选计数），
+     * 最后一格用分隔线压到底部（目前是「设置」）。
+     *
+     * 用 nav + aria-current 而不是 tablist：这是「一个页面里的位置」，入口带分组、
+     * 底部还有固定项，tablist 的扁平页签语义装不下；键盘按 DOM 顺序 Tab 即可。
+     * 每个入口用 `aria-controls` 指向自己的视图区域（区域又用入口当名字）。
      */
-    function Tabs({ view, onView, items, label, baseId }) {
-      const refs = useRef({})
-      const move = (event, nextIndex) => {
-        event.preventDefault()
-        const next = items[nextIndex]
-        onView(next.id)
-        refs.current[next.id]?.focus()
-      }
-      const onKeyDown = (event) => {
-        const index = items.findIndex((item) => item.id === view)
-        if (index === -1) return
-        if (event.key === 'ArrowRight') move(event, (index + 1) % items.length)
-        else if (event.key === 'ArrowLeft') move(event, (index - 1 + items.length) % items.length)
-        else if (event.key === 'Home') move(event, 0)
-        else if (event.key === 'End') move(event, items.length - 1)
-      }
-      return h('div', { className: 'mcs-tabs', role: 'tablist', 'aria-label': label, onKeyDown },
-        items.map((item) => h('button', {
+    function WorkbenchNav({ baseId, view, onView, items, label, groupLabel }) {
+      const lastIndex = items.length - 1
+      const nodes = [
+        h('div', { key: 'group', className: 'mcs-nav-group', 'aria-hidden': 'true' }, groupLabel),
+      ]
+      items.forEach((item, index) => {
+        // 分隔线固定在最后一格之前：分组入口在上，设置类入口在下。
+        if (index === lastIndex && lastIndex > 0) {
+          nodes.push(h('div', { key: 'sep', className: 'mcs-nav-sep', 'aria-hidden': 'true' }))
+        }
+        const current = view === item.id
+        nodes.push(h('button', {
           key: item.id,
+          id: `${baseId}-${item.id}-nav`,
           type: 'button',
-          role: 'tab',
-          id: `${baseId}-${item.id}-tab`,
-          'aria-controls': `${baseId}-${item.id}-panel`,
-          'aria-selected': view === item.id,
-          tabIndex: view === item.id ? 0 : -1,
-          className: 'mcs-tab',
-          ref: (node) => {
-            refs.current[item.id] = node
-          },
+          'data-view': item.id,
+          className: 'mcs-nav-item',
+          // 入口和它控制的视图关联：读屏能从导航跳到对应区域，视图区域也用它当名字。
+          'aria-controls': `${baseId}-${item.id}-view`,
+          'aria-current': current ? 'page' : undefined,
+          // 名字带上计数：徽章本身是 aria-hidden 的装饰，读屏不能只听到一个「3」。
+          'aria-label': item.ariaLabel ?? item.label,
           onClick: () => onView(item.id),
-        }, item.label)))
+        },
+        h(Icon, { name: item.icon, size: 16 }),
+        h('span', { className: 'mcs-nav-label' }, item.label),
+        item.count === undefined || item.count === 0
+          ? null
+          : h('span', { className: 'mcs-nav-count', 'aria-hidden': 'true' }, String(item.count))))
+      })
+      return h('nav', { className: 'mcs-nav', 'aria-label': label }, nodes)
     }
 
     /** 产物预设：radiogroup + roving tabindex，方向键换档；读屏名只读标题，说明走 describedby。 */
@@ -1308,7 +1413,7 @@ html[data-platform="darwin"] .mcs-host-main .mcs-topbar {
       const styleName = style === undefined ? t(COPY.styleAuto) : t(style.name)
       return h('div', { className: 'mcs-page' },
         h('header', { className: 'mcs-head' },
-          h('h1', { className: 'mcs-title' }, t(COPY.title))),
+          h('h1', { className: 'mcs-title' }, t(COPY.startTitle))),
 
         h('section', { className: 'mcs-section' },
           h('div', { className: 'mcs-presets-wrap' },
@@ -1712,10 +1817,6 @@ html[data-platform="darwin"] .mcs-host-main .mcs-topbar {
     }
 
     /**
-     * @param {object} options
-     * @param {'main'|'tab'} [options.host] 面板实例所在的宿主：主区面板与 better-sidebar 标签页行为不同。
-     */
-    /**
      * 目录选择的优先级：桌面壳注入的应用内桥 → 宿主的 native 选择器 → 没有。
      * 与 DSH 自带的目录流程一致（那边也是桥优先），单独抽成纯函数便于测试。
      * @param {object} ctx - 客户端上下文（需要 uiWorkspace）。
@@ -1729,6 +1830,23 @@ html[data-platform="darwin"] .mcs-host-main .mcs-topbar {
       return null
     }
 
+    /**
+     * 导航形态：侧栏标签页（host='tab'）永远是横排；主区按量到的面板宽度决定，
+     * 还没量到（0 / NaN）时先按展开渲染，下个尺寸回调再纠正。
+     * @param {{ host?: 'main'|'tab', width?: number }} options
+     */
+    function isCompactLayout({ host = 'main', width = 0 } = {}) {
+      if (host === 'tab') return true
+      return Number.isFinite(width) && width > 0 && width < COMPACT_WIDTH
+    }
+
+    /**
+     * @param {object} options
+     * @param {object} options.ctx
+     * @param {object} options.store 侧栏入口开关的偏好存储
+     * @param {object} options.i18n
+     * @param {'main'|'tab'} [options.host] 面板实例所在的宿主：主区面板与 better-sidebar 标签页行为不同。
+     */
     function makePanel({ ctx, store, i18n, host = 'main' }) {
       // 作品接口一个实例就够：主区面板与侧栏标签页共用同一套地址与错误码。
       const api = createWorksApi()
@@ -1755,6 +1873,11 @@ html[data-platform="darwin"] .mcs-host-main .mcs-topbar {
         // 点「开始」时要立刻知道存放位置（要写进指令），所以另留一份 ref：
         // 列表还在加载时点下去，指令里就不写产物目录，而不是写一个空路径。
         const rootRef = useRef('')
+        // 面板自己的宽度决定导航形态：≥COMPACT_WIDTH（880px）是左侧导航，更窄收成顶部横排。
+        // 不读视口宽度——右侧栏一开、主区被挤窄时，视口可能很宽而这里已经很窄；
+        // 侧栏标签页实例（host='tab'）本身就是窄栏，直接横排。
+        const [compact, setCompact] = useState(host === 'tab')
+        const shellRef = useRef(null)
 
         const applySnapshot = (data) => {
           if (data === null || typeof data !== 'object') return
@@ -1799,6 +1922,28 @@ html[data-platform="darwin"] .mcs-host-main .mcs-topbar {
           return () => {
             alive.current = false
           }
+        }, [])
+
+        // 量面板宽度：跨过断点才重渲染（同一个宽度反复回调时 setState 会被 React 折掉）。
+        // 用 layout effect 在首帧绘制前量一次，窄面板不会先闪一帧左侧导航；
+        // ResizeObserver 负责之后的窗口/右侧栏变化，没有它时退回 window.resize。
+        useLayoutEffect(() => {
+          const node = shellRef.current
+          if (node === null || node === undefined) return undefined
+          const measure = () => {
+            const width = node.getBoundingClientRect().width
+            if (!Number.isFinite(width) || width <= 0) return
+            setCompact(isCompactLayout({ host, width }))
+          }
+          measure()
+          if (typeof ResizeObserver === 'undefined') {
+            if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return undefined
+            window.addEventListener('resize', measure)
+            return () => window.removeEventListener('resize', measure)
+          }
+          const observer = new ResizeObserver(measure)
+          observer.observe(node)
+          return () => observer.disconnect()
         }, [])
 
         const fail = (cause) => {
@@ -1897,85 +2042,98 @@ html[data-platform="darwin"] .mcs-host-main .mcs-topbar {
           if (next === 'works') loadWorks()
         }
 
-        const tabs = [
-          { id: 'start', label: t(COPY.tabStart) },
-          { id: 'works', label: t(COPY.tabWorks) },
-          { id: 'settings', label: t(COPY.tabSettings) },
+        const total = typeof works.total === 'number' ? works.total : works.items.length
+        const navItems = [
+          { id: 'start', label: t(COPY.navStart), icon: 'home' },
+          {
+            id: 'works',
+            label: t(COPY.navWorks),
+            icon: 'works',
+            count: total,
+            // 计数做成徽章，读屏名字里也要有——否则只听到「作品，3」。
+            ariaLabel: total > 0 ? fill(t(COPY.navWorksCount), { n: total }) : t(COPY.navWorks),
+          },
+          { id: 'settings', label: t(COPY.navSettings), icon: 'settings' },
         ]
 
-        return h('div', { className: `mcs-root ${host === 'main' ? 'mcs-host-main' : 'mcs-host-tab'}` },
-          // 不用 <header>/<main>：面板可能和宿主已有的 banner/main 叠加成重复地标。
-          // 一个带名字的 region 已经够读屏定位，也不会和宿主抢地标角色。
-          h('div', { className: 'mcs-topbar' },
+        // 三个视图都挂在树上，只把非当前的 hidden 掉：设置页的未保存草稿、
+        // 「原生选择器不可用」这类降级状态都在页面自己的 state 里，卸载就会丢。
+        // 每个视图是一个由导航入口命名的 region；hidden 的那些不进无障碍树。
+        const viewPanel = (id, node) => h('div', {
+          key: id,
+          id: `${baseId}-${id}-view`,
+          role: 'region',
+          'aria-labelledby': `${baseId}-${id}-nav`,
+          hidden: view !== id,
+        }, node)
+
+        const startPage = h(StartPage, {
+          preset,
+          onPreset: choosePreset,
+          choice,
+          onStyle: chooseStyle,
+          onTheme: chooseTheme,
+          onStart: start,
+          error,
+          onRetry: error === '' ? undefined : start,
+          busy,
+          status,
+          baseId,
+          i18n,
+        })
+        const worksPage = h(WorksPage, {
+          works,
+          text: t,
+          api,
+          selected: selectedWork,
+          onSelect: setSelectedWork,
+          onRefresh: loadWorks,
+          onStart: () => changeView('start'),
+          reveal,
+          onReveal: revealTarget,
+          // 日期格式跟界面语言走（Intl），不跟系统区域走。
+          lang: i18n.store.get(),
+        })
+        const settingsPage = h(SettingsPage, {
+          store,
+          i18n,
+          onEntryChange: changeEntry,
+          baseId,
+          works,
+          api,
+          reveal,
+          pickDirectory,
+          onRootSaved: applySnapshot,
+          onReveal: revealTarget,
+        })
+
+        return h('div', {
+          className: `mcs-root ${host === 'main' ? 'mcs-host-main' : 'mcs-host-tab'}${compact ? ' mcs-compact' : ''}`,
+          ref: shellRef,
+        },
+        h('div', { className: 'mcs-shell' },
+          // 导航用 <div> 而不是 <aside>：视图本身就是 region，再加一个 complementary
+          // 地标只会让读屏多绕一圈；nav 自己的 aria-label 足够定位。
+          h('div', { className: 'mcs-rail' },
             h('div', { className: 'mcs-brand' },
-              h(Icon, { name: 'workbench' }),
+              h(Icon, { name: 'workbench', size: 20 }),
               h('span', { className: 'mcs-brand-name' }, t(COPY.sidebar))),
-            h(Tabs, { view, onView: changeView, items: tabs, label: t(COPY.tabsLabel), baseId })),
-          notice === '' ? null : h('p', { className: 'mcs-notice', role: 'status' }, notice),
-          h('div', { className: 'mcs-main', role: 'region', 'aria-label': t(COPY.sidebar) },
-            h('div', {
-              role: 'tabpanel',
-              id: `${baseId}-start-panel`,
-              'aria-labelledby': `${baseId}-start-tab`,
-              hidden: view !== 'start',
-              tabIndex: 0,
-            }, view === 'start'
-              ? h(StartPage, {
-                preset,
-                onPreset: choosePreset,
-                choice,
-                onStyle: chooseStyle,
-                onTheme: chooseTheme,
-                onStart: start,
-                error,
-                onRetry: error === '' ? undefined : start,
-                busy,
-                status,
-                baseId,
-                i18n,
-              })
-              : null),
-            h('div', {
-              role: 'tabpanel',
-              id: `${baseId}-works-panel`,
-              'aria-labelledby': `${baseId}-works-tab`,
-              hidden: view !== 'works',
-              tabIndex: 0,
-            }, view === 'works'
-              ? h(WorksPage, {
-                works,
-                text: t,
-                api,
-                selected: selectedWork,
-                onSelect: setSelectedWork,
-                onRefresh: loadWorks,
-                onStart: () => changeView('start'),
-                reveal,
-                onReveal: revealTarget,
-                // 日期格式跟界面语言走（Intl），不跟系统区域走。
-                lang: i18n.store.get(),
-              })
-              : null),
-            h('div', {
-              role: 'tabpanel',
-              id: `${baseId}-settings-panel`,
-              'aria-labelledby': `${baseId}-settings-tab`,
-              hidden: view !== 'settings',
-              tabIndex: 0,
-            }, view === 'settings'
-              ? h(SettingsPage, {
-                store,
-                i18n,
-                onEntryChange: changeEntry,
-                baseId,
-                works,
-                api,
-                reveal,
-                pickDirectory,
-                onRootSaved: applySnapshot,
-                onReveal: revealTarget,
-              })
-              : null)))
+            h(WorkbenchNav, {
+              baseId,
+              view,
+              onView: changeView,
+              items: navItems,
+              label: t(COPY.navLabel),
+              groupLabel: t(COPY.navGroupCreate),
+            })),
+          h('div', { className: 'mcs-body' },
+            notice === '' ? null : h('p', { className: 'mcs-notice', role: 'status' }, notice),
+            // 不用 <main>/<header>：面板可能和宿主已有的 banner/main 叠加成重复地标；
+            // 每个视图自己的 role="region" + 导航入口名已经够读屏定位。
+            h('div', { className: 'mcs-main' },
+              viewPanel('start', startPage),
+              viewPanel('works', worksPage),
+              viewPanel('settings', settingsPage)))))
       }
     }
 
@@ -2083,6 +2241,8 @@ html[data-platform="darwin"] .mcs-host-main .mcs-topbar {
         PACKAGE_NAME,
         PANEL_ID,
         PREF_KEY,
+        COMPACT_WIDTH,
+        isCompactLayout,
         START_PREFIX,
         COPY,
         PRESETS,
@@ -2119,7 +2279,7 @@ html[data-platform="darwin"] .mcs-host-main .mcs-topbar {
         EMPTY_WORKS,
         Icon,
         Switch,
-        Tabs,
+        WorkbenchNav,
         Presets,
         ChipGroup,
         StylePicker,

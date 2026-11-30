@@ -1,6 +1,6 @@
 /**
  * 浏览器半边（client.js）的单元测试：用假的 window / React / slots 验证
- * 模块形态、双语完整性、偏好存储、两个视图、页签与预设的键盘交互，
+ * 模块形态、双语完整性、偏好存储、左侧导航与预设的键盘交互，
  * 以及三个 slot 的注册。
  *
  * 不渲染真实 DOM，也不联网——真实观感仍需在有浏览器控制的环境里看。
@@ -244,6 +244,13 @@ function renderPanel(fake) {
   return panel()
 }
 
+/** 左侧导航里某个视图的入口：按 data-view 取，不按位置取（入口顺序可能变）。 */
+function navTo(tree, view) {
+  const button = flatten(tree).find((element) => element.type === 'button' && element.props['data-view'] === view)
+  assert.ok(button !== undefined, `找不到 data-view=${view} 的导航入口`)
+  return button
+}
+
 /** 挂载「带状态」的真实 Panel：busy / 错误 / 真实 onEntryChange 都能验。 */
 function mountPanel(fake, options = {}) {
   const i18n = internals.createI18n(fake.ctx)
@@ -475,7 +482,7 @@ test('开始页：标题、三档预设、主按钮只写「开始」', () => {
   const tree = internals.StartPage(startPageProps({ preset: 'video' }))
   const all = texts(tree)
   for (const expected of [
-    internals.COPY.title.zh,
+    internals.COPY.startTitle.zh,
     internals.PRESETS[1].title.zh,
   ]) {
     assert.ok(all.includes(expected), `开始页应有「${expected}」，实际：${all.join(' | ')}`)
@@ -858,36 +865,104 @@ test('插件详情页的配置卡片包含开关与说明', () => {
   assert.equal(byRole(card, 'switch').length, 1)
 })
 
-// ---------------------------------------------------------------- 页签与面板
+// ---------------------------------------------------------------- 导航与面板
 
-test('页签：role=tablist/tab，当前页 aria-selected，方向键与 Home/End 可切换', () => {
-  const items = [
-    { id: 'start', label: '开始' },
-    { id: 'settings', label: '设置' },
-  ]
+test('左侧导航：分组标题 + 三个入口，当前页 aria-current，计数做成装饰徽章', () => {
   const seen = []
-  const tree = internals.Tabs({ view: 'start', onView: (id) => seen.push(id), items, label: '视图', baseId: 'test' })
-  assert.equal(tree.props.role, 'tablist')
-  const tabs = byRole(tree, 'tab')
-  assert.equal(tabs.length, 2)
-  assert.equal(tabs[0].props['aria-selected'], true)
-  assert.equal(tabs[0].props.tabIndex, 0)
-  assert.equal(tabs[1].props.tabIndex, -1)
-  assert.equal(tabs[0].props['aria-controls'], 'test-start-panel')
+  const items = [
+    { id: 'start', label: '开始', icon: 'home' },
+    { id: 'works', label: '作品', icon: 'works', count: 3, ariaLabel: '作品，3 份' },
+    { id: 'settings', label: '设置', icon: 'settings' },
+  ]
+  const tree = internals.WorkbenchNav({
+    baseId: 'test',
+    view: 'start',
+    onView: (id) => seen.push(id),
+    items,
+    label: '工作台导航',
+    groupLabel: '创作',
+  })
+  assert.equal(tree.type, 'nav')
+  assert.equal(tree.props['aria-label'], '工作台导航')
+  assert.equal(tree.props.className, 'mcs-nav')
 
-  tree.props.onKeyDown({ key: 'ArrowRight', preventDefault() {} })
-  tree.props.onKeyDown({ key: 'End', preventDefault() {} })
-  tree.props.onKeyDown({ key: 'Home', preventDefault() {} })
-  assert.deepEqual(seen, ['settings', 'settings', 'start'])
+  const buttons = flatten(tree).filter((element) => element.type === 'button')
+  assert.deepEqual(buttons.map((button) => button.props['data-view']), ['start', 'works', 'settings'])
+  assert.deepEqual(buttons.map((button) => button.props['aria-current']), ['page', undefined, undefined])
+  // 名字带计数，徽章本身 aria-hidden：读屏不会只听到一个「3」。
+  assert.equal(buttons[1].props['aria-label'], '作品，3 份')
+  // 入口和它控制的视图区域互相指向：读屏能从导航跳到视图，视图区域也用入口当名字。
+  assert.deepEqual(buttons.map((button) => button.props.id), ['test-start-nav', 'test-works-nav', 'test-settings-nav'])
+  assert.deepEqual(buttons.map((button) => button.props['aria-controls']), ['test-start-view', 'test-works-view', 'test-settings-view'])
+  // 分组标题、分隔线、计数徽章都是装饰，不参与读屏朗读。
+  const hidden = flatten(tree).filter((element) => element.props['aria-hidden'] === 'true')
+  assert.ok(hidden.some((element) => element.props.className === 'mcs-nav-group'), '分组标题要 aria-hidden')
+  assert.ok(hidden.some((element) => element.props.className === 'mcs-nav-sep'), '分隔线要 aria-hidden')
+  assert.ok(hidden.some((element) => element.props.className === 'mcs-nav-count'), '计数徽章要 aria-hidden')
+
+  buttons[1].props.onClick()
+  assert.deepEqual(seen, ['works'])
 })
 
-test('面板：三个 tabpanel 各自带 aria-labelledby，非当前页藏起来', () => {
+test('左侧导航：没有作品时不画计数徽章', () => {
+  const tree = internals.WorkbenchNav({
+    view: 'works',
+    onView: () => {},
+    items: [
+      { id: 'start', label: '开始', icon: 'home', count: 0 },
+      { id: 'works', label: '作品', icon: 'works' },
+      { id: 'settings', label: '设置', icon: 'settings' },
+    ],
+    label: '工作台导航',
+    groupLabel: '创作',
+  })
+  assert.equal(byClass(tree, 'mcs-nav-count'), undefined)
+  assert.deepEqual(
+    flatten(tree).filter((element) => element.type === 'button').map((button) => button.props['aria-label']),
+    ['开始', '作品', '设置'],
+  )
+})
+
+test('品牌只显示「内容工作台」，不再露出包名', () => {
   const fake = fakeContext()
   const tree = renderPanel(fake)
-  const panels = byRole(tree, 'tabpanel')
-  assert.equal(panels.length, 3)
-  assert.deepEqual(panels.map((panel) => panel.props.hidden), [false, true, true])
-  assert.deepEqual(panels.map((panel) => panel.props['aria-labelledby']), ['test-start-tab', 'test-works-tab', 'test-settings-tab'])
+  const brand = byClass(tree, 'mcs-brand')
+  assert.ok(brand !== undefined, '应有品牌行')
+  assert.deepEqual(texts(brand), [internals.COPY.sidebar.zh], '品牌里只有工作台名称（图标不算文本）')
+  // 包名只用于 slot / 路由 / 存储键，不能出现在界面上。
+  assert.ok(!texts(tree).includes('dsh-multichannel-story'), '界面不该出现包名')
+})
+
+test('左侧导航：只有一个入口时不画分隔线', () => {
+  const tree = internals.WorkbenchNav({
+    baseId: 'test',
+    view: 'start',
+    onView: () => {},
+    items: [{ id: 'start', label: '开始', icon: 'home' }],
+    label: '工作台导航',
+    groupLabel: '创作',
+  })
+  assert.equal(byClass(tree, 'mcs-nav-sep'), undefined, '单入口不需要「设置压到底部」的分隔线')
+  assert.deepEqual(flatten(tree).filter((element) => element.type === 'button').length, 1)
+})
+
+test('面板：三个视图都挂载、非当前的 hidden；导航标出当前页并指向视图区域', () => {
+  const fake = fakeContext()
+  const tree = renderPanel(fake)
+  const current = flatten(tree).filter((element) => element.type === 'button' && element.props['aria-current'] === 'page')
+  assert.deepEqual(current.map((button) => button.props['data-view']), ['start'])
+
+  const views = flatten(tree).filter((element) => typeof element.props.id === 'string' && element.props.id.endsWith('-view'))
+  assert.deepEqual(views.map((view) => view.props.id), ['test-start-view', 'test-works-view', 'test-settings-view'])
+  // 三个视图都留在树里（设置页未保存的草稿、原生选择器的降级状态不会因为切走而丢），只 hidden 掉非当前的。
+  // 假 React 不模拟子组件自己的 useState，所以这里断言「卸载/隐藏」这个机制；
+  // 「输入框里的草稿切走再回来还在」是在真实宿主里手工验证的。
+  assert.deepEqual(views.map((view) => view.props.hidden), [false, true, true])
+  // 视图区域用对应导航入口当名字，且都是 region。
+  assert.deepEqual(views.map((view) => view.props['aria-labelledby']), ['test-start-nav', 'test-works-nav', 'test-settings-nav'])
+  assert.ok(views.every((view) => view.props.role === 'region'))
+  assert.ok(byClass(tree, 'mcs-cta') !== undefined, '开始页在树里')
+  assert.ok(byClass(tree, 'mcs-switch') !== undefined, '设置页也在树里（只是 hidden）')
 })
 
 test('主按钮写入草稿：追加而不是覆盖已有草稿', () => {
@@ -912,7 +987,7 @@ test('主区面板关掉入口：写偏好并回到会话面板', () => {
   internals.writePreference(true)
   const fake = fakeContext()
   const mounted = mountPanel(fake, { host: 'main' })
-  byRole(mounted.tree, 'tab')[2].props.onClick()
+  navTo(mounted.tree, 'settings').props.onClick()
   const toggle = byRole(mounted.tree, 'switch')[0]
   assert.ok(toggle !== undefined, '设置页应有开关')
   toggle.props.onClick()
@@ -926,7 +1001,7 @@ test('侧栏标签页里关掉入口：只写偏好，不把主区切走', () =>
   internals.writePreference(true)
   const fake = fakeContext()
   const mounted = mountPanel(fake, { host: 'tab', id: 'tab' })
-  byRole(mounted.tree, 'tab')[2].props.onClick()
+  navTo(mounted.tree, 'settings').props.onClick()
   byRole(mounted.tree, 'switch')[0].props.onClick()
   assert.equal(mounted.store.get(), false)
   assert.equal(internals.readPreference(), false)
@@ -973,20 +1048,6 @@ test('偏好为隐藏时只跳过侧栏入口', () => {
 })
 
 // ---------------------------------------------------------------- 焦点 / 状态 / 双实例
-
-test('页签方向键把焦点移到目标页签', () => {
-  const focused = []
-  const items = [
-    { id: 'start', label: '开始' },
-    { id: 'settings', label: '设置' },
-  ]
-  const tree = internals.Tabs({ view: 'start', onView: () => {}, items, label: '视图', baseId: 'test' })
-  byRole(tree, 'tab').forEach((tab, index) => {
-    tab.props.ref({ focus: () => focused.push(index) })
-  })
-  tree.props.onKeyDown({ key: 'ArrowRight', preventDefault() {} })
-  assert.deepEqual(focused, [1], '方向键后焦点应落在新页签上')
-})
 
 test('预设方向键把焦点移到目标单选行', () => {
   const { ctx } = fakeContext()
@@ -1121,13 +1182,21 @@ test('client.js 只用主题 token，不写死颜色', () => {
   assert.deepEqual(literals, [], `不应出现字面色值：${literals.join(', ')}`)
 })
 
-test('桌面窗口 chrome 安全区：主区面板用 --dsh-frame-* 留出顶部/左侧空间', () => {
+test('桌面窗口 chrome 安全区：主区面板只补顶部，不按 leading 缩进导航列', () => {
   const source = readFileSync(CLIENT_FILE, 'utf8')
   // macOS 的红绿灯/隐藏标题栏不占布局，入口型页面必须自己补顶部留白，
-  // 否则品牌行与页签会压在 chrome 下面（DESIGN.md §2.3 / §4.3）。
-  assert.ok(source.includes("html[data-platform=\"darwin\"] .mcs-host-main .mcs-topbar"), 'darwin 下主区面板要补顶部安全区')
+  // 否则品牌行与导航会压在 chrome 下面（DESIGN.md §2.3 / §4.3）。
+  assert.ok(source.includes('html[data-platform="darwin"] .mcs-host-main .mcs-rail'), 'darwin 下左侧导航要补顶部安全区')
+  assert.ok(source.includes('html[data-platform="darwin"] .mcs-host-main .mcs-main'), '内容区也要补顶部安全区')
+  assert.ok(source.includes('html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-rail'), '收成顶部横排时留白只给导航这一行')
   assert.ok(source.includes('var(--dsh-frame-top-clearance, 0px)'), '应使用框架发布的顶部 clearance 变量（带兜底）')
-  assert.ok(source.includes('var(--dsh-frame-leading-clearance, 0px)'), '左上角控制区要避让 leading clearance')
+  // 回归：不要把 leading clearance 当任何 CSS 属性值（内边距、外边距、padding 简写都算）。
+  // 那个变量是顶部 chrome 的横向占用宽度（收起侧栏时约 160px），压在 208px 的导航列上
+  // 会把内容挤成一条竖排文字（桌面端收起侧栏时的真实回归）。只允许在注释里提到它。
+  assert.ok(
+    !/[-a-z]+:\s*[^;{}]*var\(--dsh-frame-leading-clearance/u.test(source),
+    'CSS 里不能把 --dsh-frame-leading-clearance 用作属性值',
+  )
   // Windows 的 frame 已经用 padding 让出标题栏高度，再补一次会多一截空白：只对 darwin 生效。
   assert.ok(!/html\[data-windows-titlebar\][^{]*\{[^}]*frame-top-clearance/u.test(source), 'Windows 不应重复补顶部留白')
 
@@ -1136,6 +1205,28 @@ test('桌面窗口 chrome 安全区：主区面板用 --dsh-frame-* 留出顶部
     .find((element) => typeof element.props.className === 'string' && element.props.className.startsWith('mcs-root'))
   assert.ok(rootOf('main').props.className.includes('mcs-host-main'), '主区面板要带 mcs-host-main')
   assert.ok(rootOf('tab').props.className.includes('mcs-host-tab'), '侧栏标签页不能被当成主区（不该补窗口留白）')
+})
+
+test('导航形态：断点来自 COMPACT_WIDTH，侧栏标签页永远横排', () => {
+  const compact = internals.isCompactLayout
+  assert.equal(compact({ host: 'main', width: internals.COMPACT_WIDTH - 1 }), true)
+  assert.equal(compact({ host: 'main', width: internals.COMPACT_WIDTH }), false, '正好到断点仍是左侧导航')
+  assert.equal(compact({ host: 'main', width: 1000 }), false)
+  assert.equal(compact({ host: 'tab', width: 1000 }), true, '右侧栏标签页本身就是窄栏')
+  // 还没量到宽度时先按展开渲染，等 ResizeObserver 回调再纠正。
+  assert.equal(compact({ host: 'main', width: 0 }), false)
+  assert.equal(compact({ host: 'main', width: Number.NaN }), false)
+  assert.equal(compact(), false)
+})
+
+test('窄面板收成顶部横排：侧栏标签页实例带 mcs-compact，主区实例默认展开', () => {
+  const fake = fakeContext()
+  const rootOf = (host) => flatten(internals.makePanel({ ctx: fake.ctx, store: internals.createStore(true), i18n: internals.createI18n(fake.ctx), host })())
+    .find((element) => typeof element.props.className === 'string' && element.props.className.startsWith('mcs-root'))
+  // 侧栏标签页本身就是窄栏，一开始就横排；主区实例等量到宽度再决定（真实浏览器里由 ResizeObserver 触发）。
+  assert.ok(rootOf('tab').props.className.includes('mcs-compact'), '侧栏标签页应直接横排')
+  assert.ok(!rootOf('main').props.className.includes('mcs-compact'), '主区面板默认是左侧导航')
+  assert.ok(internals.COMPACT_WIDTH > 0, '断点要导出，方便文档和测试引用')
 })
 
 test('空闲状态节点不画装饰圆点（:empty 的伪元素也要隐藏）', () => {
@@ -1555,11 +1646,11 @@ test('目录选择：宿主没提供 uiWorkspace.pickDirectory 时不画按钮',
 
 test('目录选择：面板从 ctx.uiWorkspace 取选择器，服务缺失时设置页不画按钮', () => {
   const withPicker = mountPanel(fakeContext({ pickDirectory: async () => '/tmp/picked' }))
-  byRole(withPicker.tree, 'tab')[2].props.onClick()
+  navTo(withPicker.tree, 'settings').props.onClick()
   assert.ok(byClass(withPicker.tree, 'mcs-ghost mcs-ghost-inline') !== undefined, '宿主提供服务时要接上按钮')
 
   const withoutPicker = mountPanel(fakeContext())
-  byRole(withoutPicker.tree, 'tab')[2].props.onClick()
+  navTo(withoutPicker.tree, 'settings').props.onClick()
   assert.equal(byClass(withoutPicker.tree, 'mcs-ghost mcs-ghost-inline'), undefined)
 })
 
@@ -1635,7 +1726,7 @@ test('在文件夹中打开：探测宿主文件管理器；失败不假装成�
   assert.equal(await internals.revealFolder('explorer', '', fakeFetch), false)
 })
 
-test('面板：切到作品页签会渲染作品页并给出空状态', async () => {
+test('面板：从左侧导航切到作品页会渲染作品页并给出空状态', async () => {
   globalThis.fetch = async (url) => (String(url).endsWith('/api/works')
     ? {
       ok: true,
@@ -1647,11 +1738,18 @@ test('面板：切到作品页签会渲染作品页并给出空状态', async ()
     const fake = fakeContext()
     const mounted = mountPanel(fake)
     await settle()
-    byRole(mounted.tree, 'tab')[1].props.onClick()
+    navTo(mounted.tree, 'works').props.onClick()
     await settle()
     assert.ok(byClass(mounted.tree, 'mcs-works-top') !== undefined, '作品页应真的渲染出来')
     assert.ok(texts(mounted.tree).includes(internals.COPY.worksEmptyTitle.zh))
-    assert.deepEqual(byRole(mounted.tree, 'tabpanel').map((panel) => panel.props.hidden), [true, false, true])
+    // 切过去之后导航跟着标出当前页，开始页/设置页只是 hidden，仍挂在树上。
+    const currents = flatten(mounted.tree)
+      .filter((element) => element.type === 'button' && element.props['aria-current'] === 'page')
+      .map((button) => button.props['data-view'])
+    assert.deepEqual(currents, ['works'])
+    const views = flatten(mounted.tree).filter((element) => typeof element.props.id === 'string' && element.props.id.endsWith('-view'))
+    assert.deepEqual(views.map((view) => view.props.hidden), [true, false, true])
+    assert.ok(byClass(mounted.tree, 'mcs-cta') !== undefined, '开始页应该还在（hidden），切回来草稿/状态不丢')
   } finally {
     delete globalThis.fetch
   }

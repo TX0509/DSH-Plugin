@@ -1,0 +1,458 @@
+--- a/skills/guizang-page-skill/assets/gz-magazine.css
++++ b/skills/guizang-page-skill/assets/gz-magazine.css
+@@ -222,7 +222,111 @@
+   --accent-on-text:#0e0d0c;
+   --accent-on-text-rgb:14,13,12;
+   color-scheme:dark;
++}
++[data-theme="wisteria-ink"]{
++  --paper:#eeeef0;
++  --paper-2:#e0e1e7;
++  --ink:#18182b;
++  --muted:#636478;
++  --accent:#6667ab;
++  --accent-soft:#c9cbe6;
++  --accent-on:#eeeef0;
++  --accent-ink:#5c5da0;
++  --accent-display:#6667ab;
++  --accent-ink-inverse:#aaadf7;
++  --text-primary:#18182b;
++  --text-body:#38394b;
++  --text-secondary:#4c4c5d;
++  --text-helper:#636478;
++  --line-strong:#858591;
++  --line:#b9b9c1;
++  --line-subtle:#d1d1d6;
++  --ink-rgb:24,24,43;
++  --paper-rgb:238,238,240;
++  --accent-rgb:102,103,171;
++  --accent-on-rgb:238,238,240;
++  --accent-on-text:#ffffff;
++  --accent-on-text-rgb:255,255,255;
++  color-scheme:light;
++}
++[data-theme="press-claret"]{
++  --paper:#f1edee;
++  --paper-2:#e7dfe0;
++  --ink:#300c14;
++  --muted:#7d5c60;
++  --accent:#883144;
++  --accent-soft:#e8c3c7;
++  --accent-on:#f1edee;
++  --accent-ink:#883144;
++  --accent-display:#883144;
++  --accent-ink-inverse:#fa97a7;
++  --text-primary:#300c14;
++  --text-body:#513035;
++  --text-secondary:#634449;
++  --text-helper:#7d5c60;
++  --line-strong:#977f83;
++  --line:#c4b6b8;
++  --line-subtle:#d8cfd0;
++  --ink-rgb:48,12,20;
++  --paper-rgb:241,237,238;
++  --accent-rgb:136,49,68;
++  --accent-on-rgb:241,237,238;
++  --accent-on-text:#f1edee;
++  --accent-on-text-rgb:241,237,238;
++  color-scheme:light;
++}
++[data-theme="celadon-ink"]{
++  --paper:#ecefef;
++  --paper-2:#dbe3e5;
++  --ink:#001f24;
++  --muted:#4f6c71;
++  --accent:#008a9c;
++  --accent-soft:#b4d5db;
++  --accent-on:#ecefef;
++  --accent-ink:#006f7d;
++  --accent-display:#008a9c;
++  --accent-ink-inverse:#58c3d5;
++  --text-primary:#001f24;
++  --text-body:#263f44;
++  --text-secondary:#3c5356;
++  --text-helper:#4f6c71;
++  --line-strong:#7a8a8c;
++  --line:#b3bcbe;
++  --line-subtle:#ccd3d4;
++  --ink-rgb:0,31,36;
++  --paper-rgb:236,239,239;
++  --accent-rgb:0,138,156;
++  --accent-on-rgb:236,239,239;
++  --accent-on-text:#001f24;
++  --accent-on-text-rgb:0,31,36;
++  color-scheme:light;
+ }
++[data-theme="olive-grove"]{
++  --paper:#eeefed;
++  --paper-2:#e0e2dc;
++  --ink:#151e04;
++  --muted:#606b51;
++  --accent:#68872f;
++  --accent-soft:#c7d3b6;
++  --accent-on:#eeefed;
++  --accent-ink:#4f6c0b;
++  --accent-display:#68872f;
++  --accent-ink-inverse:#9dbf68;
++  --text-primary:#151e04;
++  --text-body:#363e28;
++  --text-secondary:#49523d;
++  --text-helper:#606b51;
++  --line-strong:#83897b;
++  --line:#b8bcb3;
++  --line-subtle:#d0d3cd;
++  --ink-rgb:21,30,4;
++  --paper-rgb:238,239,237;
++  --accent-rgb:104,135,47;
++  --accent-on-rgb:238,239,237;
++  --accent-on-text:#151e04;
++  --accent-on-text-rgb:21,30,4;
++  color-scheme:light;
++}
+ 
+ :root{
+   --fs-display:2.7rem;
+--- a/skills/guizang-page-skill/assets/gz-swiss.css
++++ b/skills/guizang-page-skill/assets/gz-swiss.css
+@@ -199,11 +199,77 @@
+   --ink-rgb:10,10,10;
+   --paper-rgb:250,250,248;
+   --accent-rgb:255,107,53;
++  --accent-on-rgb:255,255,255;
++  --accent-on-text:#0a0a0a;
++  --accent-on-text-rgb:10,10,10;
++  color-scheme:light;
++}
++[data-theme="rose"]{
++  --paper:#fafaf8;
++  --paper-2:#f0f0ee;
++  --ink:#0a0a0a;
++  --muted:#737373;
++  --grey-1:#f0f0ee;
++  --grey-2:#d4d4d2;
++  --grey-3:#737373;
++  --accent:#e64980;
++  --accent-on:#ffffff;
++  --accent-ink:#c92b69;
++  --accent-bright:#ffa6bd;
++  --accent-deep:#b10155;
++  --accent-display:#e64980;
++  --accent-ink-inverse:#ffa6bd;
++  --accent-soft:#fbe3e6;
++  --text-primary:#0a0a0a;
++  --text-body:#252524;
++  --text-secondary:#525252;
++  --text-helper:#737373;
++  --text-placeholder:#a3a3a3;
++  --text-on-color:#ffffff;
++  --line-strong:#a3a3a3;
++  --line:#d4d4d2;
++  --line-subtle:#e0e0e0;
++  --ink-rgb:10,10,10;
++  --paper-rgb:250,250,248;
++  --accent-rgb:230,73,128;
+   --accent-on-rgb:255,255,255;
+   --accent-on-text:#0a0a0a;
+   --accent-on-text-rgb:10,10,10;
+   color-scheme:light;
+ }
++[data-theme="violet"]{
++  --paper:#fafaf8;
++  --paper-2:#f0f0ee;
++  --ink:#0a0a0a;
++  --muted:#737373;
++  --grey-1:#f0f0ee;
++  --grey-2:#d4d4d2;
++  --grey-3:#737373;
++  --accent:#7950f2;
++  --accent-on:#ffffff;
++  --accent-ink:#764dee;
++  --accent-bright:#ab9eff;
++  --accent-deep:#5310be;
++  --accent-display:#7950f2;
++  --accent-ink-inverse:#b3a8ff;
++  --accent-soft:#e5e4fa;
++  --text-primary:#0a0a0a;
++  --text-body:#252524;
++  --text-secondary:#525252;
++  --text-helper:#737373;
++  --text-placeholder:#a3a3a3;
++  --text-on-color:#ffffff;
++  --line-strong:#a3a3a3;
++  --line:#d4d4d2;
++  --line-subtle:#e0e0e0;
++  --ink-rgb:10,10,10;
++  --paper-rgb:250,250,248;
++  --accent-rgb:121,80,242;
++  --accent-on-rgb:255,255,255;
++  --accent-on-text:#ffffff;
++  --accent-on-text-rgb:255,255,255;
++  color-scheme:light;
++}
+ 
+ :root{
+   --fs-display:3.4rem;
+--- a/skills/guizang-page-skill/assets/themes.json
++++ b/skills/guizang-page-skill/assets/themes.json
+@@ -64,6 +64,42 @@
+         "paper": "#0e0d0c",
+         "ink": "#ece2cf",
+         "accent": "#d4a04a"
++      },
++      {
++        "id": "wisteria-ink",
++        "name": "藤紫",
++        "en": "Wisteria",
++        "scheme": "light",
++        "paper": "#eeeef0",
++        "ink": "#18182b",
++        "accent": "#6667ab"
++      },
++      {
++        "id": "press-claret",
++        "name": "报墨红",
++        "en": "Press Claret",
++        "scheme": "light",
++        "paper": "#f1edee",
++        "ink": "#300c14",
++        "accent": "#883144"
++      },
++      {
++        "id": "celadon-ink",
++        "name": "天青",
++        "en": "Celadon",
++        "scheme": "light",
++        "paper": "#ecefef",
++        "ink": "#001f24",
++        "accent": "#008a9c"
++      },
++      {
++        "id": "olive-grove",
++        "name": "橄榄",
++        "en": "Olive",
++        "scheme": "light",
++        "paper": "#eeefed",
++        "ink": "#151e04",
++        "accent": "#68872f"
+       }
+     ],
+     "fontVars": [
+@@ -134,6 +170,24 @@
+         "paper": "#fafaf8",
+         "ink": "#0a0a0a",
+         "accent": "#FF6B35"
++      },
++      {
++        "id": "rose",
++        "name": "玫瑰",
++        "en": "Rose",
++        "scheme": "light",
++        "paper": "#fafaf8",
++        "ink": "#0a0a0a",
++        "accent": "#e64980"
++      },
++      {
++        "id": "violet",
++        "name": "紫罗兰",
++        "en": "Violet",
++        "scheme": "light",
++        "paper": "#fafaf8",
++        "ink": "#0a0a0a",
++        "accent": "#7950f2"
+       }
+     ],
+     "fontVars": [
+--- a/skills/guizang-social-card-skill/assets/template-editorial-card.html
++++ b/skills/guizang-social-card-skill/assets/template-editorial-card.html
+@@ -251,7 +251,111 @@
+   --accent-on-text:#0e0d0c;
+   --accent-on-text-rgb:14,13,12;
+   color-scheme:dark;
++}
++[data-theme="wisteria-ink"]{
++  --paper:#eeeef0;
++  --paper-2:#e0e1e7;
++  --ink:#18182b;
++  --muted:#636478;
++  --accent:#6667ab;
++  --accent-soft:#c9cbe6;
++  --accent-on:#eeeef0;
++  --accent-ink:#5c5da0;
++  --accent-display:#6667ab;
++  --accent-ink-inverse:#aaadf7;
++  --text-primary:#18182b;
++  --text-body:#38394b;
++  --text-secondary:#4c4c5d;
++  --text-helper:#636478;
++  --line-strong:#858591;
++  --line:#b9b9c1;
++  --line-subtle:#d1d1d6;
++  --ink-rgb:24,24,43;
++  --paper-rgb:238,238,240;
++  --accent-rgb:102,103,171;
++  --accent-on-rgb:238,238,240;
++  --accent-on-text:#ffffff;
++  --accent-on-text-rgb:255,255,255;
++  color-scheme:light;
++}
++[data-theme="press-claret"]{
++  --paper:#f1edee;
++  --paper-2:#e7dfe0;
++  --ink:#300c14;
++  --muted:#7d5c60;
++  --accent:#883144;
++  --accent-soft:#e8c3c7;
++  --accent-on:#f1edee;
++  --accent-ink:#883144;
++  --accent-display:#883144;
++  --accent-ink-inverse:#fa97a7;
++  --text-primary:#300c14;
++  --text-body:#513035;
++  --text-secondary:#634449;
++  --text-helper:#7d5c60;
++  --line-strong:#977f83;
++  --line:#c4b6b8;
++  --line-subtle:#d8cfd0;
++  --ink-rgb:48,12,20;
++  --paper-rgb:241,237,238;
++  --accent-rgb:136,49,68;
++  --accent-on-rgb:241,237,238;
++  --accent-on-text:#f1edee;
++  --accent-on-text-rgb:241,237,238;
++  color-scheme:light;
++}
++[data-theme="celadon-ink"]{
++  --paper:#ecefef;
++  --paper-2:#dbe3e5;
++  --ink:#001f24;
++  --muted:#4f6c71;
++  --accent:#008a9c;
++  --accent-soft:#b4d5db;
++  --accent-on:#ecefef;
++  --accent-ink:#006f7d;
++  --accent-display:#008a9c;
++  --accent-ink-inverse:#58c3d5;
++  --text-primary:#001f24;
++  --text-body:#263f44;
++  --text-secondary:#3c5356;
++  --text-helper:#4f6c71;
++  --line-strong:#7a8a8c;
++  --line:#b3bcbe;
++  --line-subtle:#ccd3d4;
++  --ink-rgb:0,31,36;
++  --paper-rgb:236,239,239;
++  --accent-rgb:0,138,156;
++  --accent-on-rgb:236,239,239;
++  --accent-on-text:#001f24;
++  --accent-on-text-rgb:0,31,36;
++  color-scheme:light;
+ }
++[data-theme="olive-grove"]{
++  --paper:#eeefed;
++  --paper-2:#e0e2dc;
++  --ink:#151e04;
++  --muted:#606b51;
++  --accent:#68872f;
++  --accent-soft:#c7d3b6;
++  --accent-on:#eeefed;
++  --accent-ink:#4f6c0b;
++  --accent-display:#68872f;
++  --accent-ink-inverse:#9dbf68;
++  --text-primary:#151e04;
++  --text-body:#363e28;
++  --text-secondary:#49523d;
++  --text-helper:#606b51;
++  --line-strong:#83897b;
++  --line:#b8bcb3;
++  --line-subtle:#d0d3cd;
++  --ink-rgb:21,30,4;
++  --paper-rgb:238,239,237;
++  --accent-rgb:104,135,47;
++  --accent-on-rgb:238,239,237;
++  --accent-on-text:#151e04;
++  --accent-on-text-rgb:21,30,4;
++  color-scheme:light;
++}
+ 
+ :root{
+   --fs-display:124px;
+--- a/skills/guizang-social-card-skill/assets/template-swiss-card.html
++++ b/skills/guizang-social-card-skill/assets/template-swiss-card.html
+@@ -229,11 +229,77 @@
+   --ink-rgb:10,10,10;
+   --paper-rgb:250,250,248;
+   --accent-rgb:255,107,53;
++  --accent-on-rgb:255,255,255;
++  --accent-on-text:#0a0a0a;
++  --accent-on-text-rgb:10,10,10;
++  color-scheme:light;
++}
++[data-theme="rose"],[data-accent="rose"]{
++  --paper:#fafaf8;
++  --paper-2:#f0f0ee;
++  --ink:#0a0a0a;
++  --muted:#737373;
++  --grey-1:#f0f0ee;
++  --grey-2:#d4d4d2;
++  --grey-3:#737373;
++  --accent:#e64980;
++  --accent-on:#ffffff;
++  --accent-ink:#c92b69;
++  --accent-bright:#ffa6bd;
++  --accent-deep:#b10155;
++  --accent-display:#e64980;
++  --accent-ink-inverse:#ffa6bd;
++  --accent-soft:#fbe3e6;
++  --text-primary:#0a0a0a;
++  --text-body:#252524;
++  --text-secondary:#525252;
++  --text-helper:#737373;
++  --text-placeholder:#a3a3a3;
++  --text-on-color:#ffffff;
++  --line-strong:#a3a3a3;
++  --line:#d4d4d2;
++  --line-subtle:#e0e0e0;
++  --ink-rgb:10,10,10;
++  --paper-rgb:250,250,248;
++  --accent-rgb:230,73,128;
+   --accent-on-rgb:255,255,255;
+   --accent-on-text:#0a0a0a;
+   --accent-on-text-rgb:10,10,10;
+   color-scheme:light;
+ }
++[data-theme="violet"],[data-accent="violet"]{
++  --paper:#fafaf8;
++  --paper-2:#f0f0ee;
++  --ink:#0a0a0a;
++  --muted:#737373;
++  --grey-1:#f0f0ee;
++  --grey-2:#d4d4d2;
++  --grey-3:#737373;
++  --accent:#7950f2;
++  --accent-on:#ffffff;
++  --accent-ink:#764dee;
++  --accent-bright:#ab9eff;
++  --accent-deep:#5310be;
++  --accent-display:#7950f2;
++  --accent-ink-inverse:#b3a8ff;
++  --accent-soft:#e5e4fa;
++  --text-primary:#0a0a0a;
++  --text-body:#252524;
++  --text-secondary:#525252;
++  --text-helper:#737373;
++  --text-placeholder:#a3a3a3;
++  --text-on-color:#ffffff;
++  --line-strong:#a3a3a3;
++  --line:#d4d4d2;
++  --line-subtle:#e0e0e0;
++  --ink-rgb:10,10,10;
++  --paper-rgb:250,250,248;
++  --accent-rgb:121,80,242;
++  --accent-on-rgb:255,255,255;
++  --accent-on-text:#ffffff;
++  --accent-on-text-rgb:255,255,255;
++  color-scheme:light;
++}
+ 
+ :root{
+   --fs-display:168px;

@@ -33,7 +33,7 @@
 
 - **入口**：左侧边栏全局面板区多一个「内容工作台」（工作台图标 + 名称，排在 歸藏设计 之后）。
 - **工作台**（主区域）：**功能入口在左、内容在右**。左侧一列依次是品牌（工作台图标 + 「内容工作台」）、分组标题「创作」（开始 / 作品，作品右侧带数量徽章）和底部固定的「设置」；当前页是实心墨色行 + 反相字，用 `aria-current="page"` 标出。
-  - **开始**：标题「开始一条内容」→ **三档产物预设**（网页 + 卡片 + 封面 / 网页 + 卡片 + 封面 + 视频 / 只要网页长文，各带「默认 / 含视频 / 单页」标签、差异说明，以及右端一张 112×72 的装饰线稿：长文页 + 图文卡片 + 封面 / 竖屏成片 + 旁白波形 + 时间轴 / 单页长文，各自构图）→ **风格与配色**（不预设：默认停在「自动」，由技能先给建议；点「杂志风 / 瑞士风」才展开该风格的配色色卡，套数以「歸藏设计」插件的 `themes.json` 为准，当前杂志风 6 套、瑞士风 4 套，末尾还有一个「自定义」：给一个品牌色，整套由上游收敛）→ 主按钮只写「开始」（做哪一档由上面的单选组表达，按钮里不再重复；读屏名是「开始：<档位> · <风格>」）→ 成功后一行状态提示。页面刻意只留行动：导语、kicker、小节标题、CTA 旁注、右侧「开跑前会检查」与四步流程、以及提示词预览都不再渲染（预设分组的无障碍名仍保留在 `aria-label` 上）；
+  - **开始**：标题「开始一条内容」→ **三档产物预设**（网页 + 卡片 + 封面 / 网页 + 卡片 + 封面 + 视频 / 只要网页长文，各带「默认 / 含视频 / 单页」标签、差异说明，以及右端一张 112×72 的装饰线稿：长文页 + 图文卡片 + 封面 / 竖屏成片 + 旁白波形 + 时间轴 / 单页长文，各自构图）→ **风格与配色**（不预设：默认停在「自动」，由技能先给建议；点「杂志风 / 瑞士风」才展开该风格的配色色卡，套数以「歸藏设计」插件的 `themes.json` 为准，当前杂志风 10 套、瑞士风 6 套（后 4 + 2 套来自 [本地补丁](docs/patches/README.md)），末尾还有一个「自定义」：给一个品牌色，整套由上游收敛）→ 主按钮只写「开始」（做哪一档由上面的单选组表达，按钮里不再重复；读屏名是「开始：<档位> · <风格>」）→ 成功后一行状态提示。页面刻意只留行动：导语、kicker、小节标题、CTA 旁注、右侧「开跑前会检查」与四步流程、以及提示词预览都不再渲染（预设分组的无障碍名仍保留在 `aria-label` 上）；
   - **作品**：我的作品封面卡片网格（点封面开预览、做同款、删除，见下一节「作品放在哪」）；
   - **设置**：按「分组标题 + 卡片」组织，分组标题用 `h2` + 15px（不是开始页那种 30px 页面大标题，后面再加分组时同层级往下排）。两个分组：「入口与偏好」（「在左侧边栏显示入口」开关）与「存放位置」（默认存放目录的输入框 + 「选择目录…」+ 保存 + 恢复默认；默认位置只作为输入框占位符，不再单独占一行）。
 - **风格与配色**：两段单选——风格（自动 / 杂志风 / 瑞士风，默认自动）与配色（选定风格后的该风格主题 + 末尾的「自定义」），色卡用主题自己的纸色 + 强调色对角切开预览。选择会以 `--style <id> --theme <id>` 的形式跟在产物指令后面写进草稿，技能照做、不再追问风格；停在「自动」时指令会要求技能先给 2–3 组「风格 + 配色」建议再动手。id 与「歸藏设计」插件的 `themes.json` 同一套（`assets/` 里的技能文档也列了同一张表），选一套就等于同时决定网页、卡片 seed、封面与视频 token。选择是纯 UI 偏好，存在浏览器 `localStorage`（`dsh-multichannel-story:style`），坏值或不兼容组合会回落到「自动」。
@@ -133,7 +133,7 @@ node scripts/install.mjs --uninstall  # 卸载
 已验证（可复现）：
 
 - `test/platform.test.mjs` 覆盖 macOS / Windows 的跨平台约定（CRLF 归一化、`.gitattributes`、家目录、无 shell 调用、junction），`test/package.test.mjs` 还会解包校验 `npm pack` 的产物没有漏文件。
-- `node --test` 284 项（283 通过 + 1 跳过，跳过项里含需要 `MCS_REQUIRE_UPSTREAM=1` 的真实上游比对）。其中 `test/works.test.mjs`（25 项）覆盖默认位置、`~`/引号输入归一化、盘根/家目录与文件拒绝、配置落盘与重启后读回、扫描规则（网页 / 卡片 / 视频、标题、封面、排序、页数、上限与时间戳、点目录与散文件排除）、页面风格/配色的读取与非法值拒绝、存放位置拒绝家目录与家目录上级、删除（移进 `.trash`、重复时间戳不互相覆盖、非法 id / 不存在 / 普通目录 / 指向外部的链接都不动、`.trash` 被预置成符号链接时拒绝移出存放位置）、文件服务的越界与两层符号链接逃逸；`test/plugin.test.mjs`（27 项）覆盖技能正文注入存放位置、`apply` 把宿主准入接到路由、列作品建目录、改位置落盘、坏输入 4xx、跨站 403、错误方法 405、非 JSON 415、请求体超限 413、文件路由与越界 404、HEAD、`Range` 206、HTML/SVG 的 CSP、同源围栏、准入 401/403（含「删除接口被准入拦下时目录一动不动」），以及「客户端前缀 == Host 前缀」的契约；`test/client.test.mjs`（98 项）覆盖作品页空状态 / 封面卡片网格 / 做同款（含品牌主题与读不出主题的回退）/ 删除确认与失败说明 / 没有封面时的实时缩略图、文件类型归类与文件条顺序、预览浮层（iframe sandbox、文件条切换、图片 / 视频 / PDF / 不支持类型与其他文件折叠、全屏时 Esc 的优先级、作品消失后自动关闭）、刷新失败保留列表、`Intl` 日期、存放位置保存 / 错误码 / 宿主无接口时的降级 / 输入框 aria 关联、系统目录选择（选中只填输入框并提示还要保存、取消不动、打开期间禁用保存/恢复默认且输入框只读、非能力类失败可重试、原生能力缺失时收起按钮并提示手输、桌面桥优先于 uiWorkspace）、文件管理器探测与打开、产物目录写进草稿、接口地址与错误翻译、左侧导航（当前页 aria-current、装饰 aria-hidden、数量徽章与读屏名、`aria-controls` 与视图 region 的对应、单入口不画分隔线、断点与 mcs-compact、视图常驻 hidden）、品牌只显示名称不露包名、面板切换。`test/skill-docs.test.mjs`（4 项）覆盖 X / 微博原帖截图的硬触发契约：素材口径要显式同意、选了抓取要补跑 `--images`、抓不到就停、截图只作证据（账号 / 原帖 URL / 截取时间），以及 `setup.md` 的 ego lite 修复路径；`test/cli.test.mjs` 新增 3 项覆盖 `preflight` 的素材链路（默认不查、`--images` 缺 ego-browser 时报缺并给修复路径、只在 `~/.local/bin` 找到 CLI 时提醒不在 PATH）。`node --check index.js client.js works.js`；`node scripts/check-package.cjs .` 全绿（含「`files[]` 覆盖 `index.js` 的本地 import」）。
+- `node --test` 286 项（285 通过 + 1 跳过，跳过项里含需要 `MCS_REQUIRE_UPSTREAM=1` 的真实上游比对）。其中 `test/works.test.mjs`（25 项）覆盖默认位置、`~`/引号输入归一化、盘根/家目录与文件拒绝、配置落盘与重启后读回、扫描规则（网页 / 卡片 / 视频、标题、封面、排序、页数、上限与时间戳、点目录与散文件排除）、页面风格/配色的读取与非法值拒绝、存放位置拒绝家目录与家目录上级、删除（移进 `.trash`、重复时间戳不互相覆盖、非法 id / 不存在 / 普通目录 / 指向外部的链接都不动、`.trash` 被预置成符号链接时拒绝移出存放位置）、文件服务的越界与两层符号链接逃逸；`test/plugin.test.mjs`（27 项）覆盖技能正文注入存放位置、`apply` 把宿主准入接到路由、列作品建目录、改位置落盘、坏输入 4xx、跨站 403、错误方法 405、非 JSON 415、请求体超限 413、文件路由与越界 404、HEAD、`Range` 206、HTML/SVG 的 CSP、同源围栏、准入 401/403（含「删除接口被准入拦下时目录一动不动」），以及「客户端前缀 == Host 前缀」的契约；`test/client.test.mjs`（98 项）覆盖作品页空状态 / 封面卡片网格 / 做同款（含品牌主题与读不出主题的回退）/ 删除确认与失败说明 / 没有封面时的实时缩略图、文件类型归类与文件条顺序、预览浮层（iframe sandbox、文件条切换、图片 / 视频 / PDF / 不支持类型与其他文件折叠、全屏时 Esc 的优先级、作品消失后自动关闭）、刷新失败保留列表、`Intl` 日期、存放位置保存 / 错误码 / 宿主无接口时的降级 / 输入框 aria 关联、系统目录选择（选中只填输入框并提示还要保存、取消不动、打开期间禁用保存/恢复默认且输入框只读、非能力类失败可重试、原生能力缺失时收起按钮并提示手输、桌面桥优先于 uiWorkspace）、文件管理器探测与打开、产物目录写进草稿、接口地址与错误翻译、左侧导航（当前页 aria-current、装饰 aria-hidden、数量徽章与读屏名、`aria-controls` 与视图 region 的对应、单入口不画分隔线、断点与 mcs-compact、视图常驻 hidden）、品牌只显示名称不露包名、面板切换。`test/skill-docs.test.mjs`（4 项）覆盖 X / 微博原帖截图的硬触发契约：素材口径要显式同意、选了抓取要补跑 `--images`、抓不到就停、截图只作证据（账号 / 原帖 URL / 截取时间），以及 `setup.md` 的 ego lite 修复路径；`test/cli.test.mjs` 新增 3 项覆盖 `preflight` 的素材链路（默认不查、`--images` 缺 ego-browser 时报缺并给修复路径、只在 `~/.local/bin` 找到 CLI 时提醒不在 PATH）。`node --check index.js client.js works.js`；`node scripts/check-package.cjs .` 全绿（含「`files[]` 覆盖 `index.js` 的本地 import」）。
 - 作品接口用**真实 HTTP** 冒烟过：以同一份 `createWorksRouter` 起一个临时 `node:http` 服务，`GET /multichannel-story/api/works` 返回默认位置并在磁盘上建好目录，`POST /api/root` 改位置后重读仍是新值，`GET /works/<目录>/<文件>` 拿到正确 content-type 与 `Content-Security-Policy: sandbox …`，`Range: bytes=2-5` 回 206（`content-range`、4 字节 body），`../` 越界返回 404，带跨站 `Origin` 的 POST 返回 403，注入一个返回 401 的准入函数时整条路由（含文件）都被拦下，20 KiB 的请求体回 413 而不是断连。
 - 客户端槽位/服务契约按 rc.5 源码逐条核对；macOS 窗口 chrome 安全区有静态回归断言（补顶部、且**不**按 leading clearance 缩进导航列）与空闲状态圆点断言；写入草稿的指令有"不能是斜杠命令"的回归断言。
 - `sync-assets`：同目录/大小写/符号链接重叠保护，`--manifest-only` 重算清单（10 项测试）。
@@ -143,6 +143,7 @@ node scripts/install.mjs --uninstall  # 卸载
 
 未验证（不要当成已完成）：
 
+- **新增 6 套配色的观感与卡片出图**：这 6 套没有在 GUI 里看过实际效果（同上：拿不到带鉴权的宿主 URL），`mcs cards` 也没有跑一次完整出图；只验证了渲染器接受它们、色卡数正确、seed 模板里有对应块。
 - **自定义配色面板在真实宿主里的观感**：本轮没有在 GUI 里截图——当前 Web 宿主需要 `dsh web` 打印的带鉴权 URL，这里没有该凭据。结构、交互与取值由 `node --test` 断言（9 项：归一化、彩度预告、选择模型、指令、面板结构、输入过程、预设数据完整性、换风格保留品牌色，以及「同一个类不许定义两次」的样式回归——改前缀时踩过 `.mcs-brand` 撞上侧栏品牌行），但原生 `<input type="color">` 在各平台的取色器样式、430px 窄栏下「取色器 + 十六进制 + 8 个基准色」的换行、亮/暗主题下的可读性都没有目视确认。刷新页面后看一眼即可：开始页 → 选「杂志风」或「瑞士风」→ 配色行末尾应有「自定义」。**`docs/workbench.png` 因此还没有更新**（图里没有这一档），等下一次在真实宿主里看完再一并补。
 
 - Desktop（Electron 外壳）里**重启后的加载**：上一轮用同一份 `client.js` 在 Web profile 的实际宿主里看过，但 Desktop 窗口本身没有重启验证；两边加载的是同一份 bundle，差异只在宿主外壳，仍建议重启 Desktop 后自己确认一遍。
@@ -159,6 +160,7 @@ node scripts/install.mjs --uninstall  # 卸载
 - 选风格 / 色卡会即时更新主按钮读屏名（「开始：<档位> · <风格>」），并把选择存进 `localStorage`；「内容占位」是写进输入框的文本、不是面板里的元素，所以没有单独截图，它和写进草稿的 `--style / --theme` 都由单测断言。没有在真实会话里点「开始」（避免在你的 profile 里留下一批空会话）。
 - 早期几轮还看过：色卡在暗色 / 亮色下都可读（当时用 CDP 模拟 `prefers-color-scheme: light`），430px 窄宽度下色卡换行且无横向溢出。
 - `page` / `cards` 的**完整视觉验收**（本轮用真实 `dsh-guizang-design` 跑通了最小样例：页脚清理、seed 退出码 3、渲染 + 校验 0 fail；但版式、主题、窄屏与图片加载没有逐项看过）。
+- **新增的 6 套配色在真实渲染器上跑通过**：补丁按四步验收——① 打在 `npm pack dsh-guizang-design@0.1.4` 的**原版 tarball** 上，`--dry-run` 5 个文件 0 失败；② 实打后与已装目录 `diff -r` 逐字节一致；③ 用它真实渲染 6 次（`render.mjs --style magazine|swiss --theme <id>`），`<html data-theme>` 正确、输出含对应 `[data-theme]` 块与强调色、无回落警告，色卡数 10 / 6；④ `patch -R` 后与原版 tarball 逐字节一致。补丁是第二版：第一版因备份被覆盖而每类文件只含一个块，打在原版上会失败；现在 `sync-themes --check` 也会核对块是否存在（见上）。卡片侧的 seed 模板只核对了主题块存在，没有跑完整出图。
 - **自定义配色的渲染半边跑通过**：用真实 `dsh-guizang-design` 的 `render.mjs` 渲染最小样例，`--style swiss --brand "#76b900"` 与 `--style magazine --brand "#f03e3e"` 都产出 `data-theme="brand"`、注入一份 `<style data-gz-brand>`、设置面板里多一张「品牌色」色卡，且杂志风会把 `#f03e3e` 收成 `paper #f4ede7 / accent #b75b54`（比基准色明显克制，正是界面上那句提示说的事）。`mcs.mjs` 的 `--brand` 校验与透传也按源码核对过（6 位 hex，非法值直接报错）。
 - OpenMotion 工程端到端（`complete_generation` / 导出 / 成片播放）。
 
@@ -194,12 +196,17 @@ Host 半区的行为是：注册一个只读 skill provider（`list()` 返回缓
 
 ```bash
 node scripts/sync-themes.mjs            # 写入（npm run sync-themes）
-node scripts/sync-themes.mjs --check    # 只比对，有漂移以 1 退出（npm run check-themes）
+node scripts/sync-themes.mjs --check    # 只比对：有漂移、或某主题在上游缺 [data-theme] 块，都以 1 退出（npm run check-themes）
 node scripts/sync-themes.mjs --source <dsh-guizang-design 目录>   # 手动指定上游（也可用 GZ_ROOT）
 ```
 
 `--check` 在**没装**上游时不算漂移：打印跳过原因并以 0 退出，方便挂在没有该插件的 CI 上。
 要把「没装」也当失败，加 `--require-source`。
+
+除了比对元数据，`--check` 还会逐个核对每个主题 id 在上游的 `gz-<风格>.css` 与卡片 seed 里
+**确实有 `[data-theme]` 块**（文件不存在则跳过）：只有 `themes.json` 列了、CSS 没生成的状态会让
+选择器显示一套渲染不出来的配色，所以按失败处理。同步时同样默认拒绝写这种半套状态，
+确实要写加 `--allow-missing-blocks`。
 
 它只改 `mcs:themes` 标记之间的内容，标记外一个字都不动；写文件是「临时文件 + rename」，中途失败不会留下半个 `client.js`：
 
@@ -209,7 +216,7 @@ node scripts/sync-themes.mjs --source <dsh-guizang-design 目录>   # 手动指�
 | `assets/multichannel-story/SKILL.md` | 第一步「风格与配色」的选项清单 |
 | `assets/multichannel-story/references/page.md` | 主题表（含「适合什么内容」）与兜底说明 |
 
-写完后会自动重算 `MANIFEST.json`。`test/sync-themes.test.mjs` 用假上游验证生成器与失败路径，**默认不比对真实上游**——
+写完后会自动重算 `MANIFEST.json`。`test/sync-themes.test.mjs` 用假上游验证生成器、块缺失的拒绝/放行与其它失败路径，**默认不比对真实上游**——
 否则你升级了「歸藏设计」、还没跑同步时 `node --test` 会莫名其妙变红。要强制比对时：
 
 ```bash
@@ -245,6 +252,33 @@ node <dsh-guizang-design>/skills/guizang-page-skill/scripts/gz-theme.mjs brand "
 ```
 
 > **升级注意**：因为不再注入默认主题，直接调用 `mcs page` 且**不带 `--theme`** 时，杂志风现在出的是上游默认（墨水经典），不再是以前的靛蓝瓷。通过工作台或技能跑的流程一直显式带 `--theme`，不受影响；自己写了脚本调用 CLI 的话，把主题显式写上。
+
+### 另外 6 套配色（本地补丁）
+
+上游公开仓库**只有生成物**：`tokens/palettes.json` 与 `scripts/sync-skill.mjs` 都不在里面，
+生成出来的 CSS / `themes.json` / 卡片 seed 又都标着「不要手改」，所以外部没法正规地新增主题。
+按需要补了 4 套杂志风（藤紫 / 报墨红 / 天青 / 橄榄）和 2 套瑞士风（玫瑰 / 紫罗兰），做成可逆补丁：
+
+```bash
+cd ~/.dsh/profiles/desktop/node_modules/dsh-guizang-design
+patch -p1 < <本仓库>/dsh-multichannel-story/docs/patches/guizang-extra-themes.patch
+```
+
+补丁里每个主题块都由上游自己的 `gz-theme.mjs` 生成（同一套受约束推导 + WCAG/APCA 体检），
+没有手写色值；网页 CSS 与卡片 seed 用同一个块。细节、撤销方式与验证记录见
+[docs/patches/README.md](docs/patches/README.md)。
+
+**上游升级会覆盖它**：升级后重新打一次补丁、再跑 `node scripts/sync-themes.mjs`；没打补丁时
+`sync-themes.mjs --check` 会报漂移——这是正确的信号，说明选择器里有上游没有的主题。
+
+`sync-themes.mjs --check` 除了比对元数据，还会逐个核对每个主题 id 在上游的 `gz-<风格>.css` 和
+卡片 seed 里**确实有 `[data-theme]` 块**：只有 `themes.json` 有、CSS 没生成的「半套」状态会让
+`--check` 以 1 退出并点名缺哪个主题（同步时默认也拒绝写，除非加 `--allow-missing-blocks`）。
+这条就是冲着我上一版补丁那个坑加的：第一版每类文件只打进去一块，`themes.json` 却有 6 条，
+打上去以后选择器显示 6 个新色卡、其中 5 个渲染时静默落回墨水经典。
+
+另外要接受两个已知落差：上游各 skill 的文档仍写着「杂志风 6 套、瑞士风 4 套」（打完补丁后这些
+数字过时了），「歸藏设计」自己的 skill 也不会主动推荐这 6 套——它们只给本插件和显式 `--theme` 用。
 
 ## 技能内容
 
@@ -335,6 +369,7 @@ node scripts/install.mjs --uninstall
 - 存放位置默认在**会话工作区之外**（`~/Documents/…`）。Host 自己建目录、扫描、发文件都不受沙箱限制，但**技能运行期由 Agent 写产物**：会话沙箱是 `workspace-write` / `read-only` 时，Agent 可能写不进去。技能正文里已经要求「写不进去就改到当前工作区并说明产物放在哪」，但这条路径没在真实沙箱里跑过。
 - 作品路由沿用宿主 `connection` 的准入（Host/Origin 围栏 + 浏览器认证），没有再自己发明一套鉴权。**只有**宿主没有 `connection` 服务时（极简组合）才退回「只校验同源」——那种组合里本机进程可以读到作品清单与作品目录里的文件，请自行权衡。
 - 技能里的脚本会在用户机器上起 `node` / `python` / `ffmpeg` 子进程，按 DSH 的审批与沙箱策略执行。
+- **6 套扩展配色是本地补丁**，住在「歸藏设计」的已装目录里：升级那个插件会覆盖掉，需要按 [docs/patches/README.md](docs/patches/README.md) 重打并重跑 `sync-themes.mjs`；没打补丁或只打了一半时，`sync-themes.mjs --check` 会以 1 退出并点名缺哪个主题的 CSS 块。上游自己的 skill 文档没列这 6 套（它仍写着「杂志风 6 套、瑞士风 4 套」），所以只有本插件（和显式 `--theme`）会用它们。
 - 自定义配色的「预告」只覆盖两条上游硬门槛（瑞士风彩度 < 0.04 会被拒、杂志风彩度 < 0.02 会当墨色），**没有**复刻上游的整套推导：所以界面上的色卡圆点画的是「基准色」，不是收敛后的成品色；实际产物里的颜色以页面为准，色卡与成品可能有明显差别（杂志风尤其会变灰）。
 - 图标与详情图的实际观感（尤其暗色主题）尚未目视验证，见上文验证状态。
 

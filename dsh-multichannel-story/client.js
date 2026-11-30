@@ -313,6 +313,10 @@ window.__ModuleLoader__.load({
           { id: 'kraft-paper', name: { zh: '牛皮纸', en: 'Kraft Paper' }, paper: '#eedfc7', accent: '#9b5a2e' },
           { id: 'dune', name: { zh: '沙丘', en: 'Dune' }, paper: '#f0e6d2', accent: '#8f7650' },
           { id: 'midnight-ink', name: { zh: '午夜墨', en: 'Midnight Ink' }, paper: '#0e0d0c', accent: '#d4a04a' },
+          { id: 'wisteria-ink', name: { zh: '藤紫', en: 'Wisteria' }, paper: '#eeeef0', accent: '#6667ab' },
+          { id: 'press-claret', name: { zh: '报墨红', en: 'Press Claret' }, paper: '#f1edee', accent: '#883144' },
+          { id: 'celadon-ink', name: { zh: '天青', en: 'Celadon' }, paper: '#ecefef', accent: '#008a9c' },
+          { id: 'olive-grove', name: { zh: '橄榄', en: 'Olive' }, paper: '#eeefed', accent: '#68872f' },
         ],
       },
       {
@@ -325,6 +329,8 @@ window.__ModuleLoader__.load({
           { id: 'lemon', name: { zh: '柠檬黄', en: 'Lemon' }, paper: '#fafaf8', accent: '#FFD500' },
           { id: 'lemon-green', name: { zh: '柠檬绿', en: 'Lemon Green' }, paper: '#fafaf8', accent: '#C5E803' },
           { id: 'safety-orange', name: { zh: '安全橙', en: 'Safety Orange' }, paper: '#fafaf8', accent: '#FF6B35' },
+          { id: 'rose', name: { zh: '玫瑰', en: 'Rose' }, paper: '#fafaf8', accent: '#e64980' },
+          { id: 'violet', name: { zh: '紫罗兰', en: 'Violet' }, paper: '#fafaf8', accent: '#7950f2' },
         ],
       },
     ]
@@ -348,15 +354,17 @@ window.__ModuleLoader__.load({
      * 会和「点下去色卡变成基准色」互相打架（色卡表示的是「给你的颜色」，不是「成品颜色」）。
      * 收敛结果由上游在渲染时现算；哪一档在当前风格下会变灰，交给 brandWarning 提前说。
      */
+    // id 统一带 `brand-` 前缀：主题 id 里有 `rose`、`wisteria-ink`、`celadon-ink`，
+    // 两套 id 空间混在一起，写测试或查表时很容易拿错。
     const BRAND_PRESETS = [
-      { id: 'vermilion', name: { zh: '朱砂', en: 'Vermilion' }, seed: '#f03e3e' },
-      { id: 'rose', name: { zh: '玫瑰', en: 'Rose' }, seed: '#e64980' },
-      { id: 'wisteria', name: { zh: '藤紫', en: 'Wisteria' }, seed: '#7950f2' },
-      { id: 'ultramarine', name: { zh: '群青', en: 'Ultramarine' }, seed: '#4c6ef5' },
-      { id: 'celadon', name: { zh: '天青', en: 'Celadon' }, seed: '#15aabf' },
-      { id: 'pine', name: { zh: '松绿', en: 'Pine' }, seed: '#12b886' },
-      { id: 'lime', name: { zh: '青柠', en: 'Lime' }, seed: '#82c91e' },
-      { id: 'amber', name: { zh: '琥珀', en: 'Amber' }, seed: '#fab005' },
+      { id: 'brand-vermilion', name: { zh: '朱砂', en: 'Vermilion' }, seed: '#f03e3e' },
+      { id: 'brand-rose', name: { zh: '玫瑰', en: 'Rose' }, seed: '#e64980' },
+      { id: 'brand-wisteria', name: { zh: '藤紫', en: 'Wisteria' }, seed: '#7950f2' },
+      { id: 'brand-ultramarine', name: { zh: '群青', en: 'Ultramarine' }, seed: '#4c6ef5' },
+      { id: 'brand-celadon', name: { zh: '天青', en: 'Celadon' }, seed: '#15aabf' },
+      { id: 'brand-pine', name: { zh: '松绿', en: 'Pine' }, seed: '#12b886' },
+      { id: 'brand-lime', name: { zh: '青柠', en: 'Lime' }, seed: '#82c91e' },
+      { id: 'brand-amber', name: { zh: '琥珀', en: 'Amber' }, seed: '#fab005' },
     ]
     // <mcs:brand:end>
 

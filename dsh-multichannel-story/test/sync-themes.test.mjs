@@ -199,6 +199,43 @@ test('没装上游：--check 默认跳过（0），加 --require-source 才算�
   assert.match(required.output, /没有找到已安装的/u)
 })
 
+/** 给假上游补一份页面 CSS：只写指定主题块，用来模拟「元数据有、样式没生成」。 */
+function addPageCss(root, family, ids) {
+  const dir = join(root, 'skills', 'guizang-page-skill', 'assets')
+  const body = ids.map((id) => `[data-theme="${id}"]{\n  --paper:#f1efea;\n}`).join('\n')
+  writeFileSync(join(dir, `gz-${family}.css`), `${body}\n`, 'utf8')
+}
+
+test('上游缺主题块时 --check 以 1 退出，并指名道姓说缺哪个', (t) => {
+  const pkg = makePackage(t)
+  const source = makeSource(t, FIXTURE)
+  // 元数据里有两套杂志配色，CSS 只生成了 ink-classic：正是「色卡有、渲染没有」的半套状态
+  addPageCss(source, 'magazine', ['ink-classic'])
+  const { code, output } = run(['--package', pkg, '--source', source, '--check'])
+  assert.equal(code, 1, output)
+  assert.match(output, /缺这些主题的 \[data-theme\] 块/u)
+  assert.match(output, /magazine\/sea-salt → skills\/guizang-page-skill\/assets\/gz-magazine\.css/u)
+  assert.ok(!output.includes('ink-classic →'), '有块的主题不该被点名')
+  assert.match(output, /docs\/patches\/README\.md/u, '要告诉人去哪里补')
+})
+
+test('上游缺主题块时默认拒绝写入；加 --allow-missing-blocks 才写并提示', (t) => {
+  const pkg = makePackage(t)
+  const source = makeSource(t, FIXTURE)
+  addPageCss(source, 'magazine', ['ink-classic'])
+  const before = read(pkg, 'client.js')
+
+  const refused = run(['--package', pkg, '--source', source])
+  assert.equal(refused.code, 2, refused.output)
+  assert.match(refused.output, /--allow-missing-blocks/u)
+  assert.equal(read(pkg, 'client.js'), before, '拒绝时不能改文件')
+
+  const forced = run(['--package', pkg, '--source', source, '--allow-missing-blocks'])
+  assert.equal(forced.code, 0, forced.output)
+  assert.match(forced.output, /提示：.*缺这些主题的 \[data-theme\] 块/su)
+  assert.ok(read(pkg, 'client.js').includes("id: 'sea-salt'"), '放行后照常同步')
+})
+
 test('多 profile：优先用 desktop，并在摘要里注明来源与版本', (t) => {
   const pkg = makePackage(t)
   const home = mkdtempSync(join(tmpdir(), 'mcs-home-'))

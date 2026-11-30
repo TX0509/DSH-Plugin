@@ -116,8 +116,8 @@ python 脚本（`tts.py`、`scaffold-video.py`）跨平台用：Windows 上写 `
 3. **素材口径**：用户自己有图 / 允许抓公开素材（ego-browser + 图库；选了这项要补跑 `mcs preflight --images`）/ 允许 AI 生成（非必要不生成）。**没得到明确同意不要抓任何社媒原帖**；用户拒绝抓取时，只走「用户提供截图」或「中文译文卡」。
 4. **风格与配色**（不预设，必须让用户选）：两段问，先风格再配色。
    <!-- mcs:themes:begin -->
-   - 杂志风 `magazine`：`ink-classic` 墨水经典 / `indigo-porcelain` 靛蓝瓷 / `forest-ink` 森林墨 / `kraft-paper` 牛皮纸 / `dune` 沙丘 / `midnight-ink` 午夜墨
-   - 瑞士风 `swiss`：`ikb` 克莱因蓝 / `lemon` 柠檬黄 / `lemon-green` 柠檬绿 / `safety-orange` 安全橙
+   - 杂志风 `magazine`：`ink-classic` 墨水经典 / `indigo-porcelain` 靛蓝瓷 / `forest-ink` 森林墨 / `kraft-paper` 牛皮纸 / `dune` 沙丘 / `midnight-ink` 午夜墨 / `wisteria-ink` 藤紫 / `press-claret` 报墨红 / `celadon-ink` 天青 / `olive-grove` 橄榄
+   - 瑞士风 `swiss`：`ikb` 克莱因蓝 / `lemon` 柠檬黄 / `lemon-green` 柠檬绿 / `safety-orange` 安全橙 / `rose` 玫瑰 / `violet` 紫罗兰
    <!-- mcs:themes:end -->
    - 可以随选项附一句适配说明（例如技术/数据长文配靛蓝瓷、发布说明配克莱因蓝），但**不要替用户决定，也不要因为「用户没说」就按某个默认风格开跑**。
    - 用户已在指令里写明风格或配色（`--style swiss --theme ikb`、`--style magazine --brand "#4c6ef5"`、「瑞士风·克莱因蓝」、直接给了品牌色，都算）就照做，不再问这一项；给了品牌色就走 `brand-kit`，别把它当「没定配色」再问一遍。

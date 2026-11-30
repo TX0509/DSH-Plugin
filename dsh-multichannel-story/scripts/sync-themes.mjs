@@ -56,6 +56,15 @@ const THEME_NOTES = {
   'swiss/lemon': '年轻/运动/零售/Y2K',
   'swiss/lemon-green': '生态/健康/Z 世代品牌',
   'swiss/safety-orange': '工业/警示/汽车/发布会重点页',
+  // 以下 6 套来自 docs/patches/guizang-extra-themes.patch（上游色板源不公开，本地补丁）。
+  // 注意：选择器是“生成后提交”的，所以没打补丁的机器照样会显示这 6 套，只是选下去会静默
+  // 落回默认主题——同步时会用下面的 findMissingBlocks 挡住这种半套状态。
+  'magazine/wisteria-ink': '文化评论、品牌美学、设计与艺术观察',
+  'magazine/press-claret': '财经/时评/新闻分析、严肃报道与调研',
+  'magazine/celadon-ink': '科技评测、健康医疗、东方美学',
+  'magazine/olive-grove': '自然/户外/可持续、生活方式与田野笔记',
+  'swiss/rose': '时尚/美妆/女性向品牌、消费新品',
+  'swiss/violet': 'AI/创意工具、青年文化与社区',
 }
 
 const TARGETS = {
@@ -67,6 +76,9 @@ const TARGETS = {
 const BEGIN = 'mcs:themes:begin'
 const END = 'mcs:themes:end'
 
+// 对外输出的路径统一用 `/`：Windows 上 join() 会给反斜杠，测试与文档都按 POSIX 写法匹配。
+const portable = (rel) => rel.replace(/\\/gu, '/')
+
 // ---------------------------------------------------------------- 参数
 
 const argv = process.argv.slice(2)
@@ -74,7 +86,7 @@ const flags = new Set()
 const values = new Map()
 for (let i = 0; i < argv.length; i += 1) {
   const arg = argv[i]
-  if (arg === '--check' || arg === '--require-source' || arg === '--help') {
+  if (arg === '--check' || arg === '--require-source' || arg === '--allow-missing-blocks' || arg === '--help') {
     flags.add(arg)
   } else if (arg === '--source' || arg === '--package') {
     const next = argv[i + 1]
@@ -86,9 +98,10 @@ for (let i = 0; i < argv.length; i += 1) {
   }
 }
 if (flags.has('--help')) {
-  process.stdout.write('用法：node scripts/sync-themes.mjs [--check] [--require-source] [--source <dsh-guizang-design 目录>] [--package <本插件目录>]\n'
-    + '  --check           只比对，不写文件；有漂移以 1 退出\n'
+  process.stdout.write('用法：node scripts/sync-themes.mjs [--check] [--require-source] [--allow-missing-blocks] [--source <dsh-guizang-design 目录>] [--package <本插件目录>]\n'
+    + '  --check           只比对，不写文件；有漂移或主题缺 CSS 块以 1 退出\n'
     + '  --require-source  没找到已安装的上游时按失败退出（默认在 --check 下只提示并跳过）\n'
+    + '  --allow-missing-blocks  上游生成物缺主题块时仍然继续（默认拒绝：那会让选择器显示一套渲染不出来的配色）\n'
     + '  --source          默认取 $GZ_ROOT 或 $DSH_HOME/profiles/{desktop,web,...}/node_modules/dsh-guizang-design\n'
     + '  --package         默认是脚本所在的插件包\n')
   process.exit(0)
@@ -240,6 +253,51 @@ for (const family of families) {
 
 if (catalog.length === 0) fatal('上游没有任何本插件支持的风格（只认 magazine / swiss）')
 
+// ---------------------------------------------------------------- 生成物里的主题块
+
+/**
+ * themes.json 只是元数据：主题真正生效靠生成物里的 `[data-theme="<id>"]` 块。
+ * 上游只加了 colors 却没生成 CSS（或本地补丁只打进去一部分）时，选择器会显示这套配色，
+ * 渲染时却静默落回默认主题——产物和用户选的不是一回事。所以同步前逐个核对块在不在。
+ */
+const PAGE_CSS_DIR = join('skills', 'guizang-page-skill', 'assets')
+const CARD_SEED_DIR = join('skills', 'guizang-social-card-skill', 'assets')
+/** 每种骨架对应的卡片 seed：杂志风 → editorial，瑞士风 → swiss。 */
+const CARD_SEEDS = { magazine: 'template-editorial-card.html', swiss: 'template-swiss-card.html' }
+
+/** 这套主题应该出现在哪些生成物里；文件不存在就跳过（上游改了版式不该让同步直接挂掉）。 */
+function blockFiles(family) {
+  const seed = CARD_SEEDS[family]
+  const rels = [join(PAGE_CSS_DIR, `gz-${family}.css`), ...(seed === undefined ? [] : [join(CARD_SEED_DIR, seed)])]
+  return rels.map((rel) => ({ rel, file: join(sourceDir, rel) })).filter((item) => existsSync(item.file))
+}
+
+/** 返回缺失清单：`{ family, id, rel }`。 */
+function findMissingBlocks() {
+  const cache = new Map()
+  const missing = []
+  for (const style of catalog) {
+    for (const target of blockFiles(style.id)) {
+      if (!cache.has(target.file)) cache.set(target.file, readFileSync(target.file, 'utf8'))
+      for (const theme of style.themes) {
+        if (!cache.get(target.file).includes(`[data-theme="${theme.id}"]`)) {
+          missing.push({ family: style.id, id: theme.id, rel: target.rel })
+        }
+      }
+    }
+  }
+  return missing
+}
+
+const missingBlocks = findMissingBlocks()
+const missingHint = missingBlocks.length === 0 ? '' : [
+  '上游生成物里缺这些主题的 [data-theme] 块（选择器会显示它们，渲染时却会静默落回默认主题）：',
+  ...missingBlocks.map((item) => `  ${item.family}/${item.id} → ${portable(item.rel)}`),
+  '先补齐生成物再同步（本地补丁见 docs/patches/README.md）；确实要带着缺口同步加 --allow-missing-blocks。',
+].join('\n')
+// 写文件前就拦住；--check 留到比对分支里一起报（它会以 1 退出）。
+if (missingHint !== '' && !flags.has('--check') && !flags.has('--allow-missing-blocks')) fatal(missingHint)
+
 // ---------------------------------------------------------------- 生成
 
 /** 与文件本身的书写风格一致：单引号，转义反斜杠与单引号（中文与空格不用转）。 */
@@ -317,8 +375,6 @@ function replaceBlock(source, block, file) {
 }
 
 const outputs = []
-// 对外输出的路径统一用 `/`：Windows 上 join() 会给反斜杠，测试与文档都按 POSIX 写法匹配。
-const portable = (rel) => rel.replace(/\\/gu, '/')
 for (const [key, rel] of Object.entries(TARGETS)) {
   const file = join(packageDir, rel)
   if (!existsSync(file)) fatal(`找不到目标文件 ${file}`)
@@ -336,12 +392,18 @@ for (const [key, rel] of Object.entries(TARGETS)) {
 // ---------------------------------------------------------------- 写 / 比对
 
 for (const warning of warnings) process.stderr.write(`提示：${warning}\n`)
+if (missingHint !== '' && !flags.has('--check')) process.stderr.write(`提示：${missingHint}\n`)
 
 const drift = outputs.filter((output) => output.changed)
 const sourceLabel = [source.label, sourceVersion(sourceDir)].filter((part) => part !== '').join('，')
 const summary = `来源：${sourceDir}（${sourceLabel}）\n  风格：${catalog.map((style) => `${style.name.zh} ${style.themes.length} 套`).join('，')}`
 
 if (flags.has('--check')) {
+  // 主题缺 CSS 块时即使元数据没漂移也算失败：那正是「色卡有、渲染没有」的静默错配。
+  if (missingHint !== '') {
+    process.stdout.write(`${missingHint}\n${summary}\n`)
+    process.exit(1)
+  }
   if (drift.length === 0) {
     process.stdout.write(`已同步，无需改动。\n${summary}\n`)
     process.exit(0)

@@ -9,17 +9,19 @@
  *    `/multichannel-story` in the composer (or asking for 网页 + 小红书 + 公众号 +
  *    抖音) loads it through the shipped skill machinery.
  * 2. Serves the workbench's 作品 page when the composition carries a web server:
- *    the works listing, the configurable 存放位置, and read-only files of the works
- *    inside it (see works.js). Without a web server the panel degrades to a hint and
- *    the skill keeps working.
+ *    the works listing, the configurable 存放位置, read-only files of the works
+ *    inside it, and "delete" (which moves a work folder into `<root>/.trash/`
+ *    instead of destroying it — see works.js). Without a web server the panel
+ *    degrades to a hint and the skill keeps working.
  *
  * Deliberately narrow elsewhere:
  * - no `ctx.tools.register`, no prompt section, no event listener, so the
  *   Agent's tool list, system prompt and turn handling are untouched;
  * - the only HTTP surface is `/multichannel-story/…`, which serves works that live
- *   inside the user's configured 存放位置 and nothing else. Every request first
- *   passes the host's own `connection.requestRejection()` fence (Host/Origin trust
- *   plus browser authentication), then the plugin's same-origin check;
+ *   inside the user's configured 存放位置 and nothing else, and the only write it
+ *   performs is renaming one of those work folders into `.trash/`. Every request
+ *   first passes the host's own `connection.requestRejection()` fence (Host/Origin
+ *   trust plus browser authentication), then the plugin's same-origin check;
  * - the provider is registered with the bundled rank (600), below the user
  *   roots (project 100/200, user 400/500), so an existing hand-installed copy in
  *   `~/.agents/skills/multichannel-story` still wins instead of being shadowed.
@@ -36,7 +38,7 @@ import { createReadStream, readFileSync, statSync } from 'node:fs'
 import { extname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { createWorksStore, resolveWorkFile, scanWorks } from './works.js'
+import { createWorksStore, resolveWorkFile, scanWorks, trashWork } from './works.js'
 
 /** Plugin identity for cordis rows / diagnostics. */
 export const name = 'dsh-multichannel-story'
@@ -376,6 +378,24 @@ export function createWorksRouter({ store, requestRejection }) {
       rest = decodeURIComponent(url.pathname.slice(WORKS_BASE.length)) || '/'
     } catch {
       return notFound(res)
+    }
+
+    if (rest === '/api/works/remove') {
+      if (req.method !== 'POST') return sendJson(res, 405, { error: 'method' })
+      let body
+      try {
+        body = await readJson(req)
+      } catch (error) {
+        const status = typeof error?.status === 'number' ? error.status : 400
+        return sendJson(res, status, { error: String(error?.code ?? error?.message ?? 'bad-json') })
+      }
+      const result = trashWork(store.resolveRoot(), typeof body?.id === 'string' ? body.id : '')
+      if (result.error !== undefined) {
+        const status = result.error === 'bad-id' ? 400 : result.error === 'not-found' ? 404 : 500
+        return sendJson(res, status, { error: result.error })
+      }
+      // 删除成功后直接回一份新的列表：客户端不用再发一次 GET，也不会出现「删了但还挂在列表上」。
+      return sendJson(res, 200, { ...payload(store.info()), removed: body.id, trashed: result.trashed })
     }
 
     if (rest === '/api/works' || rest === '/api/root' || rest === '/api/root/reset') {

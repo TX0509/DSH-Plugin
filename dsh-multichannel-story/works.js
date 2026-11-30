@@ -6,12 +6,14 @@
  *   1. 决定默认存放位置（`~/Documents/DSH/内容工作台`，没有 Documents 时退回 `~/DSH/内容工作台`）；
  *   2. 把一个用户改过的目录安全地存进 `$DSH_HOME/multichannel-story/config.json`；
  *   3. 扫描该目录，把每个项目目录描述成一条作品（标题、类型、封面、可预览入口、文件清单）；
- *   4. 为文件服务解析安全路径（不许跳出作品目录、不许点文件、不许符号链接逃逸）。
+ *   4. 为文件服务解析安全路径（不许跳出作品目录、不许点文件、不许符号链接逃逸）；
+ *   5. 把用户点「删除」的作品目录移进存放位置下的 `.trash/`（可手动找回，不做不可逆删除）。
  *
- * 只读不写作品本身：本模块不会创建、修改或删除用户的产物，唯一会写的是 mkdir 存放位置本身。
+ * 作品文件只读：本模块不会创建、修改或删除用户的产物；会写磁盘的只有三件事——
+ * mkdir 存放位置、写配置文件、把作品目录 rename 进 `.trash`。
  */
 
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, realpathSync, renameSync, statSync, writeFileSync } from 'node:fs'
+import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, realpathSync, renameSync, statSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, normalize, resolve, sep } from 'node:path'
 
@@ -29,6 +31,9 @@ export const MAX_WORKS = 60
 
 /** 每份作品最多列多少个文件（卡片一组就有 9 张，留够余量）。 */
 export const MAX_FILES = 40
+
+/** 「删除」不是真删：作品目录挪进这个隐藏子目录，作品页不再列出，用户能找回。 */
+export const TRASH_DIR_NAME = '.trash'
 
 const IMAGE_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif'])
 const VIDEO_EXTENSIONS = new Set(['.mp4', '.webm', '.mov'])
@@ -98,13 +103,23 @@ export function normalizeRootInput(input) {
 }
 
 /**
- * 存放位置不能是文件系统根、也不能是某个盘的根：那种值既不是「作品存放位置」，
- * 又会把整盘目录名当成作品扫出来。
- * @returns {'ok' | 'is-root' | 'is-file'}
+ * 存放位置不能是文件系统根、某个盘的根、家目录，或家目录的上级（例如 `/Users`）：
+ * 这些值既不是「作品存放位置」，又会让扫描把整片真实目录当成作品；「删除」又会把
+ * 其中的目录改名进 `.trash`。只拒绝盘根不够。
+ * @param {string} path 用户输入解析后的绝对路径
+ * @param {string} [home] 家目录（测试注入；默认当前用户家目录）
+ * @returns {'ok' | 'is-root' | 'is-home' | 'is-file'}
  */
-export function checkRootShape(path) {
+export function checkRootShape(path, home = homedir()) {
   const parsed = normalize(path)
   if (resolve(parsed, '..') === parsed) return 'is-root'
+  // 家目录本身与它的上级都拒绝；家目录里的子目录（如 ~/Documents/DSH/内容工作台）照常可用。
+  // Windows 的盘符/目录名大小写不敏感：比较前折成小写，避免 c:\users\x 绕过 C:\Users\x。
+  const fold = (value) => (process.platform === 'win32' ? value.toLowerCase() : value)
+  const homePath = fold(resolve(home))
+  const parsedHome = fold(parsed)
+  const parsedPrefix = parsedHome.endsWith(sep) ? parsedHome : parsedHome + sep
+  if (parsedHome === homePath || homePath.startsWith(parsedPrefix)) return 'is-home'
   const stats = statOrNull(parsed)
   if (stats !== null && !stats.isDirectory()) return 'is-file'
   return 'ok'
@@ -164,7 +179,7 @@ export function createWorksStore({ dshHome = defaultDshHome(), home = homedir() 
     if (normalized.error !== undefined) {
       throw Object.assign(new Error(normalized.error), { code: normalized.error, status: 400 })
     }
-    const shape = checkRootShape(normalized.path)
+    const shape = checkRootShape(normalized.path, home)
     if (shape !== 'ok') {
       throw Object.assign(new Error(shape), { code: shape, status: 400 })
     }
@@ -218,6 +233,57 @@ function workTitle(directory, name) {
     return title === undefined || title === '' ? name : title
   } catch {
     return name
+  } finally {
+    if (handle !== undefined) {
+      try {
+        closeSync(handle)
+      } catch {
+        // 关不掉也不影响结论
+      }
+    }
+  }
+}
+
+/** 页面头部只需要看 `<html>` 那一个标签，读 8 KiB 足够（页面可能上 MB）。 */
+const PAGE_HEAD_BYTES = 8 * 1024
+const HTML_TAG = /<html\b([^>]*)>/iu
+const HTML_ATTR = /([\w:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gu
+/** 只接受 `magazine` / `indigo-porcelain` 这种 id：值要拼进草稿，不能带引号或路径。 */
+const THEME_ID = /^[a-z0-9][a-z0-9-]{0,39}$/u
+
+function themeToken(value) {
+  const token = typeof value === 'string' ? value.trim().toLowerCase() : ''
+  return THEME_ID.test(token) ? token : null
+}
+
+/**
+ * 从作品入口 HTML 的 `<html>` 上读出风格与配色。
+ * 页面由 guizang-page-skill 渲染，属性形如 `data-family="magazine" data-theme="indigo-porcelain"`；
+ * 老版本写 `data-hf-style`。读不到就返回 null——「做同款」届时只说「沿用这份作品的风格」，
+ * 不编一个主题 id 出来。
+ * @param {string} directory 作品目录
+ * @param {string} entry 入口文件（不是 HTML 时直接返回 null）
+ */
+export function readPageTheme(directory, entry) {
+  const empty = { style: null, theme: null }
+  if (typeof entry !== 'string' || !PAGE_EXTENSIONS.has(extensionOf(entry))) return empty
+  let handle
+  try {
+    handle = openSync(join(directory, entry), 'r')
+    const buffer = Buffer.alloc(PAGE_HEAD_BYTES)
+    const bytes = readSync(handle, buffer, 0, buffer.length, 0)
+    const tag = HTML_TAG.exec(buffer.toString('utf8', 0, bytes))
+    if (tag === null) return empty
+    const attrs = new Map()
+    for (const match of tag[1].matchAll(HTML_ATTR)) {
+      attrs.set(match[1].toLowerCase(), match[2] ?? match[3] ?? match[4] ?? '')
+    }
+    return {
+      style: themeToken(attrs.get('data-family') ?? attrs.get('data-hf-style') ?? attrs.get('data-style')),
+      theme: themeToken(attrs.get('data-theme')),
+    }
+  } catch {
+    return empty
   } finally {
     if (handle !== undefined) {
       try {
@@ -293,12 +359,17 @@ export function describeWork(directory, name) {
   const cover = cardCover === undefined ? image : `cards/output/${cardCover}`
   const kind = video !== null ? 'video' : html !== null ? 'page' : cards.length > 0 || covers.length > 0 ? 'cards' : 'files'
   const entry = html ?? video ?? doc ?? cover ?? files[0].path
+  // 「做同款」要沿用这份作品的风格与配色：页面自己记着（data-family / data-theme），
+  // 从 HTML 头部读，比在作品目录里另存一份元数据更不容易和实际页面不一致。
+  const { style, theme } = readPageTheme(directory, entry)
 
   return {
     id: name,
     name,
     title: workTitle(directory, name),
     kind,
+    style,
+    theme,
     entry,
     cover: cover ?? null,
     files,
@@ -370,4 +441,69 @@ export function resolveWorkFile(root, id, rel) {
   if (!realTarget.startsWith(realWork + sep)) return null
   const stats = statOrNull(realTarget)
   return stats !== null && stats.isFile() ? { file: realTarget, size: stats.size } : null
+}
+
+/**
+ * 「删除」一份作品：把项目目录移进 `<存放位置>/.trash/`，而不是删除文件。
+ * 作品页只扫一层子目录并跳过点目录，所以移进去就看不到了；用户仍能在文件管理器里找回。
+ *
+ * 安全：id 必须是单个合法路径段；真实路径必须在存放位置内（挡住指向外部的符号链接）。
+ * @param {string} root 存放位置
+ * @param {string} id 作品目录名
+ * @param {Date} [now] 时间戳（测试注入）
+ * @returns {{ trashed: string } | { error: 'bad-id' | 'not-found' | 'trash-failed' | 'rename-failed' }}
+ *   `trashed` 是相对存放位置的路径，用 `/` 分隔。
+ */
+export function trashWork(root, id, now = new Date()) {
+  if (!isSafeSegment(id)) return { error: 'bad-id' }
+  const directory = join(root, id)
+  let realRoot
+  let realWork
+  try {
+    realRoot = realpathSync(root)
+    // lstat：目录本身必须是真实目录，不能是指向别处的符号链接（否则会移动链接目标）。
+    realWork = lstatSync(directory).isDirectory() ? realpathSync(directory) : null
+  } catch {
+    return { error: 'not-found' }
+  }
+  if (realWork === null) return { error: 'not-found' }
+  // 作品目录本身必须在存放位置内：root 里放一个指向外部的链接不算一份可删的作品。
+  if (realWork === realRoot || !realWork.startsWith(realRoot + sep)) return { error: 'not-found' }
+  // 只肯删「作品」（有产物、会出现在作品页的目录）；不在列表里的普通目录一律不动。
+  if (describeWork(directory, id) === null) return { error: 'not-found' }
+
+  const trash = join(realRoot, TRASH_DIR_NAME)
+  let existing = null
+  try {
+    existing = lstatSync(trash)
+  } catch {
+    existing = null
+  }
+  // 预置的 `.trash` 符号链接会把作品移到存放位置之外：拒绝链接，只接受真实目录。
+  if (existing !== null && !existing.isDirectory()) return { error: 'trash-failed' }
+  try {
+    mkdirSync(trash, { recursive: true })
+  } catch {
+    return { error: 'trash-failed' }
+  }
+  let realTrash
+  try {
+    realTrash = realpathSync(trash)
+  } catch {
+    return { error: 'trash-failed' }
+  }
+  if (realTrash !== realRoot && !realTrash.startsWith(realRoot + sep)) return { error: 'trash-failed' }
+
+  // 目录名带时间戳：同一份作品删两次（先找回、再删）不会互相覆盖。
+  const stamp = now.toISOString().replace(/[:.]/gu, '-')
+  let target = join(realTrash, `${stamp}-${id}`)
+  for (let suffix = 2; existsSync(target) && suffix < 1000; suffix += 1) {
+    target = join(realTrash, `${stamp}-${id}-${suffix}`)
+  }
+  try {
+    renameSync(realWork, target)
+  } catch {
+    return { error: 'rename-failed' }
+  }
+  return { trashed: target.slice(realRoot.length + 1).split(sep).join('/') }
 }

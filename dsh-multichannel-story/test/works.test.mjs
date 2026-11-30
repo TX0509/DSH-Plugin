@@ -4,7 +4,7 @@
  * 全部在临时目录里跑，不碰真实家目录；时间相关的断言用 utimes 固定 mtime。
  */
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve, sep } from 'node:path'
 import test from 'node:test'
@@ -20,9 +20,11 @@ import {
   defaultWorksRoot,
   describeWork,
   normalizeRootInput,
+  readPageTheme,
   resolveWorkFile,
   scanWorks,
   shortenHome,
+  trashWork,
 } from '../works.js'
 
 /** 建一个用完就删的临时目录。 */
@@ -112,7 +114,7 @@ test('用户输入：去引号、展开 ~、拒绝空值', () => {
   assert.ok(!tilde.path.startsWith('~'), '~ 必须展开')
 })
 
-test('存放位置不能是盘根，也不能是文件', (t) => {
+test('存放位置不能是盘根、家目录或家目录上级，也不能是文件', (t) => {
   const dir = tempDir(t, 'mcs-shape-')
   const file = join(dir, 'note.txt')
   put(file, 'x')
@@ -122,6 +124,13 @@ test('存放位置不能是盘根，也不能是文件', (t) => {
   assert.equal(checkRootShape(resolve(dir, '..')), 'ok')
   // 盘根 / 文件系统根：不允许，否则会把整盘目录名当作品扫
   assert.equal(checkRootShape(resolve('/')), 'is-root')
+
+  // 家目录与家目录上级都会把整片真实目录扫成作品；新「删除」会移动它们，必须拒绝。
+  const home = tempDir(t, 'mcs-home-')
+  assert.equal(checkRootShape(home, home), 'is-home')
+  assert.equal(checkRootShape(dirname(home), home), 'is-home', '家目录的上级也不能当存放位置')
+  const child = join(home, 'Documents', 'DSH', WORKS_DIR_NAME)
+  assert.equal(checkRootShape(child, home), 'ok', '家目录里的子目录照常可用')
 })
 
 // ---------------------------------------------------------------- 配置
@@ -351,4 +360,103 @@ test('文件服务：作品目录本身是链接、指到存放位置外时也�
   // 但即使有人直接拼 URL，文件服务也必须拒绝——这是第二层。
   assert.equal(resolveWorkFile(root, 'linked-work', 'secret.txt'), null)
   assert.equal(resolveWorkFile(root, 'linked-work', 'index.html'), null)
+})
+
+// ---------------------------------------------------------------- 风格 / 配色
+
+test('风格与配色：从入口 HTML 的 <html> 上读 data-family / data-theme', (t) => {
+  const dir = tempDir(t, 'mcs-theme-')
+  put(join(dir, 'page.html'), '<!doctype html><html lang="zh" data-family="magazine" data-theme="indigo-porcelain"><head></head></html>')
+  assert.deepEqual(readPageTheme(dir, 'page.html'), { style: 'magazine', theme: 'indigo-porcelain' })
+})
+
+test('风格与配色：兼容 data-hf-style，非 HTML / 读不到 / 非法值都给 null', (t) => {
+  const dir = tempDir(t, 'mcs-theme-')
+  put(join(dir, 'old.html'), '<html data-hf-style="swiss" data-theme="ikb">')
+  assert.deepEqual(readPageTheme(dir, 'old.html'), { style: 'swiss', theme: 'ikb' })
+  put(join(dir, 'plain.html'), '<html lang="zh">')
+  assert.deepEqual(readPageTheme(dir, 'plain.html'), { style: null, theme: null })
+  put(join(dir, 'evil.html'), '<html data-family="../etc" data-theme="x&quot;y">')
+  assert.deepEqual(readPageTheme(dir, 'evil.html'), { style: null, theme: null }, '值要能拼进草稿，不认识的写法不认')
+  put(join(dir, 'pic.png'), 'png')
+  assert.deepEqual(readPageTheme(dir, 'pic.png'), { style: null, theme: null }, '只有网页才有风格')
+  assert.deepEqual(readPageTheme(dir, 'missing.html'), { style: null, theme: null })
+})
+
+test('扫描：页面作品带上风格与配色，卡片作品没有', (t) => {
+  const root = tempDir(t, 'mcs-root-')
+  put(join(root, '页面', 'index.html'), '<html data-family="swiss" data-theme="lemon">')
+  put(join(root, '卡片', 'cards', 'output', 'xhs-01.png'), 'png')
+  const [cards, page] = scanWorks(root).items
+  assert.equal(page.style, 'swiss')
+  assert.equal(page.theme, 'lemon')
+  assert.equal(cards.style, null)
+  assert.equal(cards.theme, null)
+})
+
+// ---------------------------------------------------------------- 删除（移进 .trash）
+
+test('删除：作品目录移进 .trash，列表不再列出，文件还在', (t) => {
+  const root = tempDir(t, 'mcs-root-')
+  put(join(root, '一条', 'index.html'), '<html></html>')
+  put(join(root, '另一条', 'index.html'), '<html></html>')
+  const result = trashWork(root, '一条', new Date('2026-11-30T08:00:00.000Z'))
+  assert.deepEqual(result, { trashed: '.trash/2026-11-30T08-00-00-000Z-一条' }, '返回相对存放位置的路径，统一用 /')
+  assert.equal(existsSync(join(root, '一条')), false)
+  assert.equal(existsSync(join(root, '.trash', '2026-11-30T08-00-00-000Z-一条', 'index.html')), true, '文件没被删掉')
+  assert.deepEqual(scanWorks(root).items.map((work) => work.id), ['另一条'], '.trash 是点目录，不算作品')
+})
+
+test('删除：同一时间戳重复删除不互相覆盖', (t) => {
+  const root = tempDir(t, 'mcs-root-')
+  put(join(root, '一条', 'index.html'), '<html></html>')
+  const now = new Date('2026-11-30T08:00:00.000Z')
+  trashWork(root, '一条', now)
+  put(join(root, '一条', 'index.html'), '<html></html>')
+  const second = trashWork(root, '一条', now)
+  assert.equal(second.trashed.endsWith('-一条-2'), true, second.trashed)
+})
+
+test('删除：非法 id / 不存在的作品 / 指到外面的链接都不动', (t) => {
+  const root = tempDir(t, 'mcs-root-')
+  put(join(root, '一条', 'index.html'), '<html></html>')
+  assert.deepEqual(trashWork(root, ''), { error: 'bad-id' })
+  assert.deepEqual(trashWork(root, '../outside'), { error: 'bad-id' })
+  assert.deepEqual(trashWork(root, '.hidden'), { error: 'bad-id' })
+  assert.deepEqual(trashWork(root, '不存在'), { error: 'not-found' })
+
+  const outside = tempDir(t, 'mcs-outside-')
+  put(join(outside, 'index.html'), '<html></html>')
+  try {
+    linkDir(outside, join(root, 'linked'))
+  } catch {
+    t.skip('这个平台/权限不允许建符号链接')
+    return
+  }
+  assert.deepEqual(trashWork(root, 'linked'), { error: 'not-found' }, '不能把存放位置外的目录删掉')
+  assert.equal(existsSync(join(outside, 'index.html')), true)
+})
+
+test('删除：普通目录（没有产物、不在作品页）不动，只删作品', (t) => {
+  const root = tempDir(t, 'mcs-root-')
+  put(join(root, '随便一个目录', 'notes.txt'), 'x')
+  assert.deepEqual(trashWork(root, '随便一个目录'), { error: 'not-found' })
+  assert.equal(existsSync(join(root, '随便一个目录', 'notes.txt')), true, '普通目录必须原样保留')
+})
+
+test('删除：存放位置里的 .trash 是符号链接时拒绝，不把作品移出存放位置', (t) => {
+  const root = tempDir(t, 'mcs-root-')
+  const outside = tempDir(t, 'mcs-outside-')
+  put(join(root, '一条', 'index.html'), '<html></html>')
+  const outsideTrash = join(outside, 'trash-target')
+  mkdirSync(outsideTrash, { recursive: true })
+  try {
+    linkDir(outsideTrash, join(root, '.trash'))
+  } catch {
+    t.skip('这个平台/权限不允许建符号链接')
+    return
+  }
+  assert.deepEqual(trashWork(root, '一条'), { error: 'trash-failed' })
+  assert.equal(existsSync(join(root, '一条', 'index.html')), true, '作品还在原处')
+  assert.equal(existsSync(join(outsideTrash, '2026-11-30T08-00-00-000Z-一条')), false, '不能把作品挪到存放位置外')
 })

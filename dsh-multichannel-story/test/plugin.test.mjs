@@ -341,6 +341,61 @@ test('作品路由：列作品，顺手把默认存放位置建好', async (t) =
   assert.equal(existsSync(root), true, '打开作品页就有一个存放结果的地方')
 })
 
+test('作品路由：删除把作品移进 .trash，并直接回一份新列表', async (t) => {
+  const { router, root } = routerFixture(t)
+  put(join(root, '一条', 'index.html'), '<html data-family="magazine" data-theme="indigo-porcelain"></html>')
+  put(join(root, '另一条', 'index.html'), '<html></html>')
+
+  const removed = fakeRes()
+  await router(fakeReq({
+    method: 'POST',
+    url: `${WORKS_BASE}/api/works/remove`,
+    headers: { host: '127.0.0.1:1', 'content-type': 'application/json' },
+    body: JSON.stringify({ id: '一条' }),
+  }), removed)
+  assert.equal(removed.status, 200)
+  const body = removed.json()
+  assert.equal(body.removed, '一条')
+  assert.ok(String(body.trashed).startsWith('.trash/'), body.trashed)
+  assert.deepEqual(body.items.map((work) => work.id), ['另一条'], '删除直接回新列表，客户端不用再发一次 GET')
+  assert.equal(existsSync(join(root, '一条')), false)
+  assert.equal(existsSync(join(root, '.trash', String(body.trashed).slice('.trash/'.length), 'index.html')), true, '文件没被删掉，能找回')
+
+  const missing = fakeRes()
+  await router(fakeReq({
+    method: 'POST',
+    url: `${WORKS_BASE}/api/works/remove`,
+    headers: { host: '127.0.0.1:1', 'content-type': 'application/json' },
+    body: JSON.stringify({ id: '没有这条' }),
+  }), missing)
+  assert.equal(missing.status, 404)
+  assert.equal(missing.json().error, 'not-found')
+
+  const badId = fakeRes()
+  await router(fakeReq({
+    method: 'POST',
+    url: `${WORKS_BASE}/api/works/remove`,
+    headers: { host: '127.0.0.1:1', 'content-type': 'application/json' },
+    body: JSON.stringify({ id: '../outside' }),
+  }), badId)
+  assert.equal(badId.status, 400)
+  assert.equal(badId.json().error, 'bad-id')
+
+  const wrongMethod = fakeRes()
+  await router(fakeReq({ method: 'GET', url: `${WORKS_BASE}/api/works/remove`, headers: { host: '127.0.0.1:1' } }), wrongMethod)
+  assert.equal(wrongMethod.status, 405)
+
+  const brokenJson = fakeRes()
+  await router(fakeReq({
+    method: 'POST',
+    url: `${WORKS_BASE}/api/works/remove`,
+    headers: { host: '127.0.0.1:1', 'content-type': 'application/json' },
+    body: '{',
+  }), brokenJson)
+  assert.equal(brokenJson.status, 400)
+  assert.equal(brokenJson.json().error, 'bad-json')
+})
+
 test('作品路由：改存放位置会建目录、落盘，并返回新位置的列表', async (t) => {
   const { router, home, dshHome } = routerFixture(t)
   const target = join(home, 'Documents', '我的作品')
@@ -533,6 +588,17 @@ test('作品路由：宿主 connection 的准入结果直接生效（401/403）�
   await guarded(403)(fakeReq({ url: `${WORKS_BASE}/works/proj/index.html`, headers: { host: '127.0.0.1:1' } }), forbidden)
   assert.equal(forbidden.status, 403, '文件路由也要先过准入')
   assert.equal(forbidden.json().error, 'forbidden')
+
+  // 删除是唯一会写用户目录的接口：准入拒绝时目录必须一动不动。
+  const removeDenied = fakeRes()
+  await guarded(401)(fakeReq({
+    method: 'POST',
+    url: `${WORKS_BASE}/api/works/remove`,
+    headers: { host: '127.0.0.1:1', 'content-type': 'application/json' },
+    body: JSON.stringify({ id: 'proj' }),
+  }), removeDenied)
+  assert.equal(removeDenied.status, 401)
+  assert.equal(existsSync(join(root, 'proj', 'index.html')), true, '准入拒绝时不能移动作品目录')
 
   const open = fakeRes()
   await guarded(undefined)(fakeReq({ url: `${WORKS_BASE}/api/works`, headers: { host: '127.0.0.1:1' } }), open)

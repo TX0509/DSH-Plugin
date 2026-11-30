@@ -124,10 +124,41 @@ window.__ModuleLoader__.load({
         zh: '页面没有宿主会话（可能刚重启或登录已过期）：刷新页面后重试。',
         en: 'This page has no host session (just restarted, or signed out): reload the page and try again.',
       },
-      worksBack: { zh: '返回作品', en: 'Back to works' },
-      worksFiles: { zh: '文件', en: 'Files' },
-      worksPreviewHint: { zh: '预览只是看一眼，打开原文件请用下面的文件列表。', en: 'The preview is a quick look; use the file list for the original files.' },
-      worksNoPreview: { zh: '这种文件不在页内预览，从下面的文件列表打开。', en: 'This file type is not previewed in the panel; open it from the list below.' },
+      // 作品页的说明：这一行要同时讲清「点哪」「能做什么」，卡片上没有别的引导文字。
+      worksDesc: {
+        zh: '点封面打开预览：网页作品里点右下角的设置能换配色和字体；「做同款」按这套风格再做一份，「删除」把作品移到存放位置的 .trash（可找回）。',
+        en: 'Click a cover to preview. Inside a page, the settings button in the corner switches palette and fonts. “Same style” starts a new piece on this look; “Delete” moves the work into the storage location’s .trash (recoverable).',
+      },
+      workOpen: { zh: '打开预览', en: 'Open preview' },
+      workTheme: { zh: '主题 {theme}', en: 'Theme {theme}' },
+      workRemix: { zh: '做同款', en: 'Same style' },
+      workRemixTip: { zh: '按这份作品的风格与配色再做一份', en: 'Start a new piece in this work’s style and palette' },
+      workRemove: { zh: '删除', en: 'Delete' },
+      workRemoveLabel: { zh: '删除「{title}」', en: 'Delete “{title}”' },
+      workRemoveConfirm: { zh: '确认删除', en: 'Delete it' },
+      workRemoveCancel: { zh: '取消', en: 'Cancel' },
+      workRemoved: { zh: '已把「{title}」移到存放位置的 .trash，可以从文件夹里找回。', en: 'Moved “{title}” into the storage location’s .trash; you can still find it in the file manager.' },
+      workRemoveFailed: { zh: '没删掉：', en: 'Could not delete it: ' },
+      workRemoveErrors: {
+        'not-found': { zh: '这个作品目录已经不在了，刷新列表看看。', en: 'That work folder is gone; refresh the list.' },
+        'bad-id': { zh: '作品名不合法，刷新列表再试。', en: 'That work name is not valid; refresh the list and try again.' },
+        'trash-failed': { zh: '建不了 .trash 目录，检查存放位置的权限。', en: 'Could not create the .trash folder; check permissions on the storage location.' },
+        'rename-failed': { zh: '移不动这个目录（可能被其他程序占用），关掉占用的程序再试。', en: 'Could not move that folder (another program may be using it); close it and try again.' },
+      },
+      workRemoveUnknown: { zh: '没有成功，请刷新列表后再试。', en: 'That did not work; refresh the list and try again.' },
+      remixStarted: { zh: '已新开对话，草稿里写好了「做同款」的指令；补上这次的内容再发送。', en: 'Opened a new Session with a “same style” draft; add this piece’s content and send.' },
+      viewerClose: { zh: '关闭（Esc）', en: 'Close (Esc)' },
+      viewerFull: { zh: '全屏', en: 'Full screen' },
+      viewerExit: { zh: '退出全屏', en: 'Exit full screen' },
+      viewerFiles: { zh: '产物', en: 'Files' },
+      viewerNotePage: {
+        zh: '网页作品右下角有设置按钮：配色与字体都能直接换，切换只影响这次预览。',
+        en: 'A page work has a settings button in its corner: switch palette and fonts there. The change only affects this preview.',
+      },
+      viewerNoPreview: { zh: '这种文件不在面板里预览，用「在文件夹中打开」看原文件。', en: 'This file type is not previewed here; use “Show folder” to open the original.' },
+      viewerOtherFiles: { zh: '其他文件 {n} 个', en: 'Other files ({n})' },
+      viewerOtherHint: { zh: '这些文件不在面板里预览，用上面的「在文件夹中打开」看原文件。', en: 'These are not previewed here; use “Show folder” above to open the originals.' },
+      brandTheme: { zh: '品牌主题', en: 'Brand theme' },
       worksTruncated: { zh: '只列出最新的 {n} 份，更早的请到存放位置里翻。', en: 'Only the newest {n} are listed; earlier ones are still in the storage location.' },
       kindPage: { zh: '网页', en: 'Page' },
       kindVideo: { zh: '视频', en: 'Video' },
@@ -160,6 +191,7 @@ window.__ModuleLoader__.load({
       locationErrors: {
         empty: { zh: '请填一个目录路径。', en: 'Enter a folder path.' },
         'is-root': { zh: '不能用磁盘根目录，请选一个子目录。', en: 'A drive root is not a works folder; pick a subfolder.' },
+        'is-home': { zh: '不能用家目录或它的上级目录，请选一个子目录（例如 ~/Documents/DSH/内容工作台）。', en: 'A home directory or one of its parents is not a works folder; pick a subfolder (for example ~/Documents/DSH/内容工作台).' },
         'is-file': { zh: '这个路径是个文件，请改成目录。', en: 'That path is a file; choose a folder.' },
         'mkdir-failed': { zh: '建不了这个目录：检查权限或换个位置。', en: 'Could not create that folder; check permissions or pick another path.' },
         'write-failed': { zh: '目录建好了，但设置没能落盘，请再保存一次。', en: 'The folder was created but the setting could not be saved; try again.' },
@@ -422,6 +454,12 @@ window.__ModuleLoader__.load({
           headers: { 'content-type': 'application/json' },
           body: '{}',
         }),
+        // 「删除」= 让宿主把作品目录移进 .trash；成功时回的是新列表，不用再拉一次。
+        remove: (id) => request(apiUrl('api/works/remove'), {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ id }),
+        }),
         fileUrl: (id, rel) => apiUrl(`works/${encodeURIComponent(id)}/${String(rel).split('/').map(encodeURIComponent).join('/')}`),
       }
     }
@@ -491,18 +529,113 @@ window.__ModuleLoader__.load({
       }
     }
 
-    /** 一份作品那一行说明：有哪些产物 + 更新时间。counts 缺失（旧接口）时只说更新时间。 */
-    function workSummary(work, text, now = Date.now(), lang = 'zh') {
+    /** 一份作品有哪些产物（不带时间）：卡片上单独一列，时间放在页脚。 */
+    function kindsSummary(work, text) {
       const counts = work?.counts ?? {}
       const parts = []
       if (counts.pages > 0) parts.push(text(COPY.kindPage))
       if (counts.cards > 0) parts.push(fill(text(COPY.metaCards), { n: counts.cards }))
       if (counts.covers > 0) parts.push(fill(text(COPY.metaCovers), { n: counts.covers }))
       if (counts.videos > 0) parts.push(text(COPY.kindVideo))
-      if (parts.length === 0) parts.push(text(COPY.kindFiles))
-      const when = relativeTime(work?.updatedAt, text, now, lang)
-      if (when !== '') parts.push(when)
-      return parts.join(' · ')
+      return parts.length === 0 ? text(COPY.kindFiles) : parts.join(' · ')
+    }
+
+
+    /**
+     * 作品里的一个文件属于哪种预览：网页用 iframe，图片 / 视频用自己的元素，
+     * PDF 交给浏览器内置阅读器；其余类型不在面板里预览。
+     * 这四个正则必须在 fileKind 之前声明：它是被调用的函数，不能让常量落在 TDZ 后面。
+     */
+    const IMAGE_ENTRY = /\.(?:png|jpe?g|webp|gif|avif)$/iu
+    const VIDEO_ENTRY = /\.(?:mp4|webm|mov)$/iu
+    const PAGE_ENTRY = /\.html?$/iu
+    const PDF_ENTRY = /\.pdf$/iu
+    function fileKind(path) {
+      const name = String(path ?? '')
+      if (PAGE_ENTRY.test(name)) return 'page'
+      if (IMAGE_ENTRY.test(name)) return 'image'
+      if (VIDEO_ENTRY.test(name)) return 'video'
+      if (PDF_ENTRY.test(name)) return 'pdf'
+      return 'other'
+    }
+
+    /** 文件条上只显示文件名（路径在 title 里给全）：卡片与浮层都很窄。 */
+    function baseName(path) {
+      const name = String(path ?? '')
+      const index = name.lastIndexOf('/')
+      return index === -1 ? name : name.slice(index + 1)
+    }
+
+    /**
+     * 一份作品里能在面板里看的文件，入口文件排第一。
+     * 网页作品通常还有长图与 PDF，它们都在同一份作品里，浮层底部可以直接切换。
+     */
+    function previewableFiles(work) {
+      const seen = new Set()
+      const list = []
+      const push = (path) => {
+        if (typeof path !== 'string' || path === '' || seen.has(path)) return
+        if (fileKind(path) === 'other') return
+        seen.add(path)
+        list.push(path)
+      }
+      push(work?.entry)
+      const files = Array.isArray(work?.files) ? work.files : []
+      for (const file of files) push(file?.path)
+      return list
+    }
+
+    /**
+     * 风格 / 配色的中文说法：卡片上写「主题 杂志风·靛蓝瓷」，「做同款」写进指令用。
+     * 认不出（卡片作品、老页面没写属性）就退回主题 id，空值返回空串。
+     */
+    function themeLabel(styleId, themeId, text) {
+      if (typeof themeId !== 'string' || themeId === '') return ''
+      // 品牌主题由 gz-theme 的 brand 流程现算，不在 themes.json 里；显示成人话。
+      if (themeId === 'brand') return text(COPY.brandTheme)
+      const style = findStyle(styleId)
+      const theme = style?.themes.find((item) => item.id === themeId)
+      if (style === undefined || theme === undefined) return themeId
+      return `${text(style.name)}·${text(theme.name)}`
+    }
+
+    /**
+     * 「做同款」的草稿：点名技能 + 指向这份作品 + 沿用它的风格与配色 + 写明产物目录。
+     * 风格 / 配色来自作品入口 HTML 的 `data-family` / `data-theme`（见 works.js 的 readPageTheme），
+     * 读不到就只说「沿用这份作品的风格」，不编一个主题 id。
+     */
+    function remixPrompt(work, text, context = {}) {
+      const lang = context.lang === 'en' ? 'en' : 'zh'
+      const root = typeof context.root === 'string' ? context.root : ''
+      const folder = typeof work?.folder === 'string' ? work.folder : ''
+      const title = typeof work?.title === 'string' && work.title !== '' ? work.title : String(work?.id ?? '')
+      const lead = text({
+        zh: '照工作台里的这份作品再做一份新的：产物组合跟它一样，风格、版式与配色沿用它。',
+        en: 'Make a new piece from this work in the workbench: the same set of deliverables, and its style, layout and palette.',
+      })
+      const reference = folder === ''
+        ? text({ zh: `作品「${title}」，先看一下它再开始。`, en: `The work is “${title}”; look at it before you start.` })
+        : text({ zh: `作品「${title}」（${folder}），先看一下它再开始。`, en: `The work is “${title}” (${folder}); look at it before you start.` })
+      const style = findStyle(work?.style)
+      const theme = style?.themes.find((item) => item.id === work?.theme)
+      const styleLine = style !== undefined && theme !== undefined
+        ? text({
+          zh: `风格与配色沿用${text(style.name)}·${text(theme.name)}（--style ${style.id} --theme ${theme.id}）。`,
+          en: `Keep the style and palette ${text(style.name)} / ${text(theme.name)} (--style ${style.id} --theme ${theme.id}).`,
+        })
+        : text({ zh: '风格、版式与配色沿用这份作品。', en: 'Keep this work’s style, layout and palette.' })
+      const stored = rootClause(text, root)
+      const gap = text({ zh: '', en: ' ' })
+      const block = text({ zh: '\n\n', en: '\n\n' })
+      return `${text(START_PREFIX)}${lead}${gap}${reference}${gap}${styleLine}${stored === '' ? '' : gap + stored}${block}${text(COPY.contentHint)}`
+    }
+
+    /** 删除失败的错误码 → 中文原因；认不出的码原样给，不吞。 */
+    function removeProblem(code, text) {
+      const leaf = COPY.workRemoveErrors[code]
+      if (leaf !== undefined) return text(leaf)
+      // 认不出的码（例如宿主 500）不要直接甩给用户看，给一句通用的重试说明。
+      return text(COPY.workRemoveUnknown)
     }
 
     /** 服务端错误码 → 本地化文案；认不出的码原样显示，不吞掉。 */
@@ -510,21 +643,6 @@ window.__ModuleLoader__.load({
       const leaf = COPY.locationErrors[code]
       if (leaf !== undefined) return text(leaf)
       return typeof code === 'string' && code !== '' ? code : text(COPY.locationErrors.failed)
-    }
-
-    /**
-     * 详情里的作品目录：能按存放位置的 `~` 缩写就缩，缩不了就原样。
-     * 列表里显示的是 `~` 缩写，详情不该突然变成绝对路径（截图会露用户名）。
-     * @param {{ folder?: string }} work 作品
-     * @param {{ root?: string, displayRoot?: string }} works 作品状态
-     */
-    function displayFolder(work, works) {
-      const folder = typeof work?.folder === 'string' ? work.folder : ''
-      if (folder === '') return ''
-      const root = typeof works?.root === 'string' ? works.root : ''
-      const shown = typeof works?.displayRoot === 'string' ? works.displayRoot : ''
-      if (root === '' || shown === '' || !folder.startsWith(root)) return folder
-      return `${shown}${folder.slice(root.length)}`
     }
 
     // ---------------------------------------------------------------- 样式
@@ -651,6 +769,8 @@ window.__ModuleLoader__.load({
 
 .mcs-main { flex: 1; min-height: 0; overflow-y: auto; padding: 36px 24px 72px; }
 .mcs-page { max-width: 660px; margin: 0 auto; }
+/* 作品页是卡片网格：比正文页宽一档，宽面板里能排三列；窄面板仍退回一列。 */
+.mcs-page.mcs-page-wide { max-width: 980px; }
 /* 单列页面：标题下方直接是产物预设与主按钮。 */
 .mcs-title { margin: 0 0 10px; font-family: var(--serif); font-size: 30px; line-height: 42px; font-weight: 300; letter-spacing: -.01em; }
 
@@ -851,6 +971,7 @@ window.__ModuleLoader__.load({
 /* 作品页：一行一份作品（缩略图 + 标题 + 产物说明），点开在页内预览。
    列表只读存放位置里的目录，所以没有「登记 / 删除」这类动作要画。 */
 .mcs-works-top { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.mcs-works-desc { margin-top: 6px; max-width: 46em; color: var(--ink3); font-size: 12.5px; line-height: 20px; }
 .mcs-works-count { color: var(--ink2); font-size: 13px; line-height: 20px; }
 .mcs-works-actions { display: flex; align-items: center; gap: 8px; margin-left: auto; }
 .mcs-ghost {
@@ -879,14 +1000,14 @@ window.__ModuleLoader__.load({
   white-space: nowrap;
 }
 
-.mcs-works { display: flex; flex-direction: column; gap: 8px; margin-top: 16px; }
+.mcs-works { display: grid; grid-template-columns: repeat(auto-fill, minmax(238px, 1fr)); gap: 14px; margin-top: 16px; }
+/* 卡片：封面在上、文字在中、动作在底。整张卡跟着卡片底色走，不做浮起来的阴影——
+   DSH 面板里层的层次靠一条内描边，弹窗才需要投影。 */
 .mcs-work {
-  display: grid;
-  grid-template-columns: 96px minmax(0, 1fr) 20px;
-  align-items: center;
-  gap: 14px;
-  width: 100%;
-  padding: 10px 14px 10px 10px;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow: hidden;
   border-radius: var(--r-lg);
   background: var(--card);
   box-shadow: inset 0 0 0 .5px var(--line);
@@ -894,45 +1015,141 @@ window.__ModuleLoader__.load({
   transition: box-shadow .18s var(--ease);
 }
 .mcs-work:hover { box-shadow: inset 0 0 0 .5px var(--line-strong); }
-.mcs-work-thumb {
-  width: 96px;
-  height: 64px;
-  border-radius: var(--r-sm);
-  background: color-mix(in srgb, var(--ink) 8%, transparent);
-  object-fit: cover;
+.mcs-work:hover .mcs-work-open { background: color-mix(in srgb, var(--ink) 3%, transparent); }
+/* 封面本身就是「打开预览」按钮：卡片其余部分是文字与动作，不再整张卡可点
+   （否则「做同款」的点击会冒到打开预览上）。 */
+.mcs-work-open {
+  position: relative;
+  display: block;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  overflow: hidden;
+  border-radius: 0;
+  background: color-mix(in srgb, var(--ink) 6%, transparent);
+  cursor: zoom-in;
+  transition: background .18s var(--ease);
 }
-.mcs-work-thumb-empty { display: flex; align-items: center; justify-content: center; color: var(--ink3); }
-.mcs-work-body { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.mcs-work-cover { display: block; width: 100%; height: 100%; object-fit: cover; }
+/* 没有封面图的网页作品：按 1440 宽渲染整页，再缩到卡片宽度，等于一张实时缩略图。 */
+.mcs-work-live { position: absolute; inset: 0; overflow: hidden; }
+.mcs-work-frame {
+  width: 1440px;
+  height: 1080px;
+  border: 0;
+  background: var(--card);
+  transform-origin: top left;
+  pointer-events: none;
+}
+.mcs-work-glyph {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ink3);
+}
+.mcs-work-body { display: flex; flex-direction: column; gap: 3px; min-width: 0; padding: 11px 13px 0; }
+.mcs-work-kicker { overflow: hidden; color: var(--ink3); font-family: var(--mono); font-size: 10.5px; line-height: 16px; letter-spacing: .06em; text-overflow: ellipsis; white-space: nowrap; }
 .mcs-work-title {
+  display: -webkit-box;
   overflow: hidden;
   color: var(--ink);
   font-size: 13.5px;
   line-height: 21px;
   font-weight: 500;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.mcs-work-theme { overflow: hidden; color: var(--ink3); font-size: 11.5px; line-height: 17px; text-overflow: ellipsis; white-space: nowrap; }
+.mcs-work-foot { display: flex; align-items: center; gap: 6px; margin-top: auto; padding: 10px 13px 12px; }
+.mcs-work-date { margin-right: auto; color: var(--ink3); font-size: 11.5px; line-height: 18px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.mcs-work-act {
+  flex: none;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: var(--r-sm);
+  box-shadow: inset 0 0 0 .5px var(--line-strong);
+  color: var(--ink2);
+  font-size: 12px;
+  line-height: 28px;
+  white-space: nowrap;
+  transition: background .18s var(--ease), color .18s var(--ease);
+}
+.mcs-work-act:hover { background: var(--hover); color: var(--ink); }
+.mcs-work-act[disabled] { cursor: default; opacity: .6; }
+.mcs-work-act.mcs-work-danger { color: var(--danger); box-shadow: inset 0 0 0 .5px color-mix(in srgb, var(--danger) 45%, transparent); }
+.mcs-work-act.mcs-work-danger:hover { background: color-mix(in srgb, var(--danger) 10%, transparent); }
+.mcs-iconbtn {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--r-sm);
+  color: var(--ink3);
+  transition: background .18s var(--ease), color .18s var(--ease);
+}
+.mcs-iconbtn:hover { background: var(--hover); color: var(--ink); }
+.mcs-work-del:hover { color: var(--danger); }
+
+/* 预览浮层：盖住工作台面板本身（不是整个窗口），Esc / 关闭按钮退出，
+   全屏把这一层交给浏览器全屏，长图与 PPT 才看得清。 */
+.mcs-viewer {
+  position: absolute;
+  inset: 0;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+  /* 入场 160ms（DESIGN §5：面板/浮层入场 120–200ms）；出场直接卸载，不做退场动画。 */
+  animation: mcs-viewer-in .16s var(--ease);
+}
+@keyframes mcs-viewer-in {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: none; }
+}
+.mcs-viewer-bar { display: flex; flex: none; align-items: center; flex-wrap: wrap; gap: 8px; padding: 10px 12px 10px 16px; border-bottom: .5px solid var(--line); background: var(--card); }
+.mcs-viewer-title { flex: 1 1 140px; min-width: 0; overflow: hidden; color: var(--ink); font-size: 13px; line-height: 20px; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+.mcs-viewer-actions { display: flex; flex: none; align-items: center; gap: 6px; margin-left: auto; }
+.mcs-viewer-body { display: flex; flex: 1; flex-direction: column; min-height: 0; overflow: auto; }
+.mcs-viewer-body.is-page { overflow: hidden; }
+.mcs-viewer-body.is-images { align-items: center; padding: 20px 16px; gap: 16px; background: color-mix(in srgb, var(--ink) 4%, transparent); }
+.mcs-viewer-page { display: block; width: 100%; height: 100%; border: 0; background: var(--card); }
+.mcs-viewer-image { display: block; max-width: 100%; height: auto; background: var(--card); box-shadow: var(--dsw-elevation-soft, none); }
+.mcs-viewer-video { display: block; width: 100%; max-height: 100%; margin: auto; background: var(--dsw-alias-bg-base, var(--card)); }
+.mcs-viewer-empty { max-width: 32em; margin: auto; padding: 24px; color: var(--ink3); font-size: 12.5px; line-height: 20px; text-align: center; }
+.mcs-viewer-files { display: flex; flex: none; gap: 6px; overflow-x: auto; padding: 8px 12px; border-top: .5px solid var(--line); background: var(--card); }
+.mcs-viewer-file {
+  flex: none;
+  max-width: 220px;
+  height: 26px;
+  overflow: hidden;
+  padding: 0 10px;
+  border-radius: 999px;
+  box-shadow: inset 0 0 0 .5px var(--line-strong);
+  color: var(--ink2);
+  font-family: var(--mono);
+  font-size: 11.5px;
+  line-height: 26px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.mcs-work-meta { overflow: hidden; color: var(--ink3); font-size: 12px; line-height: 18px; text-overflow: ellipsis; white-space: nowrap; }
-.mcs-work-cta { color: var(--ink3); }
-.mcs-work:hover .mcs-work-cta { color: var(--accent); }
-
-.mcs-back { display: inline-flex; align-items: center; gap: 6px; height: 30px; color: var(--ink2); font-size: 12.5px; }
-.mcs-back:hover { color: var(--ink); }
-.mcs-detail-title { margin-top: 8px; font-family: var(--serif); font-size: 22px; line-height: 32px; font-weight: 300; letter-spacing: -.01em; }
-.mcs-detail-meta { margin-top: 4px; color: var(--ink2); font-size: 12.5px; line-height: 19px; }
-.mcs-preview {
-  margin-top: 14px;
-  overflow: hidden;
-  border-radius: var(--r-md);
-  background: var(--card);
-  box-shadow: inset 0 0 0 .5px var(--line);
+.mcs-viewer-file:hover { background: var(--hover); color: var(--ink); }
+.mcs-viewer-file[aria-pressed="true"] { background: var(--primary); color: var(--on-primary); box-shadow: none; }
+.mcs-viewer-note { flex: none; padding: 6px 16px 10px; color: var(--ink3); font-size: 11.5px; line-height: 18px; }
+/* 不在面板里预览的其它文件：折叠列出名字，信息不回退（点开仍走「在文件夹中打开」）。 */
+.mcs-viewer-more { flex: none; padding: 2px 16px 10px; color: var(--ink3); font-size: 11.5px; line-height: 18px; }
+.mcs-viewer-more > summary { cursor: pointer; }
+.mcs-viewer-more-hint { margin-top: 4px; }
+.mcs-viewer-more-list { display: flex; flex-wrap: wrap; gap: 2px 14px; margin-top: 4px; }
+.mcs-viewer-more-file { overflow: hidden; max-width: 100%; font-family: var(--mono); text-overflow: ellipsis; white-space: nowrap; }
+/* 浮层顶栏和按钮在桌面壳里落在窗口 chrome 那一条：补顶部安全区，并明确它们不是拖拽区。 */
+html[data-platform="darwin"] .mcs-host-main .mcs-viewer-bar {
+  padding-top: calc(10px + var(--dsh-frame-top-clearance, 0px));
 }
-.mcs-preview-frame { display: block; width: 100%; height: min(68vh, 520px); border: 0; }
-.mcs-preview-image { display: block; width: 100%; max-height: min(68vh, 520px); object-fit: contain; }
-.mcs-preview-video { display: block; width: 100%; max-height: min(68vh, 520px); }
-.mcs-files { display: flex; flex-direction: column; gap: 2px; margin-top: 10px; }
-.mcs-file { overflow: hidden; color: var(--accent); font-family: var(--mono); font-size: 12px; line-height: 20px; text-overflow: ellipsis; white-space: nowrap; }
-.mcs-file:hover { text-decoration: underline; }
+.mcs-viewer .mcs-iconbtn,
+.mcs-viewer .mcs-ghost { -webkit-app-region: no-drag; }
 
 .mcs-empty { padding: 22px 20px; border-radius: var(--r-lg); background: var(--card); box-shadow: inset 0 0 0 .5px var(--line); }
 .mcs-empty-title { font-size: 14px; line-height: 22px; font-weight: 500; }
@@ -1002,13 +1219,14 @@ window.__ModuleLoader__.load({
 /* 窄面板把缩略图收成方形小块：文字列只有 16px 圆点 + 文字，不能再让 112px 的图抢宽度。
    SVG 在 64×64 里按 viewBox 等比缩放（xMidYMid meet），横向构图会上下留白，不会裁掉左右两侧。 */
 .mcs-root.mcs-compact { --thumb-w: 64px; --thumb-h: 64px; }
-/* 作品列表同理：缩略图缩到 64×48，标题与说明各占一行。 */
-.mcs-root.mcs-compact .mcs-work { grid-template-columns: 64px minmax(0, 1fr) 16px; gap: 10px; }
-.mcs-root.mcs-compact .mcs-work-thumb { width: 64px; height: 48px; }
+/* 作品卡片在窄面板里仍保持两列以上会挤：改成单列，封面按 4:3 撑满宽度。 */
+.mcs-root.mcs-compact .mcs-works { grid-template-columns: minmax(0, 1fr); gap: 10px; }
 .mcs-root.mcs-compact .mcs-works-actions { margin-left: 0; width: 100%; }
-.mcs-root.mcs-compact .mcs-preview-frame { height: min(58vh, 380px); }
+.mcs-root.mcs-compact .mcs-viewer-bar { padding: 8px 10px; }
+.mcs-root.mcs-compact .mcs-viewer-title { flex-basis: 100%; order: -1; }
 @media (prefers-reduced-motion: reduce) {
   .mcs-cta, .mcs-nav-item, .mcs-preset, .mcs-style, .mcs-theme, .mcs-switch, .mcs-switch::after, .mcs-work, .mcs-ghost { transition: none; }
+  .mcs-viewer { animation: none; }
 }
 
 /* 桌面窗口 chrome（macOS 红绿灯 / 隐藏标题栏）不占布局高度，入口型页面得自己补安全区，
@@ -1165,6 +1383,10 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
       ],
       arrow: ['M5 12h13', 'M13 6l6 6-6 6'],
       back: ['M15 6l-6 6 6 6'],
+      // 预览浮层与作品卡片上的动作图标：关闭 / 全屏 / 删除。同一套 24 网格、1.5 描边。
+      close: ['M6.5 6.5l11 11', 'M17.5 6.5l-11 11'],
+      full: ['M4 9V4h5', 'M20 9V4h-5', 'M4 15v5h5', 'M20 15v5h-5'],
+      trash: ['M4.6 6.9h14.8', 'M9.6 10.8v6.2', 'M14.4 10.8v6.2', 'M6.6 6.9l.9 12.2h9l.9-12.2', 'M9.4 6.9V4.4h5.2v2.5'],
     }
 
     function Icon({ name, size = 18 }) {
@@ -1456,10 +1678,6 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
 
     // ---------------------------------------------------------------- 作品页
 
-    const IMAGE_ENTRY = /\.(?:png|jpe?g|webp|gif|avif)$/iu
-    const VIDEO_ENTRY = /\.(?:mp4|webm|mov)$/iu
-    const PAGE_ENTRY = /\.html?$/iu
-
     /**
      * 读不到列表时给人看的说法。
      * 接口不存在（老宿主、没有 Web 服务）和真正的读取失败要分开说，否则用户会一直点重试。
@@ -1474,83 +1692,297 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
       return `${text(COPY.worksError)}${errorText(code, text)}`
     }
 
-    /** 一份作品的详情：能页内预览就预览，文件清单始终在（预览只是看一眼）。 */
-    function WorkDetail({ work, text, api, onBack, reveal, onReveal, displayPath, lang = 'zh' }) {
-      const entryUrl = api.fileUrl(work.id, work.entry)
-      // 视图切换要把焦点带走：列表按钮已经卸载，不留焦点就会落回 body，键盘用户丢失位置。
-      const backRef = useRef(null)
-      useEffect(() => {
-        backRef.current?.focus?.()
-      }, [])
-      const preview = PAGE_ENTRY.test(work.entry)
-        // 作品页面是用户/模型生成的内容：不给 allow-same-origin，它就拿不到宿主页面的
-        // 同源身份，读不到会话与接口；仍然允许脚本，版式与交互照常。
-        ? h('iframe', {
-          className: 'mcs-preview-frame',
-          src: entryUrl,
-          title: work.title,
-          loading: 'lazy',
-          sandbox: 'allow-scripts allow-popups allow-forms',
-        })
-        : IMAGE_ENTRY.test(work.entry)
-          ? h('img', { className: 'mcs-preview-image', src: entryUrl, alt: '' })
-          : VIDEO_ENTRY.test(work.entry)
-            ? h('video', { className: 'mcs-preview-video', src: entryUrl, controls: true, preload: 'metadata' })
-            : h('p', { className: 'mcs-empty-body' }, text(COPY.worksNoPreview))
+    /**
+     * 封面：有图用图；网页作品没有封面时按 1440 宽渲染整页再缩到卡片宽度，
+     * 等于一张实时缩略图（和歸藏设计的作品库同一套做法）。进入视野才挂 iframe。
+     */
+    function WorkThumb({ work, api }) {
+      const ref = useRef(null)
+      const [live, setLive] = useState(false)
+      const [scale, setScale] = useState(0.2)
+      const cover = typeof work.cover === 'string' && work.cover !== '' ? work.cover : null
+      const canRender = cover === null && PAGE_ENTRY.test(work.entry)
 
-      return h('div', {
-        className: 'mcs-page',
-        // Esc 返回列表：焦点已经在「返回作品」按钮上，事件会冒泡到这里。
-        onKeyDown: (event) => {
-          if (event.key !== 'Escape') return
-          event.preventDefault()
-          onBack()
-        },
-      },
-        h('button', { type: 'button', className: 'mcs-back', onClick: onBack, ref: backRef },
-          h(Icon, { name: 'back', size: 14 }),
-          text(COPY.worksBack)),
-        h('h1', { className: 'mcs-detail-title' }, work.title),
-        h('p', { className: 'mcs-detail-meta' }, workSummary(work, text, Date.now(), lang)),
-        typeof work.folder === 'string' && work.folder !== ''
-          ? h('p', { className: 'mcs-path', title: work.folder }, displayPath ?? work.folder)
-          : null,
-        h('section', { className: 'mcs-section' },
-          h('div', { className: 'mcs-preview' }, preview),
-          h('p', { className: 'mcs-note' }, text(COPY.worksPreviewHint))),
-        h('section', { className: 'mcs-section' },
-          h('h2', { className: 'mcs-section-title' }, text(COPY.worksFiles)),
-          h('ul', { className: 'mcs-files' }, work.files.map((file) => h('li', { key: file.path },
-            h('a', {
-              className: 'mcs-file',
-              href: api.fileUrl(work.id, file.path),
-              target: '_blank',
-              rel: 'noreferrer noopener',
-            }, file.path))))),
-        reveal === null || reveal === undefined ? null : h('div', { className: 'mcs-field-foot' },
-          h('button', { type: 'button', className: 'mcs-ghost', onClick: () => onReveal(work) }, text(COPY.worksOpenFolder))))
+      useEffect(() => {
+        if (!canRender) return undefined
+        const node = ref.current
+        if (node === null || node === undefined) return undefined
+        // 老环境没有 IntersectionObserver：直接加载，宁可重一点也不空着。
+        if (typeof IntersectionObserver === 'undefined') {
+          setLive(true)
+          return undefined
+        }
+        const observer = new IntersectionObserver((entries) => {
+          if (!entries.some((entry) => entry.isIntersecting)) return
+          setLive(true)
+          observer.disconnect()
+        }, { rootMargin: '240px' })
+        observer.observe(node)
+        return () => observer.disconnect()
+      }, [canRender, work.id])
+
+      useEffect(() => {
+        if (!live) return undefined
+        const node = ref.current
+        if (node === null || node === undefined) return undefined
+        const measure = () => {
+          const width = node.clientWidth
+          if (Number.isFinite(width) && width > 0) setScale(width / 1440)
+        }
+        measure()
+        if (typeof ResizeObserver === 'undefined') return undefined
+        const observer = new ResizeObserver(measure)
+        observer.observe(node)
+        return () => observer.disconnect()
+      }, [live])
+
+      if (cover !== null) {
+        return h('img', { className: 'mcs-work-cover', src: api.fileUrl(work.id, cover), alt: '', loading: 'lazy' })
+      }
+      if (!canRender) {
+        return h('span', { className: 'mcs-work-glyph' }, h(Icon, { name: 'works', size: 24 }))
+      }
+      return h('span', { className: 'mcs-work-live', ref, 'aria-hidden': true },
+        live
+          ? h('iframe', {
+            className: 'mcs-work-frame',
+            src: api.fileUrl(work.id, work.entry),
+            tabIndex: -1,
+            scrolling: 'no',
+            sandbox: 'allow-scripts allow-forms',
+            style: { transform: `scale(${scale})` },
+          })
+          : null)
+    }
+
+    /** 一张作品卡片：封面（打开预览）+ 产物说明 + 标题 + 主题 + 做同款 / 删除。 */
+    function WorkCard({ work, text, api, lang = 'zh', confirming = false, busy = false, onOpen, onRemix, onConfirm, onCancelRemove, onRemove }) {
+      const theme = themeLabel(work.style, work.theme, text)
+      const when = relativeTime(work.updatedAt, text, Date.now(), lang)
+      // 确认态会换掉卡片上的按钮：焦点要跟着走，否则键盘用户会掉到 body。
+      const confirmRef = useRef(null)
+      const trashRef = useRef(null)
+      const wasConfirming = useRef(false)
+      useEffect(() => {
+        if (confirming) confirmRef.current?.focus?.()
+        else if (wasConfirming.current) trashRef.current?.focus?.()
+        wasConfirming.current = confirming
+      }, [confirming])
+      return h('li', { className: 'mcs-work' },
+        h('button', {
+          type: 'button',
+          className: 'mcs-work-open',
+          title: text(COPY.workOpen),
+          'aria-label': `${text(COPY.workOpen)}：${work.title}`,
+          onClick: () => onOpen(work, work.entry),
+        }, h(WorkThumb, { work, api })),
+        h('div', { className: 'mcs-work-body' },
+          h('span', { className: 'mcs-work-kicker' }, kindsSummary(work, text)),
+          h('span', { className: 'mcs-work-title', title: work.title }, work.title),
+          theme === '' ? null : h('span', { className: 'mcs-work-theme' }, fill(text(COPY.workTheme), { theme }))),
+        h('div', { className: 'mcs-work-foot' },
+          when === '' ? null : h('span', { className: 'mcs-work-date' }, when),
+          confirming
+            ? [
+              h('button', {
+                key: 'confirm',
+                type: 'button',
+                className: 'mcs-work-act mcs-work-danger',
+                ref: confirmRef,
+                onClick: () => onRemove(work),
+                disabled: busy,
+              }, text(COPY.workRemoveConfirm)),
+              h('button', {
+                key: 'cancel',
+                type: 'button',
+                className: 'mcs-work-act',
+                onClick: onCancelRemove,
+              }, text(COPY.workRemoveCancel)),
+            ]
+            : [
+              h('button', {
+                key: 'remix',
+                type: 'button',
+                className: 'mcs-work-act',
+                title: text(COPY.workRemixTip),
+                onClick: () => onRemix(work),
+              }, text(COPY.workRemix)),
+              h('button', {
+                key: 'remove',
+                type: 'button',
+                className: 'mcs-iconbtn mcs-work-del',
+                ref: trashRef,
+                title: text(COPY.workRemove),
+                'aria-label': fill(text(COPY.workRemoveLabel), { title: work.title }),
+                onClick: () => onConfirm(work.id),
+              }, h(Icon, { name: 'trash', size: 15 })),
+            ]))
     }
 
     /**
-     * 作品页：存放位置 + 作品列表；点开一份进详情。
-     * 不做「登记 / 删除」：作品就是存放位置下的目录，磁盘上增删即所见。
+     * 预览浮层：盖住工作台面板。网页 / PDF 用 iframe（网页带 sandbox，拿不到宿主同源身份），
+     * 图片与视频用自己的元素；同一份作品的其它产物在底部文件条里直接切换。
      */
-    function WorksPage({ works, text, api, selected, onSelect, onRefresh, onStart, reveal, onReveal, lang = 'zh' }) {
-      const current = selected === null || selected === undefined
-        ? undefined
-        : works.items.find((work) => work.id === selected)
-      if (current !== undefined) {
-        return h(WorkDetail, {
-          work: current,
-          text,
-          api,
-          onBack: () => onSelect(null),
-          reveal,
-          onReveal,
-          displayPath: displayFolder(current, works),
-          lang,
-        })
+    function WorkViewer({ work, file, text, api, reveal, onReveal, onClose, onSelect }) {
+      const baseId = useId()
+      const dialogRef = useRef(null)
+      const closeRef = useRef(null)
+      const [full, setFull] = useState(false)
+      const files = previewableFiles(work)
+      const current = files.includes(file) ? file : (files[0] ?? work.entry)
+      const kind = fileKind(current)
+      // 面板不预览的类型（article.md / annotations.json 等）仍要能看见名字：折叠列在浮层底部，
+      // 否则相对旧详情页算是一次信息回退。
+      const otherSeen = new Set()
+      const otherFiles = []
+      for (const entry of Array.isArray(work?.files) ? work.files : []) {
+        const path = entry?.path
+        if (typeof path !== 'string' || path === '' || otherSeen.has(path)) continue
+        if (fileKind(path) !== 'other') continue
+        otherSeen.add(path)
+        otherFiles.push(path)
       }
+      // 打开就把焦点放到「关闭」上：键盘用户 Tab 从这里开始，Esc 直接退出。
+      useEffect(() => {
+        closeRef.current?.focus?.()
+      }, [])
+      useEffect(() => {
+        if (typeof document === 'undefined' || typeof document.addEventListener !== 'function') return undefined
+        const element = dialogRef.current
+        const sync = () => setFull(element !== null && element !== undefined && document.fullscreenElement === element)
+        document.addEventListener('fullscreenchange', sync)
+        return () => {
+          document.removeEventListener('fullscreenchange', sync)
+          // 浮层关闭时若还在全屏，把全屏一起退掉，否则会留下一块空白全屏。
+          try {
+            if (document.fullscreenElement === element) document.exitFullscreen?.()
+          } catch {
+            // 退出失败不影响关闭
+          }
+        }
+      }, [])
+      const toggleFull = () => {
+        const element = dialogRef.current
+        if (element === null || element === undefined) return
+        try {
+          const action = document.fullscreenElement === element
+            ? document.exitFullscreen?.()
+            : element.requestFullscreen?.()
+          if (action !== null && typeof action === 'object' && typeof action.catch === 'function') action.catch(() => {})
+        } catch {
+          // 全屏不可用：按钮保持原样，窗口本身仍可以放大
+        }
+      }
+
+      const preview = kind === 'page' || kind === 'pdf'
+        ? h('iframe', {
+          // key：网页（带 sandbox）与 PDF（不带）共用同一个 iframe 节点时，强制重建更稳，
+          // 也不会把上一份产物的滚动位置带过来。
+          key: current,
+          className: 'mcs-viewer-page',
+          src: api.fileUrl(work.id, current),
+          title: work.title,
+          // 作品页面是用户/模型生成的内容：不给 allow-same-origin，它就拿不到宿主页面的
+          // 同源身份，读不到会话与接口；仍然允许脚本，版式与页面自带的设置面板照常。
+          sandbox: kind === 'page' ? 'allow-scripts allow-popups allow-forms' : undefined,
+        })
+        : kind === 'image'
+          ? h('img', { key: current, className: 'mcs-viewer-image', src: api.fileUrl(work.id, current), alt: '' })
+          : kind === 'video'
+            ? h('video', { key: current, className: 'mcs-viewer-video', src: api.fileUrl(work.id, current), controls: true, preload: 'metadata' })
+            : h('p', { className: 'mcs-viewer-empty' }, text(COPY.viewerNoPreview))
+
+      return h('div', {
+        className: 'mcs-viewer',
+        ref: dialogRef,
+        role: 'dialog',
+        'aria-modal': 'true',
+        'aria-labelledby': `${baseId}-viewer-title`,
+        onKeyDown: (event) => {
+          if (event.key === 'Escape') {
+            // 全屏时 Esc 先交给浏览器退出全屏，浮层留着；再按一次才关。
+            if (typeof document !== 'undefined' && document.fullscreenElement) return
+            event.preventDefault()
+            onClose()
+            return
+          }
+          // 焦点陷阱：只有插件工作台被设成 inert，宿主侧栏仍可 Tab 到；这里把 Tab 圈在浮层里。
+          if (event.key !== 'Tab') return
+          const dialog = dialogRef.current
+          if (dialog === null || dialog === undefined || typeof dialog.querySelectorAll !== 'function') return
+          const focusables = [...dialog.querySelectorAll('summary, button:not([disabled]), [href], iframe, video, [tabindex]:not([tabindex="-1"])')]
+          if (focusables.length === 0) return
+          const first = focusables[0]
+          const last = focusables[focusables.length - 1]
+          const active = typeof document === 'undefined' ? null : document.activeElement
+          const inside = active !== null && active !== undefined && typeof dialog.contains === 'function' && dialog.contains(active)
+          if (event.shiftKey && (active === first || !inside)) {
+            event.preventDefault()
+            last.focus()
+          } else if (!event.shiftKey && (active === last || !inside)) {
+            event.preventDefault()
+            first.focus()
+          }
+        },
+      },
+      h('div', { className: 'mcs-viewer-bar' },
+        h('span', { className: 'mcs-viewer-title', id: `${baseId}-viewer-title`, title: work.title }, work.title),
+        h('div', { className: 'mcs-viewer-actions' },
+          reveal === null || reveal === undefined
+            ? null
+            : h('button', { type: 'button', className: 'mcs-ghost', onClick: () => onReveal(work) }, text(COPY.worksOpenFolder)),
+          h('button', {
+            type: 'button',
+            className: 'mcs-iconbtn',
+            title: full ? text(COPY.viewerExit) : text(COPY.viewerFull),
+            'aria-label': full ? text(COPY.viewerExit) : text(COPY.viewerFull),
+            onClick: toggleFull,
+          }, h(Icon, { name: 'full', size: 15 })),
+          h('button', {
+            type: 'button',
+            className: 'mcs-iconbtn',
+            ref: closeRef,
+            title: text(COPY.viewerClose),
+            'aria-label': text(COPY.viewerClose),
+            onClick: onClose,
+          }, h(Icon, { name: 'close', size: 16 })))),
+      h('div', {
+        className: `mcs-viewer-body${kind === 'page' || kind === 'pdf' ? ' is-page' : kind === 'image' ? ' is-images' : ''}`,
+      }, preview),
+      files.length > 1
+        ? h('div', { className: 'mcs-viewer-files', role: 'group', 'aria-label': text(COPY.viewerFiles) },
+          files.map((path) => h('button', {
+            key: path,
+            type: 'button',
+            className: 'mcs-viewer-file',
+            'aria-pressed': path === current ? 'true' : 'false',
+            title: path,
+            onClick: () => onSelect(path),
+          }, baseName(path))))
+        : null,
+      kind === 'page' ? h('p', { className: 'mcs-viewer-note' }, text(COPY.viewerNotePage)) : null,
+      otherFiles.length === 0
+        ? null
+        : h('details', { className: 'mcs-viewer-more' },
+          h('summary', null, fill(text(COPY.viewerOtherFiles), { n: otherFiles.length })),
+          h('p', { className: 'mcs-viewer-more-hint' }, text(COPY.viewerOtherHint)),
+          h('ul', { className: 'mcs-viewer-more-list' }, otherFiles.map((path) => h('li', {
+            key: path,
+            className: 'mcs-viewer-more-file',
+            title: path,
+          }, baseName(path))))))
+    }
+
+    /**
+     * 作品页：存放位置 + 作品卡片网格。点封面开预览；「做同款」开新对话；
+     * 「删除」先要一次确认，再交给宿主把目录移进 .trash（不是真删）。
+     */
+    function WorksPage({ works, text, api, onOpen, onRemix, onRemove, onRefresh, onStart, reveal, onReveal, lang = 'zh', removing = null }) {
+      const [confirming, setConfirming] = useState(null)
+      // 列表变了（删除成功 / 刷新后作品被挪走）就把确认态收回来：别让一个已不存在的作品挂着确认按钮。
+      useEffect(() => {
+        if (confirming !== null && !works.items.some((work) => work.id === confirming)) setConfirming(null)
+      }, [works.items, confirming])
 
       const total = typeof works.total === 'number' ? works.total : works.items.length
       const hasItems = works.items.length > 0
@@ -1571,25 +2003,29 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
           works.status === 'loading' ? null : h('div', { className: 'mcs-empty-actions' },
             h('button', { type: 'button', className: 'mcs-ghost', onClick: onStart }, text(COPY.worksGoStart))))
       } else {
-        body = h('ul', { className: 'mcs-works' }, works.items.map((work) => h('li', { key: work.id },
-          h('button', { type: 'button', className: 'mcs-work', onClick: () => onSelect(work.id) },
-            work.cover === null || work.cover === undefined
-              ? h('span', { className: 'mcs-work-thumb mcs-work-thumb-empty', 'aria-hidden': true }, h(Icon, { name: 'workbench', size: 20 }))
-              : h('img', {
-                className: 'mcs-work-thumb',
-                src: api.fileUrl(work.id, work.cover),
-                alt: '',
-                loading: 'lazy',
-              }),
-            h('span', { className: 'mcs-work-body' },
-              h('span', { className: 'mcs-work-title', title: work.title }, work.title),
-              h('span', { className: 'mcs-work-meta' }, workSummary(work, text, Date.now(), lang))),
-            h('span', { className: 'mcs-work-cta', 'aria-hidden': true }, h(Icon, { name: 'arrow', size: 14 }))))))
+        body = h('ul', { className: 'mcs-works' }, works.items.map((work) => h(WorkCard, {
+          key: work.id,
+          work,
+          text,
+          api,
+          lang,
+          confirming: confirming === work.id,
+          busy: removing === work.id,
+          onOpen,
+          onRemix,
+          onConfirm: (id) => setConfirming(id),
+          onCancelRemove: () => setConfirming(null),
+          onRemove: (target) => {
+            setConfirming(null)
+            onRemove(target)
+          },
+        })))
       }
 
-      return h('div', { className: 'mcs-page' },
+      return h('div', { className: 'mcs-page mcs-page-wide' },
         h('header', { className: 'mcs-head' },
-          h('h1', { className: 'mcs-title' }, text(COPY.worksTitle))),
+          h('h1', { className: 'mcs-title' }, text(COPY.worksTitle)),
+          h('p', { className: 'mcs-note mcs-works-desc' }, text(COPY.worksDesc))),
         h('section', { className: 'mcs-section' },
           h('div', { className: 'mcs-works-top' },
             h('span', { className: 'mcs-works-count' }, fill(text(COPY.worksCount), { n: total })),
@@ -1866,7 +2302,9 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
         const [busy, setBusy] = useState(false)
         const [status, setStatus] = useState('idle')
         const [works, setWorks] = useState(EMPTY_WORKS)
-        const [selectedWork, setSelectedWork] = useState(null)
+        // 预览浮层：{ id, file }；id 是作品目录名，file 是当前看的那份产物。
+        const [viewer, setViewer] = useState(null)
+        const [removing, setRemoving] = useState(null)
         const [reveal, setReveal] = useState(null)
         const [notice, setNotice] = useState('')
         const alive = useRef(true)
@@ -1878,6 +2316,10 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
         // 侧栏标签页实例（host='tab'）本身就是窄栏，直接横排。
         const [compact, setCompact] = useState(host === 'tab')
         const shellRef = useRef(null)
+        // 工作台本体（不含预览浮层）：浮层打开时给它设 inert。
+        const contentRef = useRef(null)
+        // 打开预览的那个封面按钮：关掉浮层时把焦点还回去（DESIGN 4.2：焦点能返回）。
+        const openerRef = useRef(null)
 
         const applySnapshot = (data) => {
           if (data === null || typeof data !== 'object') return
@@ -1946,10 +2388,49 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
           return () => observer.disconnect()
         }, [])
 
+        // 有作品正被预览：浮层盖住面板时，底下的工作台不能再用 Tab 走进去，整块设成 inert。
+        // （aria-modal 只表达语义，不能替键盘挡住背后的按钮。）
+        const viewerWork = viewer === null
+          ? undefined
+          : works.items.find((work) => work.id === viewer.id)
+        const viewerOpen = viewerWork !== undefined
+        useEffect(() => {
+          const node = contentRef.current
+          if (node === null || node === undefined) return undefined
+          node.inert = viewerOpen
+          if (!viewerOpen && openerRef.current !== null) {
+            const opener = openerRef.current
+            openerRef.current = null
+            opener.focus?.()
+          }
+          return () => {
+            node.inert = false
+          }
+        }, [viewerOpen])
+
         const fail = (cause) => {
           if (!alive.current) return
           setBusy(false)
           setError(t(COPY.startFailed) + String((cause && cause.message) || cause))
+        }
+
+        /**
+         * 开新会话并把指令写进草稿（追加而不是覆盖：用户可能已经写了一半草稿）。
+         * 返回 Promise 时按 Promise 收敛，同步返回时直接算成功；失败交给调用方给的 onFail。
+         */
+        const openDraft = (prompt, done, onFail = fail) => {
+          try {
+            const result = ctx.uiWorkspace.startSession(undefined, { prompt, whenDraftExists: 'append' })
+            // 用 then 判 thenable（而不是 catch）：只要有 then 就按 Promise 收敛，
+            // 不会把「有 then 无 catch」的返回当成同步成功、漏掉 reject。
+            if (result !== null && typeof result === 'object' && typeof result.then === 'function') {
+              Promise.resolve(result).then(done, onFail)
+            } else {
+              done()
+            }
+          } catch (cause) {
+            onFail(cause)
+          }
         }
 
         const start = () => {
@@ -1958,28 +2439,69 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
           setError('')
           setStatus('idle')
           setBusy(true)
-          const prompt = promptFor(preset, t, choice, { root: rootRef.current })
-          const done = () => {
+          openDraft(promptFor(preset, t, choice, { root: rootRef.current }), () => {
             if (!alive.current) return
             setBusy(false)
             setStatus('done')
+          })
+        }
+
+        /** 「做同款」：按这份作品的风格与配色开新对话，草稿里写好指令，内容由用户补。 */
+        const remixWork = (work) => {
+          if (busy) return
+          setNotice('')
+          setBusy(true)
+          const prompt = remixPrompt(work, t, {
+            root: works.root === '' ? rootRef.current : works.root,
+            lang: i18n.store.get(),
+          })
+          openDraft(prompt, () => {
+            if (!alive.current) return
+            setBusy(false)
+            setNotice(t(COPY.remixStarted))
+          }, (cause) => {
+            if (!alive.current) return
+            setBusy(false)
+            setNotice(`${t(COPY.startFailed)}${String((cause && cause.message) || cause)}`)
+          })
+        }
+
+        /**
+         * 「删除」：交给宿主把作品目录移进 .trash（详见 works.js 的 trashWork）。
+         * 成功时接口直接回一份新列表，顺手把预览浮层关掉。
+         */
+        const removeWork = (work) => {
+          if (removing !== null) return
+          setNotice('')
+          setRemoving(work.id)
+          const settle = () => {
+            if (alive.current) setRemoving(null)
           }
-          try {
-            const result = ctx.uiWorkspace.startSession(undefined, {
-              prompt,
-              // 追加而不是覆盖：用户可能已经写了一半草稿。
-              whenDraftExists: 'append',
+          api.remove(work.id)
+            .then((data) => {
+              if (!alive.current) return
+              applySnapshot(data)
+              setViewer(null)
+              setNotice(fill(t(COPY.workRemoved), { title: work.title }))
             })
-            // 用 then 判 thenable（而不是 catch）：只要有 then 就按 Promise 收敛，
-            // 不会把「有 then 无 catch」的返回当成同步成功、漏掉 reject。
-            if (result !== null && typeof result === 'object' && typeof result.then === 'function') {
-              Promise.resolve(result).then(done, fail)
-            } else {
-              done()
-            }
-          } catch (cause) {
-            fail(cause)
+            .catch((cause) => {
+              if (!alive.current) return
+              const code = String(cause?.code ?? cause?.message ?? '')
+              setNotice(`${t(COPY.workRemoveFailed)}${removeProblem(code, t)}`)
+            })
+            .then(settle, settle)
+        }
+
+        const openWork = (work, file) => {
+          try {
+            openerRef.current = typeof document === 'undefined' ? null : (document.activeElement ?? null)
+          } catch {
+            openerRef.current = null
           }
+          setViewer({
+            id: work.id,
+            file: typeof file === 'string' && file !== '' ? file : work.entry,
+          })
         }
 
         const choosePreset = (next) => {
@@ -2085,14 +2607,16 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
           works,
           text: t,
           api,
-          selected: selectedWork,
-          onSelect: setSelectedWork,
+          onOpen: openWork,
+          onRemix: remixWork,
+          onRemove: removeWork,
           onRefresh: loadWorks,
           onStart: () => changeView('start'),
           reveal,
           onReveal: revealTarget,
           // 日期格式跟界面语言走（Intl），不跟系统区域走。
           lang: i18n.store.get(),
+          removing,
         })
         const settingsPage = h(SettingsPage, {
           store,
@@ -2111,7 +2635,7 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
           className: `mcs-root ${host === 'main' ? 'mcs-host-main' : 'mcs-host-tab'}${compact ? ' mcs-compact' : ''}`,
           ref: shellRef,
         },
-        h('div', { className: 'mcs-shell' },
+        h('div', { className: 'mcs-shell', ref: contentRef },
           // 导航用 <div> 而不是 <aside>：视图本身就是 region，再加一个 complementary
           // 地标只会让读屏多绕一圈；nav 自己的 aria-label 足够定位。
           h('div', { className: 'mcs-rail' },
@@ -2133,7 +2657,18 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
             h('div', { className: 'mcs-main' },
               viewPanel('start', startPage),
               viewPanel('works', worksPage),
-              viewPanel('settings', settingsPage)))))
+              viewPanel('settings', settingsPage)))),
+        // 预览浮层是 .mcs-root 的绝对定位子元素：盖住整个工作台面板，而不是整个窗口。
+        viewerWork === undefined ? null : h(WorkViewer, {
+          work: viewerWork,
+          file: viewer.file,
+          text: t,
+          api,
+          reveal,
+          onReveal: revealTarget,
+          onClose: () => setViewer(null),
+          onSelect: (file) => setViewer((prev) => (prev === null ? prev : { ...prev, file })),
+        }))
       }
     }
 
@@ -2272,10 +2807,15 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
         isPickerUnavailable,
         resolveDirectoryPicker,
         relativeTime,
-        workSummary,
         worksProblem,
         errorText,
-        displayFolder,
+        kindsSummary,
+        fileKind,
+        baseName,
+        previewableFiles,
+        themeLabel,
+        remixPrompt,
+        removeProblem,
         EMPTY_WORKS,
         Icon,
         Switch,
@@ -2285,7 +2825,9 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
         StylePicker,
         StartPage,
         WorksPage,
-        WorkDetail,
+        WorkCard,
+        WorkThumb,
+        WorkViewer,
         SettingsPage,
         makePanel,
         makeConfigCard,

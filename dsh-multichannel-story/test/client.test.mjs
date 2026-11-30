@@ -206,6 +206,27 @@ function flatten(node, out = []) {
 const texts = (node) => flatten(node).flatMap((element) => (element.children ?? []).filter((child) => typeof child === 'string'))
 const byClass = (tree, className) => flatten(tree).find((element) => element.props.className === className)
 const byClassAll = (tree, className) => flatten(tree).filter((element) => element.props.className === className)
+// 一个元素可能同时带两个类（`mcs-work-act mcs-work-danger`）：按「包含这个类」取。
+const hasClass = (element, className) => typeof element.props.className === 'string'
+  && element.props.className.split(' ').includes(className)
+
+/** 在原始假树上找元素，不展开函数组件：用来取 Panel 传给某个子组件的 props。 */
+function rawFind(node, predicate) {
+  if (node === null || node === undefined || typeof node !== 'object') return undefined
+  if (Array.isArray(node)) {
+    for (const child of node) {
+      const hit = rawFind(child, predicate)
+      if (hit !== undefined) return hit
+    }
+    return undefined
+  }
+  if (predicate(node)) return node
+  for (const child of node.children ?? []) {
+    const hit = rawFind(child, predicate)
+    if (hit !== undefined) return hit
+  }
+  return undefined
+}
 const byRole = (tree, role) => flatten(tree).filter((element) => element.props.role === role)
 
 /** 作品页 / 设置页要用到的 works 状态；默认「读到位置、还没有作品」。 */
@@ -227,6 +248,7 @@ const fakeWorksApi = (options = {}) => ({
   load: async () => options.load ?? sampleWorks(),
   setRoot: async (path) => (options.setRoot === undefined ? sampleWorks({ root: path }) : options.setRoot(path)),
   resetRoot: async () => (options.resetRoot === undefined ? sampleWorks({ root: '/tmp/mcs-default' }) : options.resetRoot()),
+  remove: async (id) => (options.remove === undefined ? sampleWorks() : options.remove(id)),
   fileUrl: (id, rel) => `multichannel-story/works/${encodeURIComponent(id)}/${rel}`,
 })
 
@@ -1298,6 +1320,18 @@ test('作品接口：带上凭据、错误翻成 code，读不到 JSON 也算接
     },
   }))
   await assert.rejects(() => spa.load(), (error) => error.code === 'read-failed')
+
+  // 删除走 POST，id 放在 JSON 里：作品目录名可能有中文与空格，不拼进 URL。
+  const removedSeen = []
+  const removing = internals.createWorksApi(async (url, init) => {
+    removedSeen.push({ url: String(url), init })
+    return { ok: true, status: 200, json: async () => ({ items: [] }) }
+  })
+  await removing.remove('2026-11-27 一条')
+  assert.ok(removedSeen[0].url.endsWith('/api/works/remove'))
+  assert.equal(removedSeen[0].init.method, 'POST')
+  assert.equal(removedSeen[0].init.headers['content-type'], 'application/json')
+  assert.deepEqual(JSON.parse(removedSeen[0].init.body), { id: '2026-11-27 一条' })
 })
 
 test('作品页：空状态说清「作品就是目录」，并给出去开始的动作', () => {
@@ -1327,11 +1361,13 @@ test('作品页：空状态说清「作品就是目录」，并给出去开始�
   assert.deepEqual(started, [true])
 })
 
-test('作品页：列出作品（封面 + 标题 + 产物说明），点开进详情并能回列表', () => {
+test('作品页：卡片带封面、产物说明与主题；点封面打开预览，做同款 / 删除都在卡片上', () => {
   const work = {
     id: '2026-11-27-一篇长文',
     title: '一篇长文',
-    kind: 'video',
+    kind: 'page',
+    style: 'magazine',
+    theme: 'indigo-porcelain',
     entry: '一篇长文.html',
     cover: 'cards/output/xhs-01-cover.png',
     files: [{ path: '一篇长文.html' }, { path: 'cards/output/xhs-01-cover.png' }],
@@ -1339,14 +1375,14 @@ test('作品页：列出作品（封面 + 标题 + 产物说明），点开进�
     updatedAt: new Date().toISOString(),
     folder: '/tmp/mcs-works/2026-11-27-一篇长文',
   }
-  const works = sampleWorks({ items: [work], total: 1 })
-  const selected = []
+  const opened = []
   const props = {
-    works,
+    works: sampleWorks({ items: [work], total: 1 }),
     text: (leaf) => leaf.zh,
     api: fakeWorksApi(),
-    selected: null,
-    onSelect: (id) => selected.push(id),
+    onOpen: (target, file) => opened.push([target.id, file]),
+    onRemix: () => {},
+    onRemove: () => {},
     onRefresh: () => {},
     onStart: () => {},
     reveal: 'explorer',
@@ -1354,57 +1390,86 @@ test('作品页：列出作品（封面 + 标题 + 产物说明），点开进�
   }
   const list = internals.WorksPage(props)
   assert.equal(byClass(list, 'mcs-works-count').children[0], '1 份作品')
-  const thumb = byClass(list, 'mcs-work-thumb')
-  assert.equal(thumb.type, 'img')
-  assert.ok(thumb.props.src.includes('xhs-01-cover.png'))
-  assert.equal(thumb.props.loading, 'lazy')
-  const meta = byClass(list, 'mcs-work-meta').children[0]
-  assert.ok(meta.includes('网页') && meta.includes('卡片 6 张') && meta.includes('封面 2 张'), meta)
-  byClass(list, 'mcs-work').props.onClick()
-  assert.deepEqual(selected, [work.id])
-  // 有文件管理器时两条「在文件夹中打开」都会画出来（列表头 + 详情）。
-  assert.ok(texts(list).includes(internals.COPY.worksOpenFolder.zh))
 
-  const back = []
-  const detail = internals.WorksPage({ ...props, selected: work.id })
-  assert.ok(byClass(detail, 'mcs-detail-title') !== undefined, '详情用自己的标题')
-  assert.deepEqual(texts(byClass(detail, 'mcs-detail-title')), [work.title])
-  const frame = byClass(detail, 'mcs-preview-frame')
-  assert.ok(frame !== undefined, 'HTML 产物页内预览')
-  assert.ok(frame.props.sandbox.includes('allow-scripts'), '页面自己的交互要能跑')
-  assert.ok(!frame.props.sandbox.includes('allow-same-origin'), '不能给作品页面宿主同源身份')
-  assert.equal(byClassAll(detail, 'mcs-file').length, 2)
-  byClass(detail, 'mcs-back').props.onClick()
-  assert.deepEqual(back, [])
-  const detailBack = internals.WorksPage({ ...props, selected: work.id, onSelect: (id) => back.push(id) })
-  byClass(detailBack, 'mcs-back').props.onClick()
-  assert.deepEqual(back, [null])
+  // 封面就是「打开预览」按钮：点它进浮层，而不是开新标签页（桌面端新窗口打不开）。
+  const cover = byClass(list, 'mcs-work-cover')
+  assert.equal(cover.type, 'img')
+  assert.ok(cover.props.src.includes('xhs-01-cover.png'))
+  assert.equal(cover.props.loading, 'lazy')
+  byClass(list, 'mcs-work-open').props.onClick()
+  assert.deepEqual(opened, [[work.id, '一篇长文.html']])
+
+  const kicker = byClass(list, 'mcs-work-kicker').children[0]
+  assert.ok(kicker.includes('网页') && kicker.includes('卡片 6 张') && kicker.includes('封面 2 张'), kicker)
+  assert.equal(byClass(list, 'mcs-work-title').children[0], work.title)
+  assert.equal(byClass(list, 'mcs-work-theme').children[0], '主题 杂志风·靛蓝瓷')
+
+  // 卡片上直接有「做同款」与「删除」；列表头仍有「在文件夹中打开」。
+  const all = texts(list)
+  assert.ok(all.includes(internals.COPY.workRemix.zh))
+  assert.ok(all.includes(internals.COPY.worksOpenFolder.zh))
+  assert.equal(flatten(list).find((element) => hasClass(element, 'mcs-work-del')).props['aria-label'], '删除「一篇长文」')
 })
 
-test('作品详情：图片与视频各自用对应的预览元素', () => {
-  const base = {
-    works: sampleWorks(),
+test('作品页：做同款调用回调；删除第一下只进确认态，确认后才交给宿主', () => {
+  const work = {
+    id: 'w1',
+    title: '一条',
+    kind: 'page',
+    entry: 'index.html',
+    cover: null,
+    files: [{ path: 'index.html' }],
+    counts: { pages: 1, cards: 0, covers: 0, videos: 0 },
+    updatedAt: new Date().toISOString(),
+  }
+  const remixed = []
+  const removed = []
+  const mounted = mount(internals.WorksPage, {
+    works: sampleWorks({ items: [work], total: 1 }),
     text: (leaf) => leaf.zh,
     api: fakeWorksApi(),
-    selected: null,
-    onSelect: () => {},
+    onOpen: () => {},
+    onRemix: (target) => remixed.push(target.id),
+    onRemove: (target) => removed.push(target.id),
     onRefresh: () => {},
     onStart: () => {},
     reveal: null,
     onReveal: () => {},
-  }
-  const image = { id: 'a', title: '图', entry: 'cards/output/xhs-01.png', cover: null, files: [{ path: 'cards/output/xhs-01.png' }], counts: { pages: 0, cards: 1, covers: 0, videos: 0 }, updatedAt: new Date().toISOString() }
-  const video = { ...image, id: 'b', title: '视频', entry: '成片.mp4', counts: { pages: 0, cards: 0, covers: 0, videos: 1 } }
-  assert.equal(byClass(internals.WorkDetail({ ...base, work: image }), 'mcs-preview-image').type, 'img')
-  const player = byClass(internals.WorkDetail({ ...base, work: video }), 'mcs-preview-video')
-  assert.equal(player.type, 'video')
-  assert.equal(player.props.controls, true)
+  }, { id: 'works' })
+
+  const remix = flatten(mounted.tree).find((button) => hasClass(button, 'mcs-work-act') && texts(button).includes(internals.COPY.workRemix.zh))
+  assert.ok(remix !== undefined, '卡片上要有做同款')
+  remix.props.onClick()
+  assert.deepEqual(remixed, ['w1'])
+
+  flatten(mounted.tree).find((element) => hasClass(element, 'mcs-work-del')).props.onClick()
+  assert.deepEqual(removed, [], '第一下只是问一次，不直接删')
+  assert.ok(texts(mounted.tree).includes(internals.COPY.workRemoveConfirm.zh))
+  const cancel = flatten(mounted.tree).find((button) => hasClass(button, 'mcs-work-act') && texts(button).includes(internals.COPY.workRemoveCancel.zh))
+  assert.ok(cancel !== undefined, '确认态要能取消')
+  cancel.props.onClick()
+  assert.ok(!texts(mounted.tree).includes(internals.COPY.workRemoveConfirm.zh), '取消后回到普通动作')
+
+  flatten(mounted.tree).find((element) => hasClass(element, 'mcs-work-del')).props.onClick()
+  const confirm = flatten(mounted.tree).find((button) => hasClass(button, 'mcs-work-act') && texts(button).includes(internals.COPY.workRemoveConfirm.zh))
+  confirm.props.onClick()
+  assert.deepEqual(removed, ['w1'])
 })
 
-test('作品列表：没有封面的作品画占位图标，不是坏图', () => {
-  const work = {
-    id: 'no-cover',
-    title: '没有封面',
+test('作品页：没有封面时网页作品用实时缩略图，其它类型画占位图标', () => {
+  const page = {
+    id: 'page-only',
+    title: '只有网页',
+    kind: 'page',
+    entry: 'index.html',
+    cover: null,
+    files: [{ path: 'index.html' }],
+    counts: { pages: 1, cards: 0, covers: 0, videos: 0 },
+    updatedAt: new Date().toISOString(),
+  }
+  const pdf = {
+    id: 'pdf-only',
+    title: '只有 PDF',
     kind: 'files',
     entry: 'notes.pdf',
     cover: null,
@@ -1412,43 +1477,222 @@ test('作品列表：没有封面的作品画占位图标，不是坏图', () =>
     counts: { pages: 0, cards: 0, covers: 0, videos: 0 },
     updatedAt: new Date().toISOString(),
   }
-  const tree = internals.WorksPage({
-    works: sampleWorks({ items: [work], total: 1 }),
+  const props = (items) => ({
+    works: sampleWorks({ items, total: items.length }),
     text: (leaf) => leaf.zh,
     api: fakeWorksApi(),
-    selected: null,
-    onSelect: () => {},
+    onOpen: () => {},
+    onRemix: () => {},
+    onRemove: () => {},
     onRefresh: () => {},
     onStart: () => {},
     reveal: null,
     onReveal: () => {},
   })
-  assert.equal(byClass(tree, 'mcs-work-thumb mcs-work-thumb-empty') !== undefined, true)
-  assert.equal(byClass(tree, 'mcs-work-thumb'), undefined, '没有封面时不该渲染 <img>')
+  const pageTree = internals.WorksPage(props([page]))
+  assert.ok(byClass(pageTree, 'mcs-work-live') !== undefined, '网页作品没有封面时挂实时缩略图容器')
+  assert.equal(byClass(pageTree, 'mcs-work-cover'), undefined, '没有封面时不该渲染 <img>')
+  const pdfTree = internals.WorksPage(props([pdf]))
+  assert.ok(byClass(pdfTree, 'mcs-work-glyph') !== undefined, 'PDF / 视频这类没有缩略图时画占位图标')
+  assert.equal(byClass(pdfTree, 'mcs-work-live'), undefined)
 })
 
-test('作品详情：选中的作品被删掉后回落到列表，而不是空白页', () => {
-  const tree = internals.WorksPage({
-    works: sampleWorks({ items: [], total: 0 }),
+test('作品浮层：网页用 iframe 且不给同源；文件条能切到同一份作品的其它产物', () => {
+  const work = {
+    id: 'w1',
+    title: '一条',
+    kind: 'page',
+    entry: 'index.html',
+    cover: null,
+    files: [{ path: 'index.html' }, { path: 'cards/output/xhs-01.png' }, { path: '长图.png' }, { path: 'notes.txt' }],
+    counts: { pages: 1, cards: 1, covers: 0, videos: 0 },
+    updatedAt: new Date().toISOString(),
+  }
+  const selected = []
+  const viewer = internals.WorkViewer({
+    work,
+    file: 'index.html',
     text: (leaf) => leaf.zh,
     api: fakeWorksApi(),
-    selected: '已经不在了',
-    onSelect: () => {},
-    onRefresh: () => {},
-    onStart: () => {},
     reveal: null,
     onReveal: () => {},
+    onClose: () => {},
+    onSelect: (file) => selected.push(file),
   })
-  assert.ok(byClass(tree, 'mcs-works-top') !== undefined, '应回到列表')
-  assert.ok(texts(tree).includes(internals.COPY.worksEmptyTitle.zh))
+  const frame = byClass(viewer, 'mcs-viewer-page')
+  assert.ok(frame.props.src.includes('index.html'))
+  assert.ok(frame.props.sandbox.includes('allow-scripts'), '页面自己的设置面板要能跑')
+  assert.ok(!frame.props.sandbox.includes('allow-same-origin'), '不能给作品页面宿主同源身份')
+  assert.ok(texts(viewer).includes(internals.COPY.viewerNotePage.zh), '要说明页面里能换配色与字体')
+
+  // notes.txt 不在面板里预览，所以文件条只列三份可预览产物，且入口排第一并选中。
+  const files = byClassAll(viewer, 'mcs-viewer-file')
+  assert.deepEqual(files.map((button) => button.children[0]), ['index.html', 'xhs-01.png', '长图.png'])
+  assert.equal(files[0].props['aria-pressed'], 'true')
+  files[1].props.onClick()
+  assert.deepEqual(selected, ['cards/output/xhs-01.png'])
 })
 
-test('详情里的目录按存放位置缩写（和列表一致），缩不了就原样', () => {
-  const works = sampleWorks({ root: '/tmp/mcs-works', displayRoot: '~/Documents/DSH/内容工作台' })
-  assert.equal(internals.displayFolder({ folder: '/tmp/mcs-works/一条' }, works), '~/Documents/DSH/内容工作台/一条')
-  assert.equal(internals.displayFolder({ folder: '/elsewhere/x' }, works), '/elsewhere/x', '不在存放位置里就原样')
-  assert.equal(internals.displayFolder({}, works), '')
-  assert.equal(internals.displayFolder({ folder: '/tmp/x' }, { root: '', displayRoot: '' }), '/tmp/x')
+test('作品浮层：图片 / 视频 / PDF / 不支持的类型用各自的元素；Esc 关闭', () => {
+  const base = {
+    text: (leaf) => leaf.zh,
+    api: fakeWorksApi(),
+    reveal: null,
+    onReveal: () => {},
+    onClose: () => {},
+    onSelect: () => {},
+  }
+  const work = (entry, extra = {}) => ({
+    id: 'w', title: '一条', kind: 'files', entry, cover: null,
+    files: [{ path: entry }],
+    counts: { pages: 0, cards: 0, covers: 0, videos: 0 },
+    updatedAt: new Date().toISOString(),
+    ...extra,
+  })
+  assert.equal(byClass(internals.WorkViewer({ ...base, work: work('cards/output/xhs-01.png'), file: 'cards/output/xhs-01.png' }), 'mcs-viewer-image').type, 'img')
+  const player = byClass(internals.WorkViewer({ ...base, work: work('成片.mp4'), file: '成片.mp4' }), 'mcs-viewer-video')
+  assert.equal(player.type, 'video')
+  assert.equal(player.props.controls, true)
+  // PDF 交给浏览器内置阅读器：和网页一样用 iframe，但不加 sandbox。
+  const pdf = byClass(internals.WorkViewer({ ...base, work: work('报告.pdf'), file: '报告.pdf' }), 'mcs-viewer-page')
+  assert.equal(pdf.props.sandbox, undefined)
+
+  const closed = []
+  const viewer = internals.WorkViewer({ ...base, work: work('notes.txt'), file: 'notes.txt', onClose: () => closed.push(true) })
+  assert.ok(texts(viewer).includes(internals.COPY.viewerNoPreview.zh))
+  viewer.props.onKeyDown({ key: 'Escape', preventDefault() {} })
+  assert.deepEqual(closed, [true])
+})
+
+test('作品页：做同款开新会话并写进风格；删除调接口并把列表换成新的一份', async () => {
+  const work = {
+    id: 'w1',
+    title: '一条',
+    kind: 'page',
+    style: 'swiss',
+    theme: 'ikb',
+    entry: 'index.html',
+    cover: null,
+    files: [{ path: 'index.html' }],
+    counts: { pages: 1, cards: 0, covers: 0, videos: 0 },
+    updatedAt: new Date().toISOString(),
+    folder: '/tmp/works/w1',
+  }
+  let items = [work]
+  const calls = []
+  globalThis.fetch = async (url, init) => {
+    const text = String(url)
+    calls.push({ url: text, init })
+    if (text.endsWith('/api/works/remove')) {
+      items = []
+      return { ok: true, status: 200, json: async () => ({ root: '/tmp/works', displayRoot: '/tmp/works', defaultRoot: '/tmp/works', exists: true, items, total: 0 }) }
+    }
+    if (text.endsWith('/api/works')) {
+      return { ok: true, status: 200, json: async () => ({ root: '/tmp/works', displayRoot: '/tmp/works', defaultRoot: '/tmp/works', exists: true, items, total: items.length }) }
+    }
+    return { ok: false, status: 404, json: async () => ({ error: 'not-found' }) }
+  }
+  try {
+    const fake = fakeContext()
+    const mounted = mountPanel(fake)
+    await settle()
+    navTo(mounted.tree, 'works').props.onClick()
+    await settle()
+
+    const remix = flatten(mounted.tree).find((button) => hasClass(button, 'mcs-work-act') && texts(button).includes(internals.COPY.workRemix.zh))
+    remix.props.onClick()
+    await settle()
+    const draft = fake.started[0][1].prompt
+    assert.ok(draft.includes('--style swiss --theme ikb'), '做同款要沿用作品的风格与配色')
+    assert.ok(draft.includes('/tmp/works/w1'), '要指向这份作品的目录')
+    assert.ok(draft.includes('/tmp/works'), '产物仍写回同一个存放位置')
+
+    // WorksPage 的确认态是它自己的 state，测试里被 flatten 展开时不进入 Panel 的渲染上下文；
+    // 这里直接取 Panel 传给它的 onRemove，验的是「确认之后」那段接线（确认态本身在 WorksPage 单测里）。
+    const worksElement = rawFind(mounted.tree, (element) => element.type === internals.WorksPage)
+    worksElement.props.onRemove(work)
+    await settle()
+    const post = calls.find((call) => call.url.endsWith('/api/works/remove'))
+    assert.equal(post.init.method, 'POST')
+    assert.deepEqual(JSON.parse(post.init.body), { id: 'w1' })
+    assert.ok(texts(mounted.tree).includes('已把「一条」移到存放位置的 .trash，可以从文件夹里找回。'), '删除后要给一条可恢复的说明')
+    assert.ok(texts(mounted.tree).includes(internals.COPY.worksEmptyTitle.zh), '列表换成接口回的新一份')
+  } finally {
+    delete globalThis.fetch
+  }
+})
+
+test('作品页：删除失败时保留列表，并按错误码说明原因', async () => {
+  const work = {
+    id: 'w1',
+    title: '一条',
+    kind: 'page',
+    entry: 'index.html',
+    cover: null,
+    files: [{ path: 'index.html' }],
+    counts: { pages: 1, cards: 0, covers: 0, videos: 0 },
+    updatedAt: new Date().toISOString(),
+    folder: '/tmp/works/w1',
+  }
+  globalThis.fetch = async (url) => {
+    const text = String(url)
+    if (text.endsWith('/api/works/remove')) {
+      return { ok: false, status: 500, json: async () => ({ error: 'rename-failed' }) }
+    }
+    if (text.endsWith('/api/works')) {
+      return { ok: true, status: 200, json: async () => ({ root: '/tmp/works', displayRoot: '/tmp/works', defaultRoot: '/tmp/works', exists: true, items: [work], total: 1 }) }
+    }
+    return { ok: false, status: 404, json: async () => ({ error: 'not-found' }) }
+  }
+  try {
+    const fake = fakeContext()
+    const mounted = mountPanel(fake)
+    await settle()
+    navTo(mounted.tree, 'works').props.onClick()
+    await settle()
+    const worksElement = rawFind(mounted.tree, (element) => element.type === internals.WorksPage)
+    worksElement.props.onRemove(work)
+    await settle()
+    const notice = texts(mounted.tree).find((line) => line.startsWith(internals.COPY.workRemoveFailed.zh))
+    assert.ok(notice !== undefined, '要给一条失败提示')
+    assert.ok(notice.includes(internals.COPY.workRemoveErrors['rename-failed'].zh), notice)
+    assert.ok(byClass(mounted.tree, 'mcs-work') !== undefined, '失败后作品仍留在列表里')
+  } finally {
+    delete globalThis.fetch
+  }
+})
+
+test('作品页：列表里已经没有正在预览的作品时，Panel 会关掉浮层', async () => {
+  // 面板挂载后先有一份作品，再刷新成空列表：shownWork 找不到 → 浮层不再渲染。
+  let items = [{
+    id: 'w1', title: '一条', kind: 'page', entry: 'index.html', cover: null,
+    files: [{ path: 'index.html' }], counts: { pages: 1, cards: 0, covers: 0, videos: 0 },
+    updatedAt: new Date().toISOString(),
+  }]
+  globalThis.fetch = async (url) => {
+    if (String(url).endsWith('/api/works')) {
+      return { ok: true, status: 200, json: async () => ({ root: '/tmp/works', displayRoot: '/tmp/works', defaultRoot: '/tmp/works', exists: true, items, total: items.length }) }
+    }
+    return { ok: false, status: 404, json: async () => ({ error: 'not-found' }) }
+  }
+  try {
+    const fake = fakeContext()
+    const mounted = mountPanel(fake)
+    await settle()
+    navTo(mounted.tree, 'works').props.onClick()
+    await settle()
+    byClass(mounted.tree, 'mcs-work-open').props.onClick()
+    await settle()
+    assert.ok(byClass(mounted.tree, 'mcs-viewer') !== undefined, '点封面打开预览浮层')
+    items = []
+    const refresh = byClassAll(mounted.tree, 'mcs-ghost').find((button) => texts(button).includes(internals.COPY.worksRefresh.zh))
+    assert.ok(refresh !== undefined)
+    refresh.props.onClick()
+    await settle()
+    assert.equal(byClass(mounted.tree, 'mcs-viewer'), undefined, '作品没了，浮层跟着关掉')
+  } finally {
+    delete globalThis.fetch
+  }
 })
 
 test('作品页读不到接口：说明宿主没有作品接口，而不是丢一个错误码', () => {
@@ -1824,7 +2068,7 @@ test('相对时间：超过 30 天按界面语言用 Intl 格式化', () => {
   assert.ok(en.includes('/'), en)
 })
 
-test('作品详情：Esc 返回列表', () => {
+test('作品浮层：Esc 关闭（全屏时先退全屏）', () => {
   const work = {
     id: 'esc',
     title: '一条',
@@ -1835,17 +2079,108 @@ test('作品详情：Esc 返回列表', () => {
     counts: { pages: 1, cards: 0, covers: 0, videos: 0 },
     updatedAt: new Date().toISOString(),
   }
-  const back = []
-  const detail = internals.WorkDetail({
+  const closed = []
+  const viewer = internals.WorkViewer({
     work,
+    file: 'index.html',
     text: (leaf) => leaf.zh,
     api: fakeWorksApi(),
-    onBack: () => back.push(true),
     reveal: null,
     onReveal: () => {},
+    onClose: () => closed.push(true),
+    onSelect: () => {},
   })
-  detail.props.onKeyDown({ key: 'Escape', preventDefault() {} })
-  assert.deepEqual(back, [true])
+  // 全屏时第一次 Esc 先交给浏览器退全屏，浮层留着；不在全屏时 Esc 才关。
+  globalThis.document.fullscreenElement = { id: 'viewer' }
+  try {
+    viewer.props.onKeyDown({ key: 'Escape', preventDefault() {} })
+    assert.deepEqual(closed, [], '全屏时 Esc 不关浮层')
+  } finally {
+    delete globalThis.document.fullscreenElement
+  }
+  viewer.props.onKeyDown({ key: 'Escape', preventDefault() {} })
+  assert.deepEqual(closed, [true])
+})
+
+test('文件类型：归类、文件条顺序、去重与兜底', () => {
+  assert.equal(internals.fileKind('a.HTML'), 'page', '大写后缀也认')
+  assert.equal(internals.fileKind('cards/output/xhs-01.png'), 'image')
+  assert.equal(internals.fileKind('成片.MOV'), 'video')
+  assert.equal(internals.fileKind('报告.pdf'), 'pdf')
+  assert.equal(internals.fileKind('article.md'), 'other')
+  assert.equal(internals.fileKind(''), 'other')
+
+  const work = {
+    entry: 'index.html',
+    files: [
+      { path: 'index.html' },
+      { path: 'cards/output/xhs-01.png' },
+      { path: 'notes.txt' },
+      { path: 'cards/output/xhs-01.png' },
+      { path: '成片.mp4' },
+    ],
+  }
+  assert.deepEqual(internals.previewableFiles(work), ['index.html', 'cards/output/xhs-01.png', '成片.mp4'], '入口排第一、不可预览的过滤、重复的只留一次')
+  assert.deepEqual(internals.previewableFiles({ entry: 'notes.txt', files: [{ path: 'notes.txt' }] }), [], '一份都不可预览时文件条为空')
+  assert.equal(internals.baseName('cards/output/xhs-01.png'), 'xhs-01.png')
+})
+
+test('做同款：已知主题写 --style/--theme；品牌主题与读不出主题时退回「沿用这份作品」', () => {
+  const zh = (leaf) => leaf.zh
+  const en = (leaf) => leaf.en
+  const base = { id: 'w', title: '一条', folder: '/tmp/works/w' }
+  const known = internals.remixPrompt({ ...base, style: 'swiss', theme: 'ikb' }, zh, { root: '/tmp/works' })
+  assert.ok(known.includes('--style swiss --theme ikb'), known)
+  assert.ok(known.includes('克莱因蓝'), known)
+  assert.ok(known.includes('/tmp/works/w'), '要指向这份作品')
+  assert.ok(known.includes('产物目录'), '要写回同一个存放位置')
+
+  // 品牌主题是 gz-theme 的 brand 流程现算的，不在 themes.json 里：不能编一个 --theme brand。
+  const brand = internals.remixPrompt({ ...base, style: 'magazine', theme: 'brand' }, zh, {})
+  assert.ok(!brand.includes('--theme brand'), brand)
+  assert.ok(brand.includes('沿用这份作品'), brand)
+  assert.equal(internals.themeLabel('magazine', 'brand', zh), internals.COPY.brandTheme.zh)
+  assert.equal(internals.themeLabel('swiss', 'unknown-theme', zh), 'unknown-theme', '认不出的主题原样显示，不吞')
+
+  const english = internals.remixPrompt({ ...base, style: 'swiss', theme: 'ikb' }, en, { root: '/tmp/works' })
+  assert.ok(english.includes('--style swiss --theme ikb'))
+  assert.ok(english.includes('Make a new piece'), english)
+})
+
+test('删除失败：认得的码给原因，认不出的码给通用说明而不是裸错误码', () => {
+  const zh = (leaf) => leaf.zh
+  assert.equal(internals.removeProblem('rename-failed', zh), internals.COPY.workRemoveErrors['rename-failed'].zh)
+  assert.equal(internals.removeProblem('trash-failed', zh), internals.COPY.workRemoveErrors['trash-failed'].zh)
+  assert.equal(internals.removeProblem('http-500', zh), internals.COPY.workRemoveUnknown.zh)
+  assert.equal(internals.removeProblem('', zh), internals.COPY.workRemoveUnknown.zh)
+})
+
+test('作品浮层：不在面板里预览的文件仍列出名字与数量', () => {
+  const work = {
+    id: 'w',
+    title: '一条',
+    kind: 'page',
+    entry: 'index.html',
+    cover: null,
+    files: [{ path: 'index.html' }, { path: 'article.md' }, { path: 'annotations.json' }],
+    counts: { pages: 1, cards: 0, covers: 0, videos: 0 },
+    updatedAt: new Date().toISOString(),
+  }
+  const viewer = internals.WorkViewer({
+    work,
+    file: 'index.html',
+    text: (leaf) => leaf.zh,
+    api: fakeWorksApi(),
+    reveal: null,
+    onReveal: () => {},
+    onClose: () => {},
+    onSelect: () => {},
+  })
+  assert.ok(texts(viewer).includes(internals.COPY.viewerOtherFiles.zh.replace('{n}', '2')), '折叠区要说明还有多少个文件')
+  const more = byClass(viewer, 'mcs-viewer-more')
+  assert.ok(more !== undefined)
+  assert.ok(texts(viewer).includes('article.md'))
+  assert.ok(texts(viewer).includes('annotations.json'))
 })
 
 test('设置页：说明与错误都关联到输入框（aria-describedby / aria-invalid）', async () => {

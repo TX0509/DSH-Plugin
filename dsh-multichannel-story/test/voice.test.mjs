@@ -202,6 +202,70 @@ test('sample：成功生成、落盘为正式文件名、再次调用不再起�
   assert.equal(calls.filter((call) => !call.args.includes('import edge_tts')).length, 1, '缓存命中不再起进程')
 })
 
+test('sample：缓存文件被删掉之后会重新生成（不会一直回 404 到重启）', async (t) => {
+  const dir = tempDir(t)
+  const id = VOICE_SAMPLES[0].id
+  const calls = []
+  const service = createVoiceService({ spawnImpl: makeSpawn(t, { calls }), cacheDir: dir })
+  const first = await service.sample(id)
+  assert.ok(existsSync(first.file))
+
+  // README 就教用户怎么删缓存：内存里记过的文件没了，必须重新生成，而不是一直返回死路径。
+  rmSync(first.file)
+  const again = await service.sample(id)
+  assert.ok(existsSync(again.file), '删掉缓存后要重新生成')
+  assert.equal(calls.filter((call) => !call.args.includes('import edge_tts')).length, 2, '第二次真的又跑了一次生成')
+})
+
+test('cachedSample：只读缓存不触发生成，非法 id 给 bad-voice', async (t) => {
+  const dir = tempDir(t)
+  const calls = []
+  const service = createVoiceService({ spawnImpl: makeSpawn(t, { calls }), cacheDir: dir })
+  assert.equal(service.cachedSample(VOICE_SAMPLES[0].id), null, '没生成过就是 null')
+  assert.deepEqual(calls, [], '不许因为 peek 去跑 python')
+  assert.throws(() => service.cachedSample('zh-CN-Evil'), (error) => error.code === 'bad-voice')
+})
+
+test('python 起不来（EACCES 之类）与「没有 python」分开报，别让人去装一个装了的 python', async (t) => {
+  const dir = tempDir(t)
+  const spawnImpl = () => {
+    const child = new EventEmitter()
+    child.stdout = new EventEmitter()
+    child.stderr = new EventEmitter()
+    child.kill = () => {}
+    setImmediate(() => child.emit('error', Object.assign(new Error('EACCES'), { code: 'EACCES' })))
+    return child
+  }
+  const service = createVoiceService({ spawnImpl, cacheDir: dir })
+  assert.deepEqual(await service.capability(), { available: false, reason: 'python-failed' })
+  await assert.rejects(service.sample(VOICE_SAMPLES[0].id), (error) => error.code === 'python-failed')
+})
+
+test('dispose：插件停用时把还在跑的 python 杀掉，不留后台进程', async (t) => {
+  const dir = tempDir(t)
+  const killed = []
+  const spawnImpl = (command, args) => {
+    if (args.includes('import edge_tts')) return fakeChild({ code: 0 })
+    const child = new EventEmitter()
+    child.stdout = new EventEmitter()
+    child.stderr = new EventEmitter()
+    child.kill = (signal) => {
+      killed.push(signal)
+      // 真实的 kill 之后也会 close：这里不 close，验证 dispose 本身不依赖它。
+    }
+    return child
+  }
+  // timeoutMs 调小：假子进程被 kill 后不会自己 close（真实进程会），别让用例等满 20 秒。
+  const service = createVoiceService({ spawnImpl, cacheDir: dir, timeoutMs: 100 })
+  const pending = service.sample(VOICE_SAMPLES[0].id).catch((error) => error)
+  // 等 python 真的起来（探测 + 生成两次 spawn）
+  await new Promise((resolve) => setTimeout(resolve, 30))
+  service.dispose()
+  assert.deepEqual(killed, ['SIGKILL'], 'dispose 要杀掉在跑的子进程')
+  const result = await pending
+  assert.equal(result instanceof Error, true)
+})
+
 test('sample：新进程复用磁盘上的缓存（不重新合成）', async (t) => {
   const dir = tempDir(t)
   const id = VOICE_SAMPLES[1].id

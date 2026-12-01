@@ -271,7 +271,11 @@ test('webServer 可用时注册作品前缀路由；不可用时只提供技能'
   assert.equal(withServer.routes[0].kind, 'prefix')
   assert.equal(withServer.routes[0].path, WORKS_BASE)
   assert.equal(typeof withServer.routes[0].handler, 'function')
-  assert.deepEqual(withServer.effects, ['dsh-multichannel-story: skill provider', 'dsh-multichannel-story: works routes'])
+  assert.deepEqual(withServer.effects, [
+    'dsh-multichannel-story: skill provider',
+    'dsh-multichannel-story: works routes',
+    'dsh-multichannel-story: voice samples',
+  ], '路由与试听清理都注册在子作用域里（随 webServer 一起回收）')
   assert.equal(withServer.providers.length, 1, '技能照旧注册')
 
   const without = fakeContext()
@@ -821,13 +825,18 @@ test('serveFile：content-length 按打开时的真实大小，不吃旧快照',
 /** 假音色服务：能力与样本都受用例控制，不碰 python。 */
 function fakeVoice(options = {}) {
   const calls = []
+  const cache = new Map()
   return {
     calls,
     capability: async () => options.capability ?? { available: true },
+    // HEAD 只看缓存：与真实实现一致（不触发生成）。
+    cachedSample: (id) => cache.get(id) ?? null,
     sample: async (id) => {
       calls.push(id)
       if (typeof options.sample === 'function') return options.sample(id)
-      return { file: options.file, bytes: options.bytes ?? 0 }
+      const value = { file: options.file, bytes: options.bytes ?? 0 }
+      cache.set(id, value)
+      return value
     },
   }
 }
@@ -849,6 +858,13 @@ test('音色试听：能力探测与样本下发（一次生成、按音频返�
   await unavailable(fakeReq({ url: `${WORKS_BASE}/api/voice/capability`, headers: { host: '127.0.0.1:1' } }), res)
   assert.deepEqual(res.json(), { available: false, reason: 'no-edge-tts' }, '缺依赖要如实报原因')
 
+  // HEAD 只回头部，而且**不许触发生成**（预检 / 代理的 HEAD 不该白跑一次 TTS 外呼）。
+  const early = fakeRes()
+  const beforeGenerate = voice.calls.length
+  await router(fakeReq({ method: 'HEAD', url: `${WORKS_BASE}/api/voice/sample?voice=zh-CN-YunjianNeural`, headers: { host: '127.0.0.1:1' } }), early)
+  assert.equal(early.status, 404, '还没生成过：HEAD 回 404 而不是去合成')
+  assert.equal(voice.calls.length, beforeGenerate, 'HEAD 不能触发生成')
+
   const audio = fakeRes()
   const done = finished(audio)
   await router(fakeReq({
@@ -862,12 +878,14 @@ test('音色试听：能力探测与样本下发（一次生成、按音频返�
   assert.equal(audio.text(), '\u0001\u0002\u0003\u0004\u0005\u0006')
   assert.deepEqual(voice.calls, ['zh-CN-YunjianNeural'], '只请求了被点的那一个音色')
 
-  // HEAD 只回头部：<audio> 预检与浏览器缓存都用得上。
+  // 生成过之后再 HEAD：回头部，且同样不新增生成。
   const head = fakeRes()
+  const afterGenerate = voice.calls.length
   await router(fakeReq({ method: 'HEAD', url: `${WORKS_BASE}/api/voice/sample?voice=zh-CN-YunjianNeural`, headers: { host: '127.0.0.1:1' } }), head)
   assert.equal(head.status, 200)
   assert.equal(head.headers['content-length'], '6')
   assert.equal(head.text(), '')
+  assert.equal(voice.calls.length, afterGenerate, 'HEAD 命中缓存也不重复生成')
 })
 
 test('音色试听：非法音色 400、缺依赖 503、上游失败 502，方法不对 405', async (t) => {

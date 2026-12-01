@@ -16,6 +16,11 @@
  * `edge_tts` 库决定），每个音色只生成一次、之后读磁盘缓存；失败不重试、不排队重试。
  *
  * 写在磁盘上的东西只有 `<DSH_HOME>/multichannel-story/voice-samples/<voice>.mp3`。
+ *
+ * 为什么直接 `node:child_process` 而不是宿主的 `ctx.subprocess` 服务：试听是可降级能力，
+ * 把 `subprocess` 写进 inject 会让插件在缺这个服务的宿主上整体不激活（连技能都不注册）。
+ * 这里用 spawn(cmd, args) 调本机 python，命令与参数全是本模块常量 + 白名单值，不经 shell；
+ * python 候选顺序与技能脚本（mcs.mjs）一致，多 python 时可用 DSH_PYTHON 指定。
  */
 
 import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync } from 'node:fs'
@@ -152,6 +157,7 @@ export function runCommand(spawnImpl, command, args, timeoutMs) {
     try {
       child = spawnImpl(command, args, { stdio: ['ignore', 'pipe', 'pipe'] })
     } catch {
+      // spawn 同步抛错：按「这个命令不可用」处理（调用方会换下一个候选）。
       resolve({ code: -1, stdout: '', stderr: '', missing: true })
       return
     }
@@ -180,7 +186,12 @@ export function runCommand(spawnImpl, command, args, timeoutMs) {
     child.stderr?.on?.('data', (chunk) => {
       stderr = collect(stderr, String(chunk))
     })
-    child.on?.('error', () => finish({ code: -1, stdout, stderr, missing: true }))
+    child.on?.('error', (error) => {
+      // 只有 ENOENT 才是「没有这个命令」；EACCES / EMFILE / 沙箱拦截是「命令在但起不来」，
+      // 两者都报 no-python 会让用户去装一个已经装好的 python。
+      const missing = error?.code === 'ENOENT'
+      finish({ code: -1, stdout, stderr, missing, failed: !missing })
+    })
     child.on?.('close', (code) => finish({ code: typeof code === 'number' ? code : -1, stdout, stderr }))
   })
 }
@@ -208,13 +219,38 @@ export function createVoiceService({
   const inflight = new Map()
   /** 依赖探测结果（带 TTL）：装好 edge-tts 之后不用重启 DSH。 */
   let capabilityCache = null
+  /** 正在跑的子进程：插件停用/升级时一起收掉，别留一个最长 20 秒的后台 python。 */
+  const children = new Set()
+  const spawnTracked = (command, args, options) => {
+    const child = spawnImpl(command, args, options)
+    try {
+      children.add(child)
+      const forget = () => children.delete(child)
+      child.on?.('close', forget)
+      child.on?.('error', forget)
+    } catch {
+      // 拿不到事件接口也不影响生成本身
+    }
+    return child
+  }
 
   const sampleFile = (id) => join(cacheDir, `${id}.mp3`)
 
   /** 磁盘上已有的合格样本直接用（跨进程、跨次启动都有效）。 */
   const cached = (id) => {
     const hit = ready.get(id)
-    if (hit !== undefined) return hit
+    if (hit !== undefined) {
+      // 内存里记过的文件也可能被用户删掉（README 就教了怎么删缓存）。命中也要 stat 一次：
+      // 否则 sample() 会一直返回一个已经不存在的路径，路由回 404，直到进程重启才恢复。
+      try {
+        const stats = statSync(hit.file)
+        if (stats.isFile() && stats.size >= MIN_SAMPLE_BYTES) return hit
+      } catch {
+        // 掉到下面重新生成
+      }
+      ready.delete(id)
+      return null
+    }
     try {
       const stats = statSync(sampleFile(id))
       if (stats.isFile() && stats.size >= MIN_SAMPLE_BYTES) {
@@ -240,10 +276,11 @@ export function createVoiceService({
       if (now() - capabilityCache.at < ttl) return capabilityCache.value
     }
     let sawPython = false
+    let unusable = false
     let value = { available: false, reason: 'no-python' }
     for (const [command, prefix] of candidates) {
       const result = await runCommand(
-        spawnImpl,
+        spawnTracked,
         command,
         [...prefix, '-c', 'import edge_tts'],
         8_000,
@@ -254,24 +291,29 @@ export function createVoiceService({
         value = { available: true }
         break
       }
-      // python 在，但没装 edge_tts：记下来，继续试别的 python。
-      value = { available: false, reason: 'no-edge-tts' }
+      // 进程根本起不来（权限 / 沙箱 / 资源不足）与「python 在但没装 edge-tts」要分开，
+      // 否则会让用户去装一个已经装好的依赖。
+      if (result.failed === true) unusable = true
+      value = { available: false, reason: unusable ? 'python-failed' : 'no-edge-tts' }
     }
     if (!sawPython) value = { available: false, reason: 'no-python' }
     capabilityCache = { at: now(), value }
     return value
   }
 
-  /** 找到第一个「有 edge_tts」的 python；找不到时给原因。 */
+  /** 找到第一个「有 edge_tts」的 python；找不到时给可解释的原因。 */
   const findPython = async () => {
     let sawPython = false
+    let unusable = false
     for (const [command, prefix] of candidates) {
-      const result = await runCommand(spawnImpl, command, [...prefix, '-c', 'import edge_tts'], 8_000)
+      const result = await runCommand(spawnTracked, command, [...prefix, '-c', 'import edge_tts'], 8_000)
       if (result.missing) continue
       sawPython = true
       if (result.code === 0) return { command, prefix }
+      if (result.failed === true) unusable = true
     }
-    throw failure(sawPython ? 'no-edge-tts' : 'no-python')
+    if (!sawPython) throw failure('no-python')
+    throw failure(unusable ? 'python-failed' : 'no-edge-tts')
   }
 
   const generate = async (id) => {
@@ -289,7 +331,7 @@ export function createVoiceService({
     // 先写临时文件再 rename：中途失败不会留下半个 mp3 被当成缓存。
     const tmp = `${sampleFile(id)}.${process.pid}-${Math.random().toString(36).slice(2, 8)}.part`
     const args = [...prefix, '-c', PY_SCRIPT, SAMPLE_TEXT, id, tmp, spec.pitch, SAMPLE_RATE]
-    const result = await runCommand(spawnImpl, command, args, timeoutMs)
+    const result = await runCommand(spawnTracked, command, args, timeoutMs)
     const cleanup = () => {
       try {
         rmSync(tmp, { force: true })
@@ -303,8 +345,9 @@ export function createVoiceService({
     }
     if (result.code !== 0) {
       cleanup()
-      // 探测通过还会失败，基本是网络 / 上游限流：给一个统一的失败码，不把 stderr 透给浏览器。
-      throw failure('tts-failed')
+      // 探测通过还会失败：进程根本没起来（缺失 / 权限 / 沙箱）算依赖问题，
+      // 其余（网络、上游限流）算上游失败。都不把 stderr 透给浏览器。
+      throw failure(result.missing || result.failed === true ? 'python-failed' : 'tts-failed')
     }
     let stats = null
     try {
@@ -346,6 +389,32 @@ export function createVoiceService({
       })
       inflight.set(id, request)
       return request
+    },
+    /**
+     * 只看已有缓存、不触发生成。给 HEAD 用：预检 / 代理的 HEAD 不该白跑一次 TTS 外呼。
+     * @param {string} id 音色 id
+     * @returns {{ file: string, bytes: number } | null}
+     */
+    cachedSample: (id) => {
+      if (!VOICE_SAMPLES.some((item) => item.id === id)) throw failure('bad-voice')
+      return cached(id)
+    },
+    /**
+     * 停用 / 卸载插件时调用：杀掉还在跑的 python，清掉内存缓存。
+     * 磁盘上的样本不删（那是用户下次还要用的缓存；卸载清理由 install.mjs --uninstall 负责）。
+     */
+    dispose: () => {
+      for (const child of children) {
+        try {
+          child.kill?.('SIGKILL')
+        } catch {
+          // 已经退出
+        }
+      }
+      children.clear()
+      ready.clear()
+      inflight.clear()
+      capabilityCache = null
     },
     /** 测试与排障用：清掉进程内缓存（不动磁盘）。 */
     reset: () => {

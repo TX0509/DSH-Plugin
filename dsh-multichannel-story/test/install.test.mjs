@@ -181,6 +181,27 @@ test('--uninstall 移除链接与登记，并保留 manifest 备份', (t) => {
   assert.ok(backups.length >= 2, `应有安装与卸载两次备份，实际 ${backups.join(', ')}`)
 })
 
+test('--uninstall 顺手清理试听缓存，但只在真卸载时（--dry-run / --check 不动）', (t) => {
+  const { home } = fakeDshHome(t)
+  const configDir = join(home, 'multichannel-story')
+  const samples = join(configDir, 'voice-samples')
+  mkdirSync(samples, { recursive: true })
+  writeFileSync(join(samples, 'zh-CN-YunjianNeural.mp3'), Buffer.alloc(2048, 1))
+  writeFileSync(join(configDir, 'config.json'), '{"root":"/tmp/works"}\n')
+
+  // 预演与检查：缓存必须留着（用户还没决定卸载）。
+  runInstall(home, ['--uninstall', '--dry-run'])
+  assert.equal(existsSync(samples), true, '--dry-run 不许删缓存')
+  runInstall(home, ['--check'])
+  assert.equal(existsSync(samples), true, '--check 不许删缓存')
+
+  assert.equal(runInstall(home, []).code, 0)
+  const removed = runInstall(home, ['--uninstall'])
+  assert.equal(removed.code, 0, removed.output)
+  assert.equal(existsSync(samples), false, '卸载要清掉试听缓存')
+  assert.equal(existsSync(join(configDir, 'config.json')), true, '不能顺手删用户的存放位置配置')
+})
+
 test('--uninstall 遇到指向别处的链接时拒绝动手（不留孤儿登记）', (t) => {
   const { home, profileDir, manifestPath, linkPath } = fakeDshHome(t)
   const other = foreignCheckout(t)

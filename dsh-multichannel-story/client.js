@@ -103,6 +103,7 @@ window.__ModuleLoader__.load({
       voicePreview: { zh: '试听', en: 'Preview' },
       voicePreviewBusy: { zh: '正在生成试听…', en: 'Generating preview…' },
       voicePreviewStop: { zh: '停止试听', en: 'Stop preview' },
+      voicePreviewRecheck: { zh: '重新检测', en: 'Check again' },
       voicePreviewHint: {
         zh: '试听用的是成片同一个声音与语速；每个音色只生成一次。',
         en: 'The preview uses the same voice and pace as the final cut; each voice is generated once.',
@@ -114,6 +115,14 @@ window.__ModuleLoader__.load({
       voicePreviewNoEdge: {
         zh: '这台机器还不能试听：python 里没有 edge-tts，先 `python3 -m pip install edge-tts`。',
         en: 'Preview unavailable: edge-tts is missing, run `python3 -m pip install edge-tts`.',
+      },
+      voicePreviewPythonFailed: {
+        zh: '这台机器还不能试听：python 起不来（可能被沙箱或权限拦下），看 README 的「音色试听」。',
+        en: 'Preview unavailable: python could not start (sandbox or permissions); see “Voice preview” in the README.',
+      },
+      voicePreviewUnknown: {
+        zh: '这台机器还没检测到试听能力：宿主没有这个接口，或检测失败。',
+        en: 'Preview capability was not detected: the host has no such route, or the check failed.',
       },
       voicePreviewFailed: {
         zh: '试听没生成出来（可能是网络或上游限流），再点一次试试。',
@@ -958,6 +967,8 @@ window.__ModuleLoader__.load({
         load: () => request(apiUrl('api/works')),
         // 热点页：默认走 Host 的 5 分钟缓存；用户点「刷新」时 force=1 直接问上游。
         loadHot: ({ force = false } = {}) => request(apiUrl(`api/hot${force ? '?force=1' : ''}`), { signal: hotTimeout() }),
+        // 能力探测也要超时：Host 侧最多要试 5–7 个 python 候选，卡住时不该让按钮一直悬着。
+        voiceCapability: () => request(apiUrl('api/voice/capability'), { signal: hotTimeout() }),
         setRoot: (path) => request(apiUrl('api/root'), {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
@@ -975,10 +986,8 @@ window.__ModuleLoader__.load({
           body: JSON.stringify({ id }),
         }),
         fileUrl: (id, rel) => apiUrl(`works/${encodeURIComponent(id)}/${String(rel).split('/').map(encodeURIComponent).join('/')}`),
-        // 音色试听：先问本机能不能生成（决定按钮可用性与提示），再给出样本地址交给 <audio>。
-        // 直接给音频 URL（而不是先 fetch 成 blob）是为了让浏览器自己做流式播放与 seek；
-        // 失败原因由 capability 先一步说清楚，播放阶段的错误只给一句通用提示。
-        voiceCapability: () => request(apiUrl('api/voice/capability')),
+        // 音色试听：样本地址直接交给 <audio>（浏览器自己做流式播放与 seek）；
+        // 能不能试听由上面的能力探测决定。
         voiceSampleUrl: (voice) => apiUrl(`api/voice/sample?voice=${encodeURIComponent(voice)}`),
       }
     }
@@ -1574,7 +1583,6 @@ window.__ModuleLoader__.load({
 .mcs-voice-play { display: inline-flex; align-items: center; gap: 6px; min-height: 28px; padding: 0 10px; border-radius: 999px; color: var(--ink2); font-size: calc(var(--mcs-fs) - 2px); box-shadow: inset 0 0 0 .5px var(--line); }
 .mcs-voice-play:hover { background: var(--hover); color: var(--ink); }
 .mcs-voice-play[aria-pressed="true"] { color: var(--ink); box-shadow: inset 0 0 0 1px var(--accent); }
-.mcs-voice-play[aria-disabled="true"] { cursor: default; opacity: .6; }
 .mcs-voice-hint { min-width: 0; color: var(--ink3); font-size: calc(var(--mcs-fs) - 2px); line-height: 19px; }
 .mcs-video-custom { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 12px; }
 .mcs-video-field { display: inline-flex; align-items: center; gap: 8px; }
@@ -2572,10 +2580,13 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
       const voice = VOICES.find((item) => item.id === normalized.voice) ?? VOICES[0]
       // 试听：先问 Host 本机能不能生成（python + edge-tts），能才给可点的按钮。
       // null = 还在探测；{available:false,reason} = 明确说缺什么，而不是画一个点了没反应的按钮。
+      // 不可用时的按钮文案是「重新检测」而不是死按钮：用户按 README 装完 edge-tts 后点一下就生效，
+      // 不用刷新页面（Host 侧负例结果只缓存 30 秒，连点也只会偶尔真探测一次）。
       const [capability, setCapability] = useState(null)
       const [preview, setPreview] = useState({ status: 'idle', voice: null })
       const audioRef = useRef(null)
       const aliveRef = useRef(true)
+      const probeRef = useRef(null)
       const settle = (status, voiceId) => {
         if (!aliveRef.current) return
         setPreview({ status, voice: voiceId })
@@ -2595,28 +2606,35 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
         stopAudio()
         settle('idle', null)
       }
-      useEffect(() => {
-        aliveRef.current = true
-        let cancelled = false
+      /** 探测本机能力：并发调用共用一个请求；卸载后不再 setState。 */
+      const probeCapability = () => {
         const probe = api?.voiceCapability
         if (typeof probe !== 'function') {
-          setCapability({ available: false, reason: 'no-api' })
-          return undefined
+          const value = { available: false, reason: 'no-api' }
+          if (aliveRef.current) setCapability(value)
+          return Promise.resolve(value)
         }
-        Promise.resolve()
+        if (probeRef.current !== null) return probeRef.current
+        const request = Promise.resolve()
           .then(() => probe())
-          .then((info) => {
-            if (cancelled) return
-            setCapability(info !== null && typeof info === 'object'
-              ? { available: info.available === true, reason: info.reason }
-              : { available: false, reason: 'unknown' })
+          .then((info) => (info !== null && typeof info === 'object'
+            ? { available: info.available === true, reason: info.reason }
+            : { available: false, reason: 'unknown' }))
+          .catch(() => ({ available: false, reason: 'unknown' }))
+          .then((value) => {
+            probeRef.current = null
+            if (aliveRef.current) setCapability(value)
+            return value
           })
-          .catch(() => {
-            if (!cancelled) setCapability({ available: false, reason: 'unknown' })
-          })
+        probeRef.current = request
+        return request
+      }
+      useEffect(() => {
+        aliveRef.current = true
+        probeCapability()
         return () => {
-          cancelled = true
           aliveRef.current = false
+          probeRef.current = null
           stopAudio()
         }
       }, [])
@@ -2628,12 +2646,14 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
       const capabilityKnown = capability !== null
       const canPreview = capabilityKnown && capability.available === true && typeof api?.voiceSampleUrl === 'function'
       const previewing = preview.status === 'playing' || preview.status === 'loading'
-      const togglePreview = () => {
-        if (!canPreview) return
-        if (previewing) {
-          stopPreview()
-          return
-        }
+      /**
+       * 开始播放。
+       * 每个回调都先校验 `audioRef.current === audio`：切换音色 / 停止之后，旧元素的
+       * playing / ended / error 可能迟到，没有这道守卫就会把新一次试听的状态覆盖掉
+       * （表现为「明明在响却显示试听失败」）。
+       */
+      const startPreview = () => {
+        if (typeof api?.voiceSampleUrl !== 'function') return
         stopAudio()
         const AudioConstructor = typeof Audio === 'function' ? Audio : null
         if (AudioConstructor === null) {
@@ -2644,14 +2664,25 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
         const audio = new AudioConstructor(api.voiceSampleUrl(normalized.voice))
         audio.preload = 'auto'
         audioRef.current = audio
-        const onPlaying = () => settle('playing', normalized.voice)
+        const current = () => audioRef.current === audio
+        const onPlaying = () => {
+          if (current()) settle('playing', normalized.voice)
+        }
         const onEnded = () => {
+          if (!current()) return
           audioRef.current = null
           settle('idle', null)
         }
         const onError = () => {
+          if (!current()) return
           audioRef.current = null
           settle('error', normalized.voice)
+          // <audio> 的 error 事件不带状态码：再探一次能力，依赖掉了就换成依赖提示，
+          // 别让「没装 edge-tts」被说成「网络或上游限流」。
+          probeCapability().then((info) => {
+            if (!aliveRef.current || info.available === true) return
+            setCapability(info)
+          }, () => {})
         }
         audio.addEventListener?.('playing', onPlaying)
         audio.addEventListener?.('ended', onEnded)
@@ -2661,27 +2692,58 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
           if (playing !== null && typeof playing === 'object' && typeof playing.catch === 'function') {
             playing.catch(() => {
               // play() 被拒（自动播放策略 / 加载失败）：只报一次，别让 Promise 变成未捕获。
-              if (audioRef.current === audio) audioRef.current = null
+              if (!current()) return
+              audioRef.current = null
               settle('error', normalized.voice)
             })
           }
         } catch {
-          audioRef.current = null
-          settle('error', normalized.voice)
+          if (current()) {
+            audioRef.current = null
+            settle('error', normalized.voice)
+          }
         }
       }
+      const togglePreview = () => {
+        if (previewing) {
+          stopPreview()
+          return
+        }
+        if (canPreview) {
+          startPreview()
+          return
+        }
+        // 不可用：这一次点击当「重新检测」。装好 edge-tts 之后点一下就变成「试听」并直接播放。
+        probeCapability().then((info) => {
+          if (!aliveRef.current || info.available !== true) return
+          startPreview()
+        }, () => {})
+      }
+      const probing = !capabilityKnown
       const previewLabel = preview.status === 'loading'
         ? text(COPY.voicePreviewBusy)
         : previewing
           ? text(COPY.voicePreviewStop)
-          : text(COPY.voicePreview)
-      const previewHint = preview.status === 'error'
-        ? text(COPY.voicePreviewFailed)
-        : capabilityKnown && !canPreview
-          ? capability.reason === 'no-edge-tts' || capability.reason === 'no-python'
-            ? text(capability.reason === 'no-python' ? COPY.voicePreviewNoPython : COPY.voicePreviewNoEdge)
-            : text(COPY.voicePreviewNoEdge)
-          : text(COPY.voicePreviewHint)
+          : canPreview || probing
+            ? text(COPY.voicePreview)
+            : text(COPY.voicePreviewRecheck)
+      // 原因分流：只有「确实没有 edge-tts」才让用户去装；未知原因不能把人引去 pip install。
+      const unavailableHint = !capabilityKnown
+        ? ''
+        : capability.reason === 'no-python'
+          ? text(COPY.voicePreviewNoPython)
+          : capability.reason === 'no-edge-tts'
+            ? text(COPY.voicePreviewNoEdge)
+            : capability.reason === 'python-failed'
+              ? text(COPY.voicePreviewPythonFailed)
+              : text(COPY.voicePreviewUnknown)
+      const previewHint = !capabilityKnown
+        ? text(COPY.voicePreviewHint)
+        : !canPreview
+          ? unavailableHint
+          : preview.status === 'error'
+            ? text(COPY.voicePreviewFailed)
+            : text(COPY.voicePreviewHint)
       const custom = normalized.size === VIDEO_SIZE_CUSTOM
       const sizeItems = VIDEO_SIZES.map((item) => ({ id: item.id, label: text(item.label) }))
       const voiceItems = VOICES.map((item) => ({ id: item.id, label: `${text(item.name)} · ${text(item.tag)}` }))
@@ -2725,12 +2787,12 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
             type: 'button',
             className: 'mcs-voice-play',
             onClick: togglePreview,
-            // 不可用时不用 disabled（会把焦点摘掉、读屏也听不到原因）：aria-disabled + 下面那行说明。
-            'aria-disabled': canPreview ? undefined : 'true',
+            // 不可用时不是死按钮：点击会重新检测（装好 edge-tts 后点一下就变成「试听」），
+            // 所以这里不用 aria-disabled——那会让读屏认为它不可操作。
             'aria-pressed': previewing ? 'true' : 'false',
-            'aria-busy': preview.status === 'loading' ? 'true' : undefined,
+            'aria-busy': preview.status === 'loading' || probing ? 'true' : undefined,
             'aria-describedby': `${baseId}-video-voice-preview-hint`,
-            title: canPreview ? undefined : previewHint,
+            title: canPreview || probing ? undefined : previewHint,
           },
           h(Icon, { name: previewing ? 'stop' : 'play', size: 14 }),
           previewLabel),

@@ -464,14 +464,27 @@ export function createWorksRouter({ store, requestRejection, hot = createHotServ
     if (rest === '/api/voice/sample') {
       if (req.method !== 'GET' && req.method !== 'HEAD') return sendJson(res, 405, { error: 'method' })
       const id = url.searchParams.get('voice') ?? ''
+      // HEAD 只回已经生成好的样本：预检 / 代理的 HEAD 不该白跑一次 TTS 外呼（最长 20 秒）。
+      if (req.method === 'HEAD') {
+        try {
+          const cachedSample = voice.cachedSample(id)
+          if (cachedSample === null) return sendJson(res, 404, { error: 'not-generated' })
+          return serveFile(req, res, cachedSample.file, cachedSample.bytes)
+        } catch (error) {
+          const code = typeof error?.code === 'string' ? error.code : 'not-generated'
+          return sendJson(res, code === 'bad-voice' ? 400 : 404, { error: code })
+        }
+      }
       try {
         const sample = await voice.sample(id)
         return serveFile(req, res, sample.file, sample.bytes)
       } catch (error) {
         const code = typeof error?.code === 'string' ? error.code : 'tts-failed'
         if (code === 'bad-voice') return sendJson(res, 400, { error: code })
-        // 依赖缺失是可解释的状态（前端会提示去装 edge-tts），与「上游失败」分开。
-        if (code === 'no-python' || code === 'no-edge-tts') return sendJson(res, 503, { error: code })
+        // 依赖类问题（没装 / 装坏了 / python 起不来）与「上游失败」分开：前端据此说不同的话。
+        if (code === 'no-python' || code === 'no-edge-tts' || code === 'python-failed') {
+          return sendJson(res, 503, { error: code })
+        }
         return sendJson(res, 502, { error: code === 'cache-failed' ? code : 'tts-failed' })
       }
     }
@@ -618,12 +631,15 @@ export function apply(ctx) {
         return 403
       }
     }
-    const router = createWorksRouter({ store, requestRejection })
+    const voice = createVoiceService()
+    const router = createWorksRouter({ store, requestRejection, voice })
     const register = () => server.register({ kind: 'prefix', path: WORKS_BASE, handler: router })
-    const label = 'dsh-multichannel-story: works routes'
-    // 子注入作用域自己有 effect 时优先用它：路由随作用域销毁，而不是随整个插件。
-    if (scope !== undefined && typeof scope.effect === 'function') scope.effect(register, label)
-    else ctx.effect(register, label)
+    // 子注入作用域自己有 effect 时优先用它：路由与试听用的 python 都随作用域销毁，
+    // 而不是随整个插件（插件停用 / 升级时把还在跑的 python 收掉，别留最长 20 秒的后台任务）。
+    const useScope = scope !== undefined && typeof scope.effect === 'function'
+    const effect = (fn, label) => (useScope ? scope.effect(fn, label) : ctx.effect(fn, label))
+    effect(register, 'dsh-multichannel-story: works routes')
+    effect(() => () => voice.dispose(), 'dsh-multichannel-story: voice samples')
   })
 }
 

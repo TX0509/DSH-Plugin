@@ -3515,7 +3515,7 @@ test('音色试听：音频元素 error 事件（样本取不到）也回到未�
   assert.ok(texts(ctx.tree).join(' ').includes(internals.COPY.voicePreviewFailed.zh))
 })
 
-test('音色试听：缺 edge-tts / 缺 python 时如实说明，并且不画成一个能点的按钮', async (t) => {
+test('音色试听：缺 edge-tts / 缺 python 时如实说明，按钮变成「重新检测」而不是死按钮', async (t) => {
   installFakeAudio(t)
   for (const [reason, copy] of [
     ['no-edge-tts', internals.COPY.voicePreviewNoEdge.zh],
@@ -3526,12 +3526,36 @@ test('音色试听：缺 edge-tts / 缺 python 时如实说明，并且不画成
     })))
     await settle()
     const button = byClass(ctx.tree, 'mcs-voice-play')
-    assert.equal(button.props['aria-disabled'], 'true', `${reason} 要标成不可用`)
+    assert.ok(texts(button).includes(internals.COPY.voicePreviewRecheck.zh), `${reason} 时按钮要说「重新检测」`)
+    assert.equal(button.props['aria-disabled'], undefined, '按钮真的可点（重新探测），不该标成不可操作')
     assert.equal(button.props.disabled, undefined, '不要用 disabled：焦点会被摘掉')
     assert.ok(texts(ctx.tree).join(' ').includes(copy), `要说清缺什么：${copy}`)
-    button.props.onClick()
-    assert.equal(globalThis.Audio === undefined ? 0 : 0, 0)
   }
+})
+
+test('音色试听：装好依赖后点「重新检测」就能直接播，不用刷新页面', async (t) => {
+  const instances = installFakeAudio(t)
+  let available = false
+  const probes = []
+  const ctx = mount(internals.VideoPicker, voicePickerProps(fakeVoiceApi({
+    voiceCapability: () => {
+      probes.push(available)
+      return Promise.resolve(available ? { available: true } : { available: false, reason: 'no-edge-tts' })
+    },
+  })))
+  await settle()
+  assert.equal(probes.length, 1, '挂载时只探测一次')
+  assert.ok(texts(byClass(ctx.tree, 'mcs-voice-play')).includes(internals.COPY.voicePreviewRecheck.zh))
+
+  // 用户装上 edge-tts：再点一次 = 重新探测，可用就直接开始播。
+  available = true
+  byClass(ctx.tree, 'mcs-voice-play').props.onClick()
+  await settle()
+  assert.equal(probes.length, 2, '点击会重新探测一次')
+  assert.equal(instances.length, 1, '探测到可用之后直接开始播放，不用再点一次')
+  instances[0].emit('playing')
+  await settle()
+  assert.ok(texts(byClass(ctx.tree, 'mcs-voice-play')).includes(internals.COPY.voicePreviewStop.zh))
 })
 
 test('音色试听：探测失败或宿主没有该接口时降级成说明，不抛错', async (t) => {
@@ -3540,14 +3564,78 @@ test('音色试听：探测失败或宿主没有该接口时降级成说明，�
     voiceCapability: () => Promise.reject(new Error('boom')),
   })))
   await settle()
-  assert.equal(byClass(failed.tree, 'mcs-voice-play').props['aria-disabled'], 'true')
-  assert.ok(texts(failed.tree).join(' ').includes(internals.COPY.voicePreviewNoEdge.zh))
+  assert.ok(texts(byClass(failed.tree, 'mcs-voice-play')).includes(internals.COPY.voicePreviewRecheck.zh), '探测失败也给「重新检测」')
+  // 探测失败不等于「没有 edge-tts」：不能把人引去 pip install 一个可能已经装好的依赖。
+  assert.ok(texts(failed.tree).join(' ').includes(internals.COPY.voicePreviewUnknown.zh))
 
   // 老宿主 / 没有作品接口：api 上根本没有这两个方法，也不能让面板起不来。
   const legacy = mount(internals.VideoPicker, voicePickerProps(undefined))
   await settle()
-  assert.equal(byClass(legacy.tree, 'mcs-voice-play').props['aria-disabled'], 'true')
-  assert.ok(texts(legacy.tree).join(' ').includes(internals.COPY.voicePreviewNoEdge.zh))
+  assert.ok(texts(byClass(legacy.tree, 'mcs-voice-play')).includes(internals.COPY.voicePreviewRecheck.zh))
+  assert.ok(texts(legacy.tree).join(' ').includes(internals.COPY.voicePreviewUnknown.zh), '没有接口 ≠ 缺 edge-tts')
+})
+
+test('音色试听：不可用时点一下只重新检测，绝不起播', async (t) => {
+  const instances = installFakeAudio(t)
+  const ctx = mount(internals.VideoPicker, voicePickerProps(fakeVoiceApi({
+    voiceCapability: () => Promise.resolve({ available: false, reason: 'no-edge-tts' }),
+  })))
+  await settle()
+  byClass(ctx.tree, 'mcs-voice-play').props.onClick()
+  await settle()
+  assert.equal(instances.length, 0, '依赖不可用时点击不能真的去播')
+})
+
+test('音色试听：播放失败后再探一次能力，依赖掉了就改口说依赖而不是网络', async (t) => {
+  const instances = installFakeAudio(t)
+  let available = true
+  let probes = 0
+  const ctx = mount(internals.VideoPicker, voicePickerProps(fakeVoiceApi({
+    voiceCapability: () => {
+      probes += 1
+      return Promise.resolve(available ? { available: true } : { available: false, reason: 'no-edge-tts' })
+    },
+  })))
+  await settle()
+  byClass(ctx.tree, 'mcs-voice-play').props.onClick()
+  await settle()
+  assert.equal(probes, 1, '挂载时探测一次')
+
+  // 播放期间依赖被卸掉：error 事件不带状态码，靠再探一次能力把原因说对。
+  available = false
+  instances[0].emit('error')
+  await settle()
+  assert.ok(probes >= 2, '失败后要重新探测一次能力')
+  assert.ok(
+    texts(ctx.tree).join(' ').includes(internals.COPY.voicePreviewNoEdge.zh),
+    '依赖没了要说去装 edge-tts，而不是「网络或上游限流」',
+  )
+})
+
+test('音色试听：旧音频的迟到事件不会覆盖当前状态（切音色 / 停止之后）', async (t) => {
+  const instances = installFakeAudio(t)
+  const ctx = mount(internals.VideoPicker, voicePickerProps(fakeVoiceApi()))
+  await settle()
+
+  // 播放中主动停止：元素被丢掉，它迟到的 playing / error 都不许再把状态改回去。
+  byClass(ctx.tree, 'mcs-voice-play').props.onClick()
+  instances[0].emit('playing')
+  await settle()
+  assert.equal(byClass(ctx.tree, 'mcs-voice-play').props['aria-pressed'], 'true')
+
+  byClass(ctx.tree, 'mcs-voice-play').props.onClick()
+  await settle()
+  assert.equal(byClass(ctx.tree, 'mcs-voice-play').props['aria-pressed'], 'false', '停止后回到未播放')
+
+  instances[0].emit('error')
+  instances[0].emit('playing')
+  await settle()
+  const button = byClass(ctx.tree, 'mcs-voice-play')
+  assert.equal(button.props['aria-pressed'], 'false')
+  assert.ok(
+    texts(ctx.tree).join(' ').includes(internals.COPY.voicePreviewHint.zh),
+    '迟到的 error 不能把提示改成「试听失败」',
+  )
 })
 
 test('音色试听：换音色时停掉正在响的那一段', async (t) => {

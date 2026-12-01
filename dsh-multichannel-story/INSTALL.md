@@ -90,7 +90,7 @@ Windows 上额外看这几项（本轮没有 Windows 真机，这部分是给你
 - 左侧边栏出现「内容工作台」入口，点开是工作台：左侧一列导航（分组「创作」：开始 / 热点 / 作品，底部固定：设置），右侧是内容。热点页见 3.3。开始页 = 三档产物预设（每张卡片右端一张装饰缩略图）+ 风格与配色 + 成片规格与音色（**只在「含视频」档位出现**：四个平台档 + 自定义宽高、八个音色 + 一个「试听」按钮）+ 「开始」按钮（可见文字只有「开始」）+ 一行状态提示（导语、检查清单、四步流程与提示词预览都已移除）；作品页见 3.2；设置页是两个分组标题（`入口与偏好` + `存放位置`，15px，不是页面大标题）。
 - 缩略图是**内联 SVG 线稿**（图形数据在 `client.js`，包内没有图片文件），颜色跟随主题 token，所以亮色/暗色都不需要另配图。**看不到缩略图**时先确认插件已装到当前 profile、并已完全重启；当前版本以 **设置 → 插件** 里显示的为准，不要照本文件里的版本号。
 - 主按钮写进草稿的是**自然语言指令**（点名 `multichannel-story` 技能），不是斜杠命令：这样已有草稿时追加进去也能生效；斜杠命令仍可手动输入。指令末尾会另起一段留一行内容占位「（内容：把文章全文贴在这里，或把文件上传到输入框；有推文 / 网页链接、原帖截图也一并贴进来，贴完再发送）」——写入的是模板，内容仍要你自己给：贴正文、用输入框自带的上传/附件，或把 X/推文链接与现成截图贴进来。
-- 「试听」用**成片同一个 edge-tts 声音**（同 voice id、同 `rate`/`pitch`）合成一句台词，由 Host 调用本机 python 生成、落盘缓存到 `$DSH_HOME/multichannel-story/voice-samples/`，每个音色只生成一次。需要本机 `python3 -c "import edge_tts"` 能过（`python3 -m pip install edge-tts`）；没装时按钮标为不可用并写明原因，**不影响「开始」**。装好后 30 秒内即可使用，不必重启 DSH；多个 python 时用 `DSH_PYTHON=/path/to/python` 指定，见 3.5。
+- 「试听」用**成片同一个 edge-tts 声音**（同 voice id、同 `rate`/`pitch`）合成一句台词，由 Host 调用本机 python 生成、落盘缓存到 `$DSH_HOME/multichannel-story/voice-samples/`，每个音色只生成一次。需要本机 `python3 -c "import edge_tts"` 能过（`python3 -m pip install edge-tts`）；没装时按钮变成「重新检测」并写明原因，点一下会重新探测，**不影响「开始」**；装好后不用重启 DSH、也不用刷新页面，再点一下即可（Host 侧结果缓存 30 秒）。多个 python 时用 `DSH_PYTHON=/path/to/python` 指定，见 3.5（也会自动找 `~/.local/opt/*/bin/python3` 与 Homebrew 前缀）。
 - 若装了 `dsh-better-sidebar`，右侧栏也会多一个同名标签页（没装自动跳过）。
 - 默认显示入口；工作台里的开关与 **设置 → 插件 → 内容工作台 → 配置** 里的开关是同一个偏好。
 - 关掉入口只是隐藏 UI：`/multichannel-story` 和技能目录里那一条始终可用；关掉时若正停在工作台会自动回到会话。
@@ -124,7 +124,7 @@ node scripts/install.mjs --uninstall
 # plugin_manager(action="remove_bundle", target="dsh-multichannel-story")
 ```
 
-卸载后技能立即从目录消失；profile `package.json` 的备份文件可以手动删除（它们只在排障时有用）。卸载写盘失败时会还原登记并保留链接，不会留下「登记没了、链接还在」的孤儿。
+卸载后技能立即从目录消失；profile `package.json` 的备份文件可以手动删除（它们只在排障时有用）。脚本卸载时还会顺手清掉音色试听缓存 `$DSH_HOME/multichannel-story/voice-samples`（不动 `config.json` 里的存放位置，也不动作品）；用应用内插件管理卸载时不会删这份缓存，可手动 `rm -rf`。卸载写盘失败时会还原登记并保留链接，不会留下「登记没了、链接还在」的孤儿。
 
 ## 5. 换机 / 迁移
 

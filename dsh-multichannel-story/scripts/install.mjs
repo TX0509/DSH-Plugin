@@ -439,6 +439,21 @@ function main() {
     }
   }
 
+  // 卸载时清掉本插件自己的缓存（音色试听样本）。放着不管的话用户以为卸载干净了，
+  // 家目录里还留着一份 200KB+ 的音频。只删这一个子目录：config.json（存放位置）与作品都不动。
+  if (options.uninstall && !options.check && !options.dryRun && failures === 0) {
+    const samples = path.join(dshHome(), 'multichannel-story', 'voice-samples')
+    try {
+      if (fs.existsSync(samples)) {
+        fs.rmSync(samples, { recursive: true, force: true })
+        console.log('[ok] 已清理试听缓存 ' + samples)
+      }
+    } catch (error) {
+      // 清不掉不算卸载失败：缓存可以手动删，别让用户以为卸载没成功。
+      console.log('[warn] 试听缓存没清理掉（' + error.message + '），可手动删除 ' + samples)
+    }
+  }
+
   console.log('')
   if (options.check) {
     console.log(failures === 0 ? '检查完成：全部已安装。' : '检查完成：有 ' + failures + ' 个 profile 未就绪。')

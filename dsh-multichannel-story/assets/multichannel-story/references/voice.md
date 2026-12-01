@@ -3,25 +3,35 @@
 ## 用户已明确的长期偏好
 
 - **所有视频必须有声音**，不允许静音成片。
-- 配音是**自然男声**、中文口语，避免机械念稿：短句、有停顿、有起伏。
+- **默认云健男声**（`zh-CN-YunjianNeural`），中文口语，避免机械念稿：短句、有停顿、有起伏。
+- 用户在指令或工作台里**选过音色就照做**（女声、方言一样算），不要当成需要纠正的偏好，也不要再问一遍。
+- 用户没选、指令里也没写音色，才按默认云健，并且可以一句话问是否要换。
 
 ## 音色目录（edge-tts，zh-CN，实测可用）
 
-| 音色 ID | 名字 | 性格标签 | 适合 | 备注 |
-| --- | --- | --- | --- | --- |
-| `zh-CN-YunjianNeural` | 云健 | Passion | 纪实/解说/商业复盘（**默认**） | 成熟男声，起伏最自然 |
-| `zh-CN-YunyangNeural` | 云扬 | Professional / Reliable | 新闻播报、严肃财经 | 稳、正式，稍像主播 |
-| `zh-CN-YunxiNeural` | 云希 | Lively / Sunshine | 轻快、年轻向内容 | 偶发返回空音频，失败就重试或换云健 |
-| `zh-CN-YunxiaNeural` | 云夏 | Cute | 少年音、轻松科普 | 偏幼，正式内容慎用 |
+| 音色 ID | 名字 | 性格 | 适合 |
+| --- | --- | --- | --- |
+| `zh-CN-YunjianNeural` | 云健 | 纪实/解说 | 纪实、解说、商业复盘（**默认**，起伏最自然） |
+| `zh-CN-YunyangNeural` | 云扬 | 新闻播报 | 新闻、严肃财经，稳而正式，稍像主播 |
+| `zh-CN-YunxiNeural` | 云希 | 阳光轻快 | 年轻向内容；偶发返回空音频，失败就重试或换云健 |
+| `zh-CN-YunxiaNeural` | 云夏 | 少年音 | 轻松科普，偏幼，正式内容慎用 |
+| `zh-CN-XiaoxiaoNeural` | 晓晓 | 温暖女声 | 生活、情感、陪伴感内容 |
+| `zh-CN-XiaoyiNeural` | 晓伊 | 活泼女声 | 轻快、种草、vlog |
+| `zh-CN-liaoning-XiaobeiNeural` | 小北 | 东北话 | 方言、接地气内容 |
+| `zh-CN-shaanxi-XiaoniNeural` | 小妮 | 陕西话 | 方言、地方内容 |
 
-女声对照：`XiaoxiaoNeural`（温暖）、`XiaoyiNeural`（活泼）。方言：`zh-CN-liaoning-XiaobeiNeural`、`zh-CN-shaanxi-XiaoniNeural`。
+**工作台开始页和草稿指令里用同一套 id**；指令里已写明音色就照做，不要再问。
 
-**给用户选音色时**：列出前三个 + 少年音，各配一句「适合什么内容」，让用户选；不要默认静音，也不要默认女声。
+**给用户选音色时**：默认云健；用户没选时可以一句话问是否要换（女声、方言都能选），不要替用户改回男声，也不要默认静音。用户已经点过或写过音色就跳过这一问。
+
+**用户自带录音**：如果用户已经有一段旁白音频，就用它——`openmotion_import_assets` 导入后把 `voice.src` 写成工程内相对路径，跳过 `tts.py`；不要把人家的录音再喂给 TTS 重配一遍。混音与响度校准照常做（`loudnorm`），交付说明里写明音源是用户提供。
 
 ## 参数
 
+换音色**不改脚本参数**：`tts.py` 的 spec 结构不变，只把 `voice` 字段换成上表里的 id，`rate` / `pitch` / `loudness` 照旧。
+
 - 语速 `rate`：`+8%`（口播偏紧凑，避免拖）；抒情/慢节奏内容用 `+2%`。
-- 音调 `pitch`：`-1Hz`（男声略压低，去电子感）；不要超过 ±3Hz。
+- 音调 `pitch`：`-1Hz`（男声略压低，去电子感）；不要超过 ±3Hz。**选了女声时 pitch 用 `+0Hz`**，不要照搬 −1Hz。
 - 输出：48 kHz 立体声，AAC/MP3 192 kbps。
 - 响度：混完 `loudnorm=I=-16:TP=-1.5:LRA=11`（短视频平台常规），峰值不超过 −1 dB。
 - 末尾 0.5 s 淡出（`data-fade-out="0.5"` 或 ffmpeg `afade`），避免硬切。
@@ -46,7 +56,7 @@ python3 "<base>/scripts/tts.py" spec.json --out vo.mp3    # macOS / Linux
 
 ```jsonc
 {
-  "voice": "zh-CN-YunjianNeural",   // 音色 id
+  "voice": "zh-CN-YunjianNeural",   // 音色 id：默认云健，换音色只改这一行
   "rate": "+8%",                     // 语速
   "pitch": "-1Hz",                   // 音调
   "total_duration": 40.5,            // 必填且 > 0：混音按它补齐，并校验输出长度
@@ -75,7 +85,7 @@ say -v "Eddy (中文（中国大陆）)" -r 200 -o vo.aiff "辞职十一天，�
 ffmpeg -i vo.aiff -ar 48000 -ac 2 vo.mp3
 ```
 
-可用男声：`Eddy`、`Grandpa`、`Reed`、`Rocko`（均 zh_CN）。质量弱于 edge-tts：**先问用户同不同意用降级配音，同意了也要在交付说明里写明是降级**；不许不问就直接用它顶替 edge-tts。
+可用男声：`Eddy`、`Grandpa`、`Reed`、`Rocko`（均 zh_CN）。质量弱于 edge-tts：**先问用户同不同意用降级配音，同意了也要在交付说明里写明是降级**；不许不问就直接用它顶替 edge-tts。兜底只有这几种男声，用户选的是女声或方言时对不上，**实际用了哪个音色要在交付说明里写清**。
 
 ## 验收
 

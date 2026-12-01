@@ -15,7 +15,7 @@
 2. **外文推文做中文译文版**：按用户给的参考样式排（头像 + 认证标 + 账号 + 「由作者翻译自英语」+ 中文正文 + 时间/互动量），不要直接贴英文截图；译文卡要注明「按原帖样式重排」。
 3. **成图上不要工具品牌页脚**：网页不出现 `歸藏 Page · Built with constrained HTML`；卡片不写「guizang」。
 4. **成图上不写比例/尺寸**：不写 `21:9`、`2100×900`、`1:1`、`1080×1080`。
-5. 视频必须有声、自然男声（见 `voice.md`）。
+5. 视频必须有声；默认云健男声，用户在指令或工作台里选过别的音色（含女声、方言）就照做，不再当成需要纠正的偏好（见 `voice.md`）。
 
 ## 素材来源与优先级
 
@@ -38,4 +38,4 @@
 
 - 页面：`article.md`、`article.v1.md`（改动前）、`annotations.json`、`<标题>.html/.pdf/-长图.png`、`assets/figs/*`、`assets/x/*`（推文原截图）。
 - 卡片：`cards/index.html`、`cards/output/*.png`、`cards/assets/SOURCES.md`。
-- 视频：`video/index.html`、`video/compositions/*`、`video/audio/vo.mp3`、成片 MP4、`-抖音发布文案.md`。
+- 视频：`video/index.html`、`video/compositions/*`、`video/audio/vo.mp3`、`<标题>-<平台>版.mp4`、`<标题>-<平台>发布文案.md`（默认平台是抖音竖版，如 `<标题>-抖音竖版.mp4`）。

@@ -80,6 +80,31 @@ window.__ModuleLoader__.load({
         zh: '网页、卡片、封面与视频共用这一套；选完会写进指令，技能不再另外问你。',
         en: 'The page, cards, covers and video all share it; the choice is written into the prompt, so the skill will not ask again.',
       },
+
+      // ---- 视频规格（只在「含视频」档位出现）----
+      // 成片尺寸按平台给档位：分辨率好写，难写的是「这个平台要留多少安全区」。
+      // 抖音底部 590px 是文案与按钮，横屏和方形根本没有这一条，所以先问平台再谈像素。
+      videoTitle: { zh: '成片规格与音色', en: 'Frame spec and voice' },
+      sizeLabel: { zh: '成片尺寸', en: 'Frame size' },
+      voiceLabel: { zh: '旁白音色', en: 'Voice-over' },
+      videoNote: {
+        zh: '换平台改这一组就好，别处不用动；选完会写进指令，技能按它定画幅与配音，不再另外问。',
+        en: 'Pick another platform in this group instead of editing anything else; the choice goes into the prompt, so the skill sets the frame and voice without asking again.',
+      },
+      videoCustomWidth: { zh: '宽', en: 'Width' },
+      videoCustomHeight: { zh: '高', en: 'Height' },
+      videoCustomHint: {
+        zh: '240–4096 之间的偶数像素（H.264 要求宽高为偶数）。',
+        en: 'Even pixels between 240 and 4096 (H.264 needs even dimensions).',
+      },
+      videoCustomInvalid: {
+        zh: '请填 240–4096 之间的偶数像素；不合法时仍按上一次有效的尺寸生成。',
+        en: 'Enter even pixels between 240 and 4096; an invalid size falls back to the last valid one.',
+      },
+      videoCustomSafe: {
+        zh: '安全区按画幅自动留：9:16 级用抖音基准，其他竖屏上 5% 下 8%，方形与横屏四周 6%。',
+        en: 'Safe areas follow the aspect: Douyin chrome at 9:16, 5%/8% for other portrait frames, 6% margins for square and landscape.',
+      },
       // 按钮上只写「开始」：做哪一档已由上面的单选组表达，不必在按钮里重复一遍。
       start: { zh: '开始', en: 'Start' },
       ctaBusy: { zh: '正在打开…', en: 'Opening…' },
@@ -244,11 +269,13 @@ window.__ModuleLoader__.load({
       {
         id: 'video',
         title: { zh: '网页 + 卡片 + 封面 + 视频', en: 'Page + cards + covers + video' },
-        desc: { zh: '三样都做，再加一条 1080×1920 竖屏成片：自然男声旁白逐句对齐分镜，导出后核对音轨与响度。要多 ffmpeg 与语音链路，耗时明显更长。', en: 'All three, plus a 1080×1920 vertical cut with a natural male voice-over aligned shot by shot and checked after export. Needs ffmpeg and the voice chain, so it takes noticeably longer.' },
+        desc: { zh: '三样都做，再加一条短视频：成片尺寸与旁白音色在下面选（竖屏 / 竖版 / 方形 / 横屏 / 自定义都能出），旁白逐句对齐分镜，导出后核对音轨与响度。要多 ffmpeg 与语音链路，耗时明显更长。', en: 'All three, plus a short video: pick its frame size and voice-over below (vertical, 3:4, square, 16:9 or a custom size), with the narration aligned shot by shot and checked after export. Needs ffmpeg and the voice chain, so it takes noticeably longer.' },
         tag: { zh: '含视频', en: 'With video' },
+        // 只有这一档会渲染「成片尺寸 / 旁白音色」两组选择，以及写进指令的对应两句。
+        video: true,
         prompt: {
-          zh: '做一条内容：网页长文 + 小红书图文 + 公众号封面（21:9 主封面与 1:1 分享卡），再加一条抖音竖屏视频，自然男声旁白。',
-          en: 'Make one piece: a long-form web page + Xiaohongshu cards + WeChat covers (21:9 main cover and 1:1 share card), plus a vertical Douyin video with a natural male voice-over.',
+          zh: '做一条内容：网页长文 + 小红书图文 + 公众号封面（21:9 主封面与 1:1 分享卡），再加一条短视频（成片规格与旁白音色见下文），导出后核对音轨与响度。',
+          en: 'Make one piece: a long-form web page + Xiaohongshu cards + WeChat covers (21:9 main cover and 1:1 share card), plus a short video (frame spec and voice-over below), checking the audio track and loudness after export.',
         },
       },
       {
@@ -422,6 +449,224 @@ window.__ModuleLoader__.load({
       return ''
     }
 
+    /**
+     * 成片规格：按平台给档位，而不是只给一对像素。
+     *
+     * 分辨率好查，难的是「这个平台要留多少安全区」：抖音底部 590px 是文案与按钮，
+     * 横屏和方形根本没有这一条。所以入口按平台分，像素与安全区一起由档位带出来。
+     * OpenMotion 的原生合成并不限制尺寸（工程里的 components 用任意 data-width / data-height，
+     * 导出就按这个尺寸渲），所以这里不是「平台允许的列表」，而是「选了不用再想」的常用档。
+     *
+     * 尺寸只用于写指令和界面说明；真正的画幅仍由 video 工程的 scenes.json 的 width / height 决定。
+     */
+    const VIDEO_SIZES = [
+      {
+        id: 'vertical',
+        ratio: '9:16',
+        width: 1080,
+        height: 1920,
+        label: { zh: '抖音 / 快手（9:16）', en: 'Douyin / Kuaishou (9:16)' },
+        platforms: { zh: '抖音、快手、视频号、小红书、TikTok、Reels、Shorts', en: 'Douyin, Kuaishou, Channels, Rednote, TikTok, Reels, Shorts' },
+        safe: { zh: '顶部 168px、底部 590px 不放正文（按抖音留）', en: 'no body copy in the top 168px or bottom 590px (Douyin chrome)' },
+      },
+      {
+        id: 'portrait34',
+        ratio: '3:4',
+        width: 1080,
+        height: 1440,
+        label: { zh: '小红书 / IG（3:4）', en: 'Rednote / IG (3:4)' },
+        platforms: { zh: '小红书视频、Instagram 主页', en: 'Rednote video, Instagram feed' },
+        safe: { zh: '上方留 5%、下方留 8%', en: 'keep 5% at the top and 8% at the bottom clear' },
+      },
+      {
+        id: 'square',
+        ratio: '1:1',
+        width: 1080,
+        height: 1080,
+        label: { zh: '微博 / 朋友圈（1:1）', en: 'Weibo / Moments (1:1)' },
+        platforms: { zh: '微博、朋友圈、Instagram 方形', en: 'Weibo, WeChat Moments, Instagram square' },
+        safe: { zh: '四周留 6%', en: 'keep a 6% margin all round' },
+      },
+      {
+        id: 'wide',
+        ratio: '16:9',
+        width: 1920,
+        height: 1080,
+        label: { zh: 'B站 / YouTube（16:9）', en: 'Bilibili / YouTube (16:9)' },
+        platforms: { zh: 'B站、YouTube、视频号横屏', en: 'Bilibili, YouTube, Channels landscape' },
+        safe: { zh: '四周留 6%，正文每行 ≤ 18–22 个汉字', en: 'keep a 6% margin all round; 18–22 CJK characters per line max' },
+      },
+      {
+        // 自定义档没有固定像素：宽高来自用户输入（customWidth / customHeight），
+        // 这里写 null 而不是一个假默认值，免得后来的人把它当成「自定义默认 1080×1920」。
+        id: 'custom',
+        ratio: null,
+        width: null,
+        height: null,
+        label: { zh: '自定义尺寸', en: 'Custom size' },
+        platforms: null,
+        safe: null,
+      },
+    ]
+
+    const VIDEO_SIZE_CUSTOM = 'custom'
+    /** 自定义尺寸的上下限：H.264 要偶数，太小看不清字，太大没人这么发（OpenMotion 本身到 8192）。 */
+    const CUSTOM_MIN = 240
+    const CUSTOM_MAX = 4096
+
+    /**
+     * 音色目录：与技能里 `references/voice.md` 的 edge-tts 表同一套 id。
+     * 这里只放「选得动」的 8 个（男声 / 女声 / 方言各有用处），真正的 TTS 参数仍在 tts.py 的 spec 里。
+     */
+    const VOICES = [
+      {
+        id: 'zh-CN-YunjianNeural',
+        name: { zh: '云健', en: 'Yunjian' },
+        tag: { zh: '纪实男声', en: 'documentary male' },
+        fit: { zh: '纪实、解说、商业复盘；起伏最自然，默认选它。', en: 'Documentary, explainer and business recaps; the most natural cadence, and the default.' },
+      },
+      {
+        id: 'zh-CN-YunyangNeural',
+        name: { zh: '云扬', en: 'Yunyang' },
+        tag: { zh: '新闻男声', en: 'news male' },
+        fit: { zh: '新闻、严肃财经；稳而正式，略像主播。', en: 'News and serious finance; steady and formal, close to an anchor.' },
+      },
+      {
+        id: 'zh-CN-YunxiNeural',
+        name: { zh: '云希', en: 'Yunxi' },
+        tag: { zh: '轻快男声', en: 'lively male' },
+        fit: { zh: '年轻、轻快的内容；偶尔返回空音频，失败就换云健重试。', en: 'Younger, lighter pieces; occasionally returns empty audio, so retry with Yunjian if it fails.' },
+      },
+      {
+        id: 'zh-CN-YunxiaNeural',
+        name: { zh: '云夏', en: 'Yunxia' },
+        tag: { zh: '少年音', en: 'boy voice' },
+        fit: { zh: '轻松科普；偏幼，正式内容慎用。', en: 'Light explainers; quite childlike, so avoid it for formal pieces.' },
+      },
+      {
+        id: 'zh-CN-XiaoxiaoNeural',
+        name: { zh: '晓晓', en: 'Xiaoxiao' },
+        tag: { zh: '温暖女声', en: 'warm female' },
+        fit: { zh: '生活、情感、陪伴感内容。', en: 'Lifestyle, feelings and companion-style content.' },
+      },
+      {
+        id: 'zh-CN-XiaoyiNeural',
+        name: { zh: '晓伊', en: 'Xiaoyi' },
+        tag: { zh: '活泼女声', en: 'lively female' },
+        fit: { zh: '种草、vlog 这类轻快内容。', en: 'Product picks, vlogs and other light pieces.' },
+      },
+      {
+        id: 'zh-CN-liaoning-XiaobeiNeural',
+        name: { zh: '小北', en: 'Xiaobei' },
+        tag: { zh: '东北话', en: 'Northeastern dialect' },
+        fit: { zh: '方言、接地气的内容；不是所有题材都合适。', en: 'Dialect and down-to-earth pieces; not right for every topic.' },
+      },
+      {
+        id: 'zh-CN-shaanxi-XiaoniNeural',
+        name: { zh: '小妮', en: 'Xiaoni' },
+        tag: { zh: '陕西话', en: 'Shaanxi dialect' },
+        fit: { zh: '方言、地方内容。', en: 'Dialect and local content.' },
+      },
+    ]
+
+    const VIDEO_KEY = 'dsh-multichannel-story:video'
+    const DEFAULT_VIDEO = { size: 'vertical', voice: VOICES[0].id, customWidth: 1080, customHeight: 1920 }
+
+    /** 常见画幅（宽:高）：自定义尺寸只有对得上其中一个时才显示比例。 */
+    const COMMON_RATIOS = [[9, 16], [3, 4], [4, 5], [1, 1], [4, 3], [16, 9]]
+
+    /**
+     * 对得上常见画幅就返回「9:16」，否则返回 null（界面与指令只报像素）。
+     *
+     * 不按最大公约数现算：1080×1900 会算出 54:95，写进说明行和草稿指令里都像坏了。
+     * 容忍 0.5%：1440×2560 这类稍有零头的尺寸仍然算 9:16。
+     */
+    function matchCommonRatio(width, height) {
+      const actual = width / height
+      for (const [w, h] of COMMON_RATIOS) {
+        const target = w / h
+        if (Math.abs(actual - target) / target <= 0.005) return `${w}:${h}`
+      }
+      return null
+    }
+
+    /** 单边是否可用：整数、偶数、在上下限内。 */
+    function isValidCustomSide(value) {
+      return Number.isInteger(value) && value % 2 === 0 && value >= CUSTOM_MIN && value <= CUSTOM_MAX
+    }
+
+    /** 尺寸是否可用：两边都合法。 */
+    function isValidCustomSize(width, height) {
+      return isValidCustomSide(width) && isValidCustomSide(height)
+    }
+
+    /** 把任意来源的尺寸收敛成合法偶数：认不出、越界、奇数都退回上一次有效值，不留半个自定义。 */
+    function normalizeCustomSize(value, fallback) {
+      const raw = Number(value)
+      if (!Number.isFinite(raw)) return fallback
+      const even = Math.round(raw / 2) * 2
+      if (even < CUSTOM_MIN || even > CUSTOM_MAX) return fallback
+      return even
+    }
+
+    /**
+     * 视频选择永远收敛成一组合法值（档位 + 音色 + 自定义宽高）：
+     * localStorage 里的旧值、手改过的坏值都退到默认，面板照常起来。
+     */
+    function normalizeVideo(input) {
+      const preset = VIDEO_SIZES.find((item) => item.id === input?.size) ?? VIDEO_SIZES[0]
+      const voice = VOICES.find((item) => item.id === input?.voice) ?? VOICES[0]
+      return {
+        size: preset.id,
+        voice: voice.id,
+        customWidth: normalizeCustomSize(input?.customWidth, DEFAULT_VIDEO.customWidth),
+        customHeight: normalizeCustomSize(input?.customHeight, DEFAULT_VIDEO.customHeight),
+      }
+    }
+
+    function readVideo() {
+      try {
+        const raw = getStorage()?.getItem(VIDEO_KEY)
+        if (typeof raw !== 'string' || raw === '') return { ...DEFAULT_VIDEO }
+        return normalizeVideo(JSON.parse(raw))
+      } catch {
+        return { ...DEFAULT_VIDEO }
+      }
+    }
+
+    function writeVideo(video) {
+      try {
+        getStorage()?.setItem(VIDEO_KEY, JSON.stringify(video))
+      } catch {
+        // 隐私模式 / 配额满：选择仍对本次挂载生效
+      }
+    }
+
+    /**
+     * 当前选择对应的实际画幅。预设档直接用表里的像素与比例；自定义档只有对得上
+     * 常见画幅时才给 ratio（否则 null，只报像素）。界面与指令都从这里取，
+     * 避免两处各算一遍导致「说明写 16:9、指令写 1080p」。
+     */
+    function videoFrame(video) {
+      const normalized = normalizeVideo(video)
+      const preset = VIDEO_SIZES.find((item) => item.id === normalized.size) ?? VIDEO_SIZES[0]
+      if (preset.id !== VIDEO_SIZE_CUSTOM) {
+        return { width: preset.width, height: preset.height, ratio: preset.ratio, preset }
+      }
+      const width = normalized.customWidth
+      const height = normalized.customHeight
+      return { width, height, ratio: matchCommonRatio(width, height), preset: null }
+    }
+
+    /**
+     * 画幅的写法：像素为主，能对上常见画幅时才补一句「（16:9）」。
+     * 括号跟语言走——中文用全角，英文用半角 + 前导空格。
+     */
+    function frameLabel(text, frame) {
+      const ratio = frame.ratio === null ? '' : text({ zh: `（${frame.ratio}）`, en: ` (${frame.ratio})` })
+      return `${frame.width}×${frame.height}${ratio}`
+    }
+
     /** 未选风格时：让技能先给建议，而不是替用户定一个默认值。 */
     const AUTO_CHOICE = 'auto'
     const CHOICE_KEY = 'dsh-multichannel-story:style'
@@ -507,6 +752,36 @@ window.__ModuleLoader__.load({
       return fill(text(COPY.promptRoot), { root })
     }
 
+    /**
+     * 成片规格那两句。写成两句而不是一句长话，是因为「画幅」和「音色」是两件可以分别改的事，
+     * 用户下次只想换平台时，指令里也不会牵动配音参数。
+     *
+     * 三段都写全（像素、平台、安全区）有原因：只写 1080×1920，技能看不出这是给哪个平台做的，
+     * 横屏或方形时会照搬竖屏的 168/590 安全区，正文被压到画面顶端。
+     */
+    function videoClause(text, video) {
+      const normalized = normalizeVideo(video)
+      const frame = videoFrame(normalized)
+      const voice = VOICES.find((item) => item.id === normalized.voice) ?? VOICES[0]
+      const spec = frameLabel(text, frame)
+      const scaffold = `scaffold-video.py 的 scenes.json 顶层写 "width": ${frame.width}, "height": ${frame.height}`
+      const verify = `成片验收用 --expect-w ${frame.width} --expect-h ${frame.height}`
+      const size = frame.preset === null
+        ? text({
+          zh: `成片规格已定：${spec}，自定义尺寸；${text(COPY.videoCustomSafe)}${scaffold}，${verify}。`,
+          en: `Frame spec is set: ${spec}, a custom size. ${text(COPY.videoCustomSafe)} Write "width": ${frame.width}, "height": ${frame.height} at the top of scenes.json for scaffold-video.py, and verify the export with --expect-w ${frame.width} --expect-h ${frame.height}.`,
+        })
+        : text({
+          zh: `成片规格已定：${spec}，目标平台是${text(frame.preset.platforms)}；安全区：${text(frame.preset.safe)}。${scaffold}，${verify}。`,
+          en: `Frame spec is set: ${spec} for ${text(frame.preset.platforms)}; safe area: ${text(frame.preset.safe)}. Write "width": ${frame.width}, "height": ${frame.height} at the top of scenes.json for scaffold-video.py, and verify the export with --expect-w ${frame.width} --expect-h ${frame.height}.`,
+        })
+      const spoken = text({
+        zh: `旁白音色已定：${text(voice.name)}·${text(voice.tag)}（${voice.id}）；tts 的 spec 里 voice 写这个 id，不要再问音色。`,
+        en: `Voice-over is set: ${text(voice.name)} / ${text(voice.tag)} (${voice.id}); put this id in the tts spec's voice field and do not ask about the voice again.`,
+      })
+      return [size, spoken]
+    }
+
     /** 写进草稿的完整指令：显示与实际写入共用这一份，避免两处各拼一遍。 */
     function promptFor(presetId, text, choice = DEFAULT_CHOICE, context = {}) {
       const preset = PRESETS.find((item) => item.id === presetId) ?? PRESETS[0]
@@ -515,7 +790,9 @@ window.__ModuleLoader__.load({
       // 内容占位另起一段：指令段和「贴内容」的位置分开，用户不会把文章粘进句子里。
       const block = text({ zh: '\n\n', en: '\n\n' })
       const stored = rootClause(text, context?.root)
-      return `${text(START_PREFIX)}${text(preset.prompt)}${gap}${styleClause(text, choice)}${stored === '' ? '' : gap + stored}${block}${text(COPY.contentHint)}`
+      // 只有含视频的档位才写这两句：不带视频却要求 1080×1920 会让技能去建空工程。
+      const video = preset.video === true ? videoClause(text, context?.video).map((line) => gap + line).join('') : ''
+      return `${text(START_PREFIX)}${text(preset.prompt)}${gap}${styleClause(text, choice)}${video}${stored === '' ? '' : gap + stored}${block}${text(COPY.contentHint)}`
     }
 
     // ---------------------------------------------------------------- 作品接口
@@ -733,10 +1010,19 @@ window.__ModuleLoader__.load({
           en: `Keep the style and palette ${text(style.name)} / ${text(theme.name)} (--style ${style.id} --theme ${theme.id}).`,
         })
         : text({ zh: '风格、版式与配色沿用这份作品。', en: 'Keep this work’s style, layout and palette.' })
+      // 视频作品再补一句：画幅与音色在成片里，格式信息不在作品元数据里，
+      // 所以要技能自己从工程或成片读出来，别默认成 9:16。
+      const hasVideo = work?.kind === 'video' || (work?.counts?.videos ?? 0) > 0
+      const videoLine = hasVideo
+        ? text({
+          zh: '成片沿用这份作品的画幅与旁白音色：先读 video/index.html 的 data-width / data-height 或 ffprobe 现有成片确认，换平台或换音色先问我。',
+          en: 'Keep this work’s video frame size and voice-over: read video/index.html’s data-width / data-height or ffprobe the existing cut first, and ask before switching platform or voice.',
+        })
+        : ''
       const stored = rootClause(text, root)
       const gap = text({ zh: '', en: ' ' })
       const block = text({ zh: '\n\n', en: '\n\n' })
-      return `${text(START_PREFIX)}${lead}${gap}${reference}${gap}${styleLine}${stored === '' ? '' : gap + stored}${block}${text(COPY.contentHint)}`
+      return `${text(START_PREFIX)}${lead}${gap}${reference}${gap}${styleLine}${videoLine === '' ? '' : gap + videoLine}${stored === '' ? '' : gap + stored}${block}${text(COPY.contentHint)}`
     }
 
     /**
@@ -1122,6 +1408,37 @@ window.__ModuleLoader__.load({
 /* live region 常驻：没有预警时不占位（有文字才让出上边距）。 */
 .mcs-brand-editor-warn:empty { margin-top: 0; }
 .mcs-brand-editor .mcs-note { margin-top: 6px; }
+
+/* 视频规格：两组胶囊（成片尺寸 + 旁白音色）与自定义宽高。
+   只在「含视频」档位出现，所以样式跟着开始页一起定义，不再单开一节。
+   两组之间用一行小标题分开：屏幕阅读器靠 radiogroup 的 aria-label 区分，
+   看得见的人需要同样的线索。 */
+.mcs-video-label { margin: 18px 0 8px; color: var(--ink2); font-size: 12.5px; line-height: 20px; }
+.mcs-video-custom { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 12px; }
+.mcs-video-field { display: inline-flex; align-items: center; gap: 8px; }
+.mcs-video-field-label { color: var(--ink3); font-size: 12px; line-height: 20px; }
+.mcs-video-num {
+  width: 96px;
+  height: 34px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--r-sm);
+  box-shadow: inset 0 0 0 .5px var(--line-strong);
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--mono);
+  font-size: 12.5px;
+  line-height: 32px;
+  /* 原生数字输入框的上下箭头在窄栏里会把数字挤掉；Firefox 用这条属性去掉。 */
+  -moz-appearance: textfield;
+}
+.mcs-video-num:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* Chrome / Safari 的箭头是两颗伪元素，同样去掉。 */
+.mcs-video-num::-webkit-outer-spin-button,
+.mcs-video-num::-webkit-inner-spin-button { appearance: none; margin: 0; }
+.mcs-video-x { color: var(--ink3); font-size: 12.5px; line-height: 20px; }
+/* 输入的宽高不合法时，说明行换成告警色并进 alert；只提示，不拦「开始」。 */
+.mcs-video-invalid { flex: 1 1 100%; margin: 0; color: var(--danger); font-size: 12px; line-height: 19px; }
 
 .mcs-cta-row { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin-top: 10px; }
 .mcs-cta {
@@ -1933,7 +2250,121 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
           ])
     }
 
-    function StartPage({ preset, onPreset, choice = DEFAULT_CHOICE, onStyle, onTheme, onBrand, onStart, error, onRetry, busy, status, baseId, i18n }) {
+    /**
+     * 自定义尺寸的两个数字输入。
+     *
+     * 和品牌色输入同一套约定：敲的过程先跟着显示（`draft`），只有合法值才提交，
+     * 非法值只是不生效——把半截输入（`14`）当场抹掉会让人以为键盘坏了。
+     * 合法性由 isValidCustomSize 统一判定，界面与指令不会各判一套。
+     */
+    function VideoSizeInputs({ video, onChange, text, baseId }) {
+      const [draft, setDraft] = useState(null)
+      const shown = draft ?? { width: video.customWidth, height: video.customHeight }
+      // 两个输入各自判合法性：只有宽不合法时不要连高一起标红。
+      const widthOk = isValidCustomSide(shown.width)
+      const heightOk = isValidCustomSide(shown.height)
+      const valid = widthOk && heightOk
+      const type = (key) => (event) => {
+        const raw = String(event.target.value ?? '').trim()
+        const next = { ...shown, [key]: raw === '' ? Number.NaN : Number(raw) }
+        setDraft(next)
+        if (isValidCustomSize(next.width, next.height)) {
+          onChange({ customWidth: next.width, customHeight: next.height })
+        }
+      }
+      return h('div', { className: 'mcs-video-custom' },
+        h('span', { className: 'mcs-video-field' },
+          h('label', { className: 'mcs-video-field-label', htmlFor: `${baseId}-video-width` }, text(COPY.videoCustomWidth)),
+          h('input', {
+            id: `${baseId}-video-width`,
+            className: 'mcs-video-num',
+            type: 'number',
+            inputMode: 'numeric',
+            min: CUSTOM_MIN,
+            max: CUSTOM_MAX,
+            step: 2,
+            value: Number.isFinite(shown.width) ? shown.width : '',
+            'aria-invalid': widthOk ? undefined : true,
+            'aria-describedby': `${baseId}-video-custom-hint`,
+            onChange: type('width'),
+          })),
+        h('span', { className: 'mcs-video-x', 'aria-hidden': true }, '×'),
+        h('span', { className: 'mcs-video-field' },
+          h('label', { className: 'mcs-video-field-label', htmlFor: `${baseId}-video-height` }, text(COPY.videoCustomHeight)),
+          h('input', {
+            id: `${baseId}-video-height`,
+            className: 'mcs-video-num',
+            type: 'number',
+            inputMode: 'numeric',
+            min: CUSTOM_MIN,
+            max: CUSTOM_MAX,
+            step: 2,
+            value: Number.isFinite(shown.height) ? shown.height : '',
+            'aria-invalid': heightOk ? undefined : true,
+            'aria-describedby': `${baseId}-video-custom-hint`,
+            onChange: type('height'),
+          })),
+        h('p', {
+          id: `${baseId}-video-custom-hint`,
+          className: valid ? 'mcs-style-hint' : 'mcs-video-invalid',
+          // 常驻 live region：role 不随状态出现/消失，读屏器才播报得到——和品牌预警（role=status）同一套。
+          role: 'status',
+        }, valid ? text(COPY.videoCustomHint) : text(COPY.videoCustomInvalid)))
+    }
+
+    /**
+     * 视频规格：成片尺寸（按平台，含自定义）与旁白音色。
+     *
+     * 两组都用 ChipGroup，和「页面风格」同一套键盘语义（radiogroup + 方向键 + roving tabIndex），
+     * 不另造一种选择交互。只在含视频的档位渲染，所以不带视频的人不会被多问两句。
+     */
+    function VideoPicker({ video = DEFAULT_VIDEO, onSize, onVoice, onCustomSize, text, baseId }) {
+      const normalized = normalizeVideo(video)
+      const frame = videoFrame(normalized)
+      const voice = VOICES.find((item) => item.id === normalized.voice) ?? VOICES[0]
+      const custom = normalized.size === VIDEO_SIZE_CUSTOM
+      const sizeItems = VIDEO_SIZES.map((item) => ({ id: item.id, label: text(item.label) }))
+      const voiceItems = VOICES.map((item) => ({ id: item.id, label: `${text(item.name)} · ${text(item.tag)}` }))
+      // 说明行只用一句话写「多少像素 · 给谁 · 留多少空」，太长会把胶囊挤成三行。
+      const safeLead = text({ zh: '安全区：', en: 'safe area: ' })
+      const spec = frameLabel(text, frame)
+      const sizeHint = frame.preset === null
+        ? `${spec} · ${text(COPY.videoCustomSafe)}`
+        : `${spec} · ${text(frame.preset.platforms)} · ${safeLead}${text(frame.preset.safe)}`
+      return h('section', { className: 'mcs-section', 'aria-labelledby': `${baseId}-video-title` },
+        h('h2', { className: 'mcs-section-title', id: `${baseId}-video-title` }, text(COPY.videoTitle)),
+        h(ChipGroup, {
+          items: sizeItems,
+          value: normalized.size,
+          onChange: onSize,
+          label: text(COPY.sizeLabel),
+          describedBy: `${baseId}-video-size-hint`,
+          className: 'mcs-styles',
+          chip: 'mcs-style',
+          baseId,
+          idPrefix: 'size',
+        }),
+        h('p', { className: 'mcs-style-hint', id: `${baseId}-video-size-hint` }, sizeHint),
+        custom
+          ? h(VideoSizeInputs, { video: normalized, onChange: onCustomSize, text, baseId })
+          : null,
+        h('p', { className: 'mcs-video-label', id: `${baseId}-video-voice-title` }, text(COPY.voiceLabel)),
+        h(ChipGroup, {
+          items: voiceItems,
+          value: normalized.voice,
+          onChange: onVoice,
+          label: text(COPY.voiceLabel),
+          describedBy: `${baseId}-video-voice-hint`,
+          className: 'mcs-styles',
+          chip: 'mcs-style',
+          baseId,
+          idPrefix: 'voice',
+        }),
+        h('p', { className: 'mcs-style-hint', id: `${baseId}-video-voice-hint` }, text(voice.fit)),
+        h('p', { className: 'mcs-note' }, text(COPY.videoNote)))
+    }
+
+    function StartPage({ preset, onPreset, choice = DEFAULT_CHOICE, onStyle, onTheme, onBrand, onStart, error, onRetry, busy, status, baseId, i18n, video = DEFAULT_VIDEO, onSize, onVoice, onCustomSize }) {
       const t = i18n.text
       const current = PRESETS.find((item) => item.id === preset) ?? PRESETS[0]
       const style = findStyle(choice.style)
@@ -1941,6 +2372,12 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
       // 读屏名里带上配色：选了自定义品牌色的人，按下按钮前应该听得出这次用的是哪个颜色。
       const paletteName = choice.theme === BRAND_THEME && choice.brand !== undefined
         ? ` · ${t(COPY.brandLabel)} ${choice.brand}`
+        : ''
+      // 含视频的档位再补上画幅与音色：这两项会改变成片，按下去前就该听得见。
+      const frame = videoFrame(video)
+      const voice = VOICES.find((item) => item.id === normalizeVideo(video).voice) ?? VOICES[0]
+      const videoName = current.video === true
+        ? ` · ${frame.width}×${frame.height} · ${t(voice.name)}`
         : ''
       return h('div', { className: 'mcs-page' },
         h('header', { className: 'mcs-head' },
@@ -1958,6 +2395,18 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
               baseId,
             }))),
 
+        // 只有含视频的档位问成片规格与音色：不带视频的人多答两题是白问。
+        current.video === true
+          ? h(VideoPicker, {
+            video,
+            onSize,
+            onVoice,
+            onCustomSize,
+            text: t,
+            baseId,
+          })
+          : null,
+
         h(StylePicker, { choice, onStyle, onTheme, onBrand, text: t, baseId }),
 
         h('section', { className: 'mcs-section' },
@@ -1967,8 +2416,9 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
               className: 'mcs-cta',
               onClick: onStart,
               disabled: busy,
-              // 可见文字只有「开始」，读屏名补上当前档位与风格，免得按下去不知道会用哪一档。
-              'aria-label': busy ? t(COPY.ctaBusy) : `${t(COPY.start)}：${t(current.title)} · ${styleName}${paletteName}`,
+              // 可见文字只有「开始」，读屏名补上当前档位、风格与（含视频时）画幅音色，
+              // 免得按下去不知道会用哪一档。
+              'aria-label': busy ? t(COPY.ctaBusy) : `${t(COPY.start)}：${t(current.title)} · ${styleName}${paletteName}${videoName}`,
             },
             h(Icon, { name: 'spark', size: 16 }),
             busy ? t(COPY.ctaBusy) : t(COPY.start))),
@@ -2620,6 +3070,8 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
         const [preset, setPreset] = useState(PRESETS[0].id)
         // 风格与配色也是这次交付的一部分：选择记在本机，下次打开还是上次那一套。
         const [choice, setChoice] = useState(readChoice)
+        // 成片规格与音色同理：换平台是常事，记着上次那套比每次重新点五下强。
+        const [video, setVideo] = useState(readVideo)
         // 上一次真正用过的品牌色：只在内存里，不进 choice（切到预设主题时 choice.brand 会被清掉，
         // 免得留下一个用不上的字段），也不落盘。用途只有一个——再点「自定义」时起点还是它。
         const lastBrand = useRef(choice.brand)
@@ -2764,7 +3216,7 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
           setError('')
           setStatus('idle')
           setBusy(true)
-          openDraft(promptFor(preset, t, choice, { root: rootRef.current }), () => {
+          openDraft(promptFor(preset, t, choice, { root: rootRef.current, video }), () => {
             if (!alive.current) return
             setBusy(false)
             setStatus('done')
@@ -2948,6 +3400,40 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
           if (next.theme === BRAND_THEME) applyChoice(next)
         }
 
+        /**
+         * 视频规格的每一次改动都立刻落盘：面板卸载、切页、重开都还在。
+         * 先归一化再写，坏值进不了 localStorage，也不会在指令里写出「undefined×undefined」。
+         */
+        const applyVideo = (next) => {
+          const normalized = normalizeVideo(next)
+          setVideo(normalized)
+          writeVideo(normalized)
+          setStatus('idle')
+          setError('')
+        }
+
+        /**
+         * 切到「自定义」时用当前画幅当起点：多数人是在现有档上改一点，
+         * 不是从两个空输入框开始填。其余档位只换档，自定义宽高留着别丢。
+         */
+        const chooseSize = (next) => {
+          const current = normalizeVideo(video)
+          const frame = videoFrame(current)
+          if (next === VIDEO_SIZE_CUSTOM && current.size !== VIDEO_SIZE_CUSTOM) {
+            applyVideo({
+              ...current,
+              size: VIDEO_SIZE_CUSTOM,
+              customWidth: normalizeCustomSize(frame.width, DEFAULT_VIDEO.customWidth),
+              customHeight: normalizeCustomSize(frame.height, DEFAULT_VIDEO.customHeight),
+            })
+            return
+          }
+          applyVideo({ ...current, size: next })
+        }
+
+        const chooseVoice = (next) => applyVideo({ ...normalizeVideo(video), voice: next })
+        const chooseCustomSize = (size) => applyVideo({ ...normalizeVideo(video), ...size })
+
         const changeEntry = (next) => {
           store.set(next)
           writePreference(next)
@@ -3017,6 +3503,10 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
           onStyle: chooseStyle,
           onTheme: chooseTheme,
           onBrand: chooseBrand,
+          video,
+          onSize: chooseSize,
+          onVoice: chooseVoice,
+          onCustomSize: chooseCustomSize,
           onStart: start,
           error,
           onRetry: error === '' ? undefined : start,
@@ -3214,6 +3704,24 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
         rootClause,
         fill,
         styleClause,
+        videoClause,
+        VIDEO_SIZES,
+        VIDEO_SIZE_CUSTOM,
+        VIDEO_KEY,
+        VOICES,
+        DEFAULT_VIDEO,
+        CUSTOM_MIN,
+        CUSTOM_MAX,
+        COMMON_RATIOS,
+        matchCommonRatio,
+        frameLabel,
+        isValidCustomSide,
+        isValidCustomSize,
+        normalizeCustomSize,
+        normalizeVideo,
+        readVideo,
+        writeVideo,
+        videoFrame,
         normalizeChoice,
         readChoice,
         writeChoice,
@@ -3253,6 +3761,8 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
         ChipGroup,
         BrandEditor,
         StylePicker,
+        VideoPicker,
+        VideoSizeInputs,
         StartPage,
         WorksPage,
         WorkCard,

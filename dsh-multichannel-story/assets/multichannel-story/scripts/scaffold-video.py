@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""生成「根合成 + 每场一个子合成」的竖屏视频骨架（1080×1920 / 30fps）。
+"""生成「根合成 + 每场一个子合成」的视频骨架（默认 1080×1920 / 30fps，宽高可配）。
 
 用法：
     python3 scaffold-video.py --dir <OpenMotion 工程目录> --scenes scenes.json
@@ -36,8 +36,12 @@ kind: paper（纸色底）/ ink（墨色底）/ photo（照片全屏，可给 ve
 标题字号默认：单行 ≤6 字用 228px（首屏钩子大字特例，见 references/video.md），
 其余 120px / 96px，都在文档的 90–130px 区间内；正文默认 42px（≥28px）。
 
-安全区（1080×1920 基准）：顶部 168px、正文下边界 1330px（底部 590px 留给抖音文案/按钮）；
-换分辨率时按比例缩放。内容底部越界只警告，不改字号。
+宽高必须是偶数（H.264 的 yuv420p 要求，奇数直接失败）；缺省 1080×1920。
+安全区：scenes.json 顶层不给 "safe"（{"top": 168, "bottom": 1330} 绝对像素）时按画幅推导——
+9:16 或更竖沿用 1080×1920 的抖音基准（顶部 168px、正文下边界 1330px，底部 590px 留给文案/按钮）
+等比缩放；其他竖屏（3:4 之类）上下留 5%/8%；方形与横屏留 6%/6%。给了 safe 就完全按它，不再推导。
+左右边距、kicker 与标题默认位同样按画幅换算（见 resolve_safe / scene_css）。
+内容底部越界只警告，不改字号。
 
 所有来自 scenes.json 的文本/属性都会 html.escape 后写入；脚本先在内存里全量校验并渲染，
 再写进工程目录下的临时目录，整体替换成功后才算完成——任何校验失败都不会留下半个工程。
@@ -88,10 +92,29 @@ FONT_TIMEOUT = 180
 SERIF_STACK = "'Noto Serif SC',serif"
 SANS_STACK = "'Noto Sans SC',sans-serif"
 
-# 安全区：1080×1920 基准。顶部 168px 内不放正文；正文下边界 1330px（底部 590px 是抖音文案/按钮）。
+# 安全区基准：1080×1920 的 9:16 抖音画幅。顶部 168px 内不放正文；
+# 正文下边界 1330px（底部 590px 是抖音文案/按钮）。
 SAFE_TOP = 168
 SAFE_BOTTOM = 1330
 SAFE_BASE_HEIGHT = 1920
+# height/width 达到这条线（含）就算“9:16 或更竖”，继续用上面的抖音基准比例等比缩放：
+# 1080×1920 的结果必须与改之前逐字节一致，所以这条分支不能碰。
+SAFE_PORTRAIT_RATIO = 1.7
+# 其他竖屏（3:4 之类）与方形/横屏的上下留白比例：它们不是抖音全屏，底部不需要留 590px。
+SAFE_TALL_TOP, SAFE_TALL_BOTTOM = 0.05, 0.92
+SAFE_WIDE_TOP, SAFE_WIDE_BOTTOM = 0.06, 0.94
+# 左右边距按宽度等比缩放：1080 宽 72px（原来是写死的竖屏值），1920 宽 → 128px。
+SIDE_MARGIN = 72
+SIDE_MARGIN_BASE_WIDTH = 1080
+# 标题默认位按高度等比缩放：1920 高 → 250px（原来是写死的值）。
+TITLE_TOP_RATIO = 0.13
+# kicker 贴着顶部安全区往下一点：1920 高 + 自动推导时 = 168 + 22 = 190px（与原值一致）。
+KICKER_SAFE_GAP = 22
+# 安全区来源，生成时打印出来，方便 agent 核对到底走的是哪条分支。
+SAFE_SOURCE_DOUYIN = "按 9:16 抖音基准推导"
+SAFE_SOURCE_TALL = "按竖屏推导"
+SAFE_SOURCE_WIDE = "按方形/横屏推导"
+SAFE_SOURCE_EXPLICIT = "显式 safe"
 
 # 场景 id 会进文件名与 HTML 属性：白名单之外（分隔符、冒号、引号）既不安全也会写出坏路径。
 ID_RE = re.compile(r"[A-Za-z0-9_-]{1,64}")
@@ -185,6 +208,44 @@ def validate_theme(spec):
     theme.setdefault("ink", "#0a1f3d")
     theme.setdefault("accent", "#315d93")
     return {key: theme[key] for key in ("paper", "ink", "accent")}
+
+
+def resolve_safe(spec, width, height):
+    """定安全区：显式 safe 优先，否则按画幅推导。返回 (top, bottom, 来源说明)。
+
+    显式 safe 是绝对像素，必须 0 <= top < bottom <= height：这条不成立时排版一定错
+    （正文被挤成负高度或直接越出画布），所以直接失败，不做“帮你修一下”式的宽容。
+    “不给 safe”只认键不存在；写了 null 或别的类型都算非法输入，免得静默退回自动推导。
+    推导只用 height 的比例算，这样换分辨率只是等比缩放，不会因为取整把老画幅改坏。
+    """
+    if "safe" in spec:
+        raw = spec["safe"]
+        if not isinstance(raw, dict):
+            fail("safe 必须是对象，例：{\"safe\": {\"top\": 168, \"bottom\": 1330}}"
+                 f"（收到：{raw!r}；不想自定义就删掉这个键）")
+        top = _number(raw.get("top"), "safe.top", required=True, minimum=0)
+        bottom = _number(raw.get("bottom"), "safe.bottom", required=True, minimum=0)
+        if bottom <= top:
+            fail(f"safe.bottom 必须大于 safe.top（收到：top={num_text(top)} / "
+                 f"bottom={num_text(bottom)}）")
+        if bottom > height:
+            fail(f"safe.bottom 不能超过 height={num_text(height)}（收到：{num_text(bottom)}）")
+        return int(round(top)), int(round(bottom)), SAFE_SOURCE_EXPLICIT
+    if height / width >= SAFE_PORTRAIT_RATIO:
+        return (round(height * SAFE_TOP / SAFE_BASE_HEIGHT),
+                round(height * SAFE_BOTTOM / SAFE_BASE_HEIGHT),
+                SAFE_SOURCE_DOUYIN)
+    if height > width:
+        return (round(height * SAFE_TALL_TOP), round(height * SAFE_TALL_BOTTOM),
+                SAFE_SOURCE_TALL)
+    return (round(height * SAFE_WIDE_TOP), round(height * SAFE_WIDE_BOTTOM),
+            SAFE_SOURCE_WIDE)
+
+
+def aspect_label(width, height):
+    """1920×1080（16:9）：用最大公约数约分，让生成日志一眼能看出画幅对不对。"""
+    divisor = math.gcd(int(width), int(height)) or 1
+    return f"{int(width)}×{int(height)}（{int(width) // divisor}:{int(height) // divisor}）"
 
 
 def validate_scene(sc, index, width, height, proj):
@@ -297,11 +358,21 @@ def validate_spec(spec, proj):
         fail("scenes.json 顶层必须是对象")
     width = _number(spec.get("width", 1080), "width", minimum=64, maximum=8192)
     height = _number(spec.get("height", 1920), "height", minimum=64, maximum=8192)
+    # H.264 的 yuv420p 要求宽高都能被 2 整除；奇数在这里就失败，别等到渲染那步才报错。
+    if width % 2 or height % 2:
+        fail(f"width / height 必须是偶数（收到：{num_text(width)}×{num_text(height)}）："
+             "H.264 的 yuv420p 要求宽高能被 2 整除，奇数会在渲染时才失败")
     fps = _number(spec.get("fps", 30), "fps", minimum=1, maximum=240)
     duration = _number(spec.get("duration"), "duration", minimum=0.001)
     title = spec.get("title", "竖屏短片")
     if not isinstance(title, str):
         fail("title 必须是字符串")
+
+    # 安全区先定下来：后面的排版与警告都吃它；非法 safe 也在这一步失败，早于任何落盘。
+    safe_top, safe_bottom, safe_source = resolve_safe(spec, width, height)
+    # 警告文案跟着画幅说人话——“底部留给抖音文案/按钮”“被状态栏/搜索栏压住”只对 9:16 竖屏成立，
+    # 对 16:9 方形横屏说抖音安全区会让 agent 去改根本不存在的问题。
+    douyin_like = height / width >= SAFE_PORTRAIT_RATIO
 
     raw_scenes = spec.get("scenes")
     if not isinstance(raw_scenes, list) or not raw_scenes:
@@ -363,8 +434,11 @@ def validate_spec(spec, proj):
         "voice": voice,
         "scenes": scenes,
         "first_id": first["id"],
-        "safe_top": round(height * SAFE_TOP / SAFE_BASE_HEIGHT),
-        "safe_bottom": round(height * SAFE_BOTTOM / SAFE_BASE_HEIGHT),
+        "safe_top": safe_top,
+        "safe_bottom": safe_bottom,
+        "safe_source": safe_source,
+        "safe_top_hint": "会被状态栏/搜索栏压住" if douyin_like else "四周留白被压掉",
+        "safe_bottom_hint": "底部留给抖音文案/按钮" if douyin_like else "底部留给平台按钮/进度条",
     }
 
 
@@ -378,7 +452,12 @@ def scene_css(sid, sc, theme, model):
         title_size = 228 if len(lines) == 1 and len(lines[0]) <= 6 else (120 if len(lines) <= 2 else 96)
     title_size = int(round(title_size))
     body_size = int(round(sc["bodySize"] or 42))
-    title_top = int(round(sc["titleTop"] if sc["titleTop"] is not None else 250))
+    # 排版量跟着画幅走：左右边距按宽度、kicker 贴顶部安全区、标题默认位按高度。
+    # 1080×1920 下分别是 72 / 168+22=190 / 250，与写死时的输出一致。
+    margin = int(round(SIDE_MARGIN * model["width"] / SIDE_MARGIN_BASE_WIDTH))
+    kicker_top = model["safe_top"] + KICKER_SAFE_GAP
+    title_top = int(round(sc["titleTop"] if sc["titleTop"] is not None
+                          else model["height"] * TITLE_TOP_RATIO))
     title_h = title_size * 1.12 * max(1, len(lines))
     body_top = title_top + title_h + 44
     stats_top = None
@@ -415,21 +494,22 @@ def scene_css(sid, sc, theme, model):
         content_bottom = title_top + title_h
     if content_bottom > model["safe_bottom"]:
         print(f"  ! {sid} 内容底部约 {content_bottom}px，超出正文安全区 {model['safe_bottom']}px"
-              "（底部留给抖音文案/按钮）：删字或调小 titleSize/bodySize")
+              f"（{model['safe_bottom_hint']}）：删字或调小 titleSize/bodySize")
     if title_top < model["safe_top"]:
         print(f"  ! {sid} 标题 top={title_top}px 在顶部安全区 {model['safe_top']}px 之内："
-              "会被状态栏/搜索栏压住")
-    css.append(f"    #{sid}-kicker{{position:absolute;left:72px;right:72px;top:190px;"
+              f"{model['safe_top_hint']}")
+    css.append(f"    #{sid}-kicker{{position:absolute;left:{margin}px;right:{margin}px;"
+               f"top:{kicker_top}px;"
                f"font-family:{SANS_STACK};font-size:28px;letter-spacing:.18em;"
                f"text-transform:uppercase;opacity:.6;color:{fg};margin:0}}")
-    css.append(f"    #{sid}-title{{position:absolute;left:72px;right:72px;top:{title_top}px;margin:0;"
+    css.append(f"    #{sid}-title{{position:absolute;left:{margin}px;right:{margin}px;top:{title_top}px;margin:0;"
                f"font-family:{SERIF_STACK};font-weight:600;font-size:{title_size}px;"
                f"line-height:1.12;letter-spacing:.01em;color:{fg}}}")
     if body:
-        css.append(f"    #{sid}-body{{position:absolute;left:72px;right:72px;top:{body_top}px;margin:0;"
+        css.append(f"    #{sid}-body{{position:absolute;left:{margin}px;right:{margin}px;top:{body_top}px;margin:0;"
                    f"font-size:{body_size}px;line-height:1.5;color:{fg};opacity:.86}}")
     if stats:
-        css.append(f"    #{sid}-stats{{position:absolute;left:72px;right:72px;top:{stats_top}px;"
+        css.append(f"    #{sid}-stats{{position:absolute;left:{margin}px;right:{margin}px;top:{stats_top}px;"
                    f"display:flex;gap:64px;color:{fg}}}")
         css.append(f"    #{sid}-stats .lbl{{font-size:28px;letter-spacing:.16em;opacity:.55}}")
         css.append(f"    #{sid}-stats .val{{font-family:{SERIF_STACK};font-weight:600;"
@@ -659,7 +739,12 @@ def inline_fonts(proj):
 
 
 def main():
-    ap = argparse.ArgumentParser(description="生成竖屏视频骨架")
+    ap = argparse.ArgumentParser(
+        description="生成视频骨架（默认 1080×1920 竖屏）",
+        epilog="画幅由 scenes.json 顶层 width/height 决定（64–8192 的偶数，默认 1080×1920）；"
+               "不给 safe 时按画幅推导安全区（9:16 及更竖沿用抖音基准，其他竖屏 5%/8%，"
+               "方形与横屏 6%/6%）；给 safe: {top, bottom}（绝对像素）则完全按它。",
+    )
     ap.add_argument("--dir", required=True, help="OpenMotion 工程目录（含 assets/gsap.min.js）")
     ap.add_argument("--scenes", required=True, help="scenes.json")
     ap.add_argument("--check", action="store_true", help="生成后跑 hyperframes check")
@@ -711,6 +796,9 @@ def main():
     print(f"✓ 生成 {len(scenes)} 个场景 + 根合成：{proj}")
     print(f"  时长 {num_text(model['duration'])}s / {model['width']}×{model['height']} / "
           f"{num_text(model['fps'])}fps" + ("  / 含旁白" if model["voice"] else "  / 无音轨"))
+    # 画幅与安全区单独一行：换平台尺寸后 agent 要能一眼核对走的是哪条推导、边界是多少。
+    print(f"  画幅 {aspect_label(model['width'], model['height'])} / "
+          f"安全区{model['safe_source']}：top {model['safe_top']} / bottom {model['safe_bottom']}")
 
     if not args.no_fonts:
         inline_fonts(proj)

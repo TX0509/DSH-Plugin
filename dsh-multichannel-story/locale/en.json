@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Content Workbench",
-    "description": "Turns one article into a long-form web page, a Xiaohongshu card set and a WeChat cover pair, optionally plus a vertical Douyin video. Results land in ~/Documents/DSH/内容工作台 by default, and the Works tab reads that storage location directly (one folder per work; the location is configurable). The skill appears in every Session and a “Content Workbench” entry appears in the left sidebar (can be turned off in the plugin configuration); it opens a new Session with a draft instruction that names the multichannel-story skill, and the skill self-checks dependencies first.",
+    "description": "Turns one article into a long-form web page, a Xiaohongshu card set and a WeChat cover pair, optionally plus a short video (9:16, 3:4, 1:1, 16:9 or a custom size, with a selectable voice-over; defaults to a 9:16 Douyin cut with the Yunjian male voice). Results land in ~/Documents/DSH/内容工作台 by default, and the Works tab reads that storage location directly (one folder per work; the location is configurable). The skill appears in every Session and a “Content Workbench” entry appears in the left sidebar (can be turned off in the plugin configuration); it opens a new Session with a draft instruction that names the multichannel-story skill, and the skill self-checks dependencies first.",
     "detail": "docs/DETAIL.md"
   }
 }

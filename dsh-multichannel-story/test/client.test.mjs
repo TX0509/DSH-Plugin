@@ -350,6 +350,9 @@ test('每个文案叶子都有中英文，数组条目数一致', () => {
   }
   walk(internals.COPY, 'COPY')
   for (const preset of internals.PRESETS) walk(preset, `PRESET:${preset.id}`)
+  // 成片档位与音色目录是后加的两张表，同样每个叶子都要中英文都有
+  for (const preset of internals.VIDEO_SIZES) walk(preset, `VIDEO_SIZE:${preset.id}`)
+  for (const voice of internals.VOICES) walk(voice, `VOICE:${voice.id}`)
   assert.equal(internals.COPY.steps, undefined, '流程步骤已从界面移除')
   assert.equal(internals.COPY.tips, undefined, '开跑前检查已从界面移除')
   assert.equal(internals.PRESETS.length, 3)
@@ -556,15 +559,15 @@ test('开始页：标题、三档预设、主按钮只写「开始」', () => {
     assert.equal(removed, undefined, '被移除的文案键不该残留')
   }
 
-  // 单选元素现在有两组：产物预设（3 档）与风格（自动 + 两种风格）。
+  // 单选元素：含视频的档位有四组——产物预设（3 档）、成片尺寸、旁白音色、页面风格
+  // （配色只在选定风格后才出现）。
   const radios = flatten(byRole(tree, 'radiogroup')[0]).filter((element) => element.props.role === 'radio')
   assert.equal(radios.length, 3, '三档预设都要可点')
   assert.equal(radios.filter((radio) => radio.props['aria-checked'] === true).length, 1)
-  // 两段单选：产物预设 + 风格（配色只在选定风格后才出现）。
-  assert.equal(byRole(tree, 'radiogroup').length, 2)
+  assert.equal(byRole(tree, 'radiogroup').length, 4)
   assert.deepEqual(
     byRole(tree, 'radiogroup').map((group) => group.props['aria-label']),
-    [internals.COPY.pickTitle.zh, internals.COPY.styleLabel.zh],
+    [internals.COPY.pickTitle.zh, internals.COPY.sizeLabel.zh, internals.COPY.voiceLabel.zh, internals.COPY.styleLabel.zh],
   )
   // 读屏名只读标题，说明走 describedby；不能把整段介绍塞进按钮名。
   assert.equal(radios[1].props['aria-labelledby'], 'test-preset-video-title')
@@ -578,10 +581,10 @@ test('开始页：标题、三档预设、主按钮只写「开始」', () => {
     [internals.COPY.start.zh],
     '主按钮只写「开始」',
   )
-  // 视觉上不重复，读屏名仍要带上当前档位，免得按下去不知道会用哪一档。
+  // 视觉上不重复，读屏名仍要带上当前档位；含视频时再补画幅与音色（这两项会改变成片）。
   assert.equal(
     cta.props['aria-label'],
-    `${internals.COPY.start.zh}：${internals.PRESETS[1].title.zh} · ${internals.COPY.styleAuto.zh}`,
+    `${internals.COPY.start.zh}：${internals.PRESETS[1].title.zh} · ${internals.COPY.styleAuto.zh} · 1080×1920 · ${internals.VOICES[0].name.zh}`,
   )
   // 主按钮不再挂旁注；无障碍名仍由预设分组承担。
   assert.equal(cta.props['aria-describedby'], undefined)
@@ -665,6 +668,246 @@ test('预设支持方向键换档（roving tabindex）', () => {
   group.props.onKeyDown({ key: 'ArrowRight', preventDefault() {} })
   group.props.onKeyDown({ key: 'ArrowLeft', preventDefault() {} })
   assert.deepEqual(picked, ['video', 'page'], '右/左方向键应在三档间循环')
+})
+
+// ---------------------------------------------------------------- 成片规格与音色
+
+test('成片档位：每个平台档自带像素与安全区，自定义档让用户自己填', () => {
+  const ids = internals.VIDEO_SIZES.map((item) => item.id)
+  assert.ok(ids.length >= 4, '平台档太少就失去「不用自己想像素」的意义')
+  assert.equal(new Set(ids).size, ids.length, '档位 id 不能重复')
+  assert.ok(ids.includes(internals.VIDEO_SIZE_CUSTOM), '要留一个自定义口子，别把尺寸限死')
+  for (const preset of internals.VIDEO_SIZES) {
+    assert.ok(preset.label.zh !== '' && preset.label.en !== '', `${preset.id} 缺双语名`)
+    if (preset.id === internals.VIDEO_SIZE_CUSTOM) {
+      assert.equal(preset.ratio, null, '自定义档没有固定比例')
+      assert.equal(preset.platforms, null, '自定义档不绑定平台')
+      // 自定义档不写假宽高：像素来自用户输入，写一个 1080×1920 会被后来的人当成默认值
+      assert.equal(preset.width, null, '自定义档不该带固定宽')
+      assert.equal(preset.height, null, '自定义档不该带固定高')
+      continue
+    }
+    assert.ok(Number.isInteger(preset.width) && Number.isInteger(preset.height), `${preset.id} 的像素要是整数`)
+    assert.ok(preset.width >= 240 && preset.width <= 4096, `${preset.id} 的宽要在可用范围`)
+    assert.match(preset.ratio, /^\d+:\d+$/u, `${preset.id} 的比例写法`)
+    // 安全区必须是能执行的条件，不能只写「注意留白」——技能要按它排正文
+    assert.ok(/\d/u.test(preset.safe.zh) && preset.safe.en !== '', `${preset.id} 的安全区要具体`)
+    assert.ok(preset.platforms.zh !== '' && preset.platforms.en !== '', `${preset.id} 缺平台说明`)
+    // 胶囊标签要写比例：用户点之前就得看出这是哪一档
+    assert.ok(preset.label.zh.includes(preset.ratio), `${preset.id} 的标签要带比例：${preset.label.zh}`)
+  }
+  // 默认档保持抖音竖屏：老用户不点任何东西，成片规格和以前一样
+  assert.deepEqual({ ...internals.DEFAULT_VIDEO }, {
+    size: 'vertical',
+    voice: internals.VOICES[0].id,
+    customWidth: 1080,
+    customHeight: 1920,
+  })
+})
+
+test('音色目录：id 唯一、中文名与适用场景齐全，默认仍是云健', () => {
+  const ids = internals.VOICES.map((item) => item.id)
+  assert.ok(ids.length >= 4, '至少男声 / 女声 / 方言各有可选项')
+  assert.equal(new Set(ids).size, ids.length, '音色 id 不能重复')
+  for (const voice of internals.VOICES) {
+    // edge-tts 的 id 是 zh-CN-xxxNeural：写错一个字母就断在生成那一步，这里先卡住
+    assert.match(voice.id, /^zh-CN-[A-Za-z-]+Neural$/u, `${voice.id} 不是 edge-tts 的 zh-CN 音色 id`)
+    assert.ok(voice.name.zh !== '' && voice.name.en !== '', `${voice.id} 缺双语名`)
+    assert.ok(voice.tag.zh !== '' && voice.fit.zh !== '', `${voice.id} 缺标签或适用说明`)
+  }
+  assert.equal(internals.VOICES[0].id, 'zh-CN-YunjianNeural', '默认音色仍是云健')
+  assert.ok(internals.VOICES.some((voice) => /女声/u.test(voice.tag.zh)), '要能选到女声')
+})
+
+test('视频选择：合法值与坏值都收敛成可用的档位 + 音色', () => {
+  assert.deepEqual(internals.normalizeVideo(undefined), { ...internals.DEFAULT_VIDEO })
+  assert.deepEqual(internals.normalizeVideo({ size: 'nope', voice: 'nope' }), { ...internals.DEFAULT_VIDEO })
+  const wide = internals.normalizeVideo({ size: 'wide', voice: internals.VOICES[4].id, customWidth: 1440, customHeight: 1080 })
+  assert.equal(wide.size, 'wide')
+  assert.equal(wide.voice, internals.VOICES[4].id)
+  // 自定义宽高：奇数、越界、非数值都退回默认，不留半个坏尺寸
+  const odd = internals.normalizeVideo({ size: 'custom', customWidth: 1441, customHeight: 20 })
+  assert.equal(odd.customWidth % 2, 0, '奇数要收成偶数')
+  assert.equal(odd.customHeight, 1920, '越界的值退回默认')
+
+  // 存在本机：换台机器不会串，坏 JSON 也不会让面板起不来
+  storage.set(internals.VIDEO_KEY, '{not json')
+  assert.deepEqual(internals.readVideo(), { ...internals.DEFAULT_VIDEO })
+  const saved = { size: 'square', voice: internals.VOICES[1].id, customWidth: 1080, customHeight: 1080 }
+  internals.writeVideo(saved)
+  assert.deepEqual(internals.readVideo(), saved)
+  storage.delete(internals.VIDEO_KEY)
+})
+
+test('自定义尺寸：对得上常见画幅才写比例，不然只报像素', () => {
+  const custom = (width, height) => internals.videoFrame({ size: 'custom', customWidth: width, customHeight: height, voice: internals.VOICES[0].id })
+  const exact = custom(1440, 1080)
+  assert.deepEqual({ width: exact.width, height: exact.height, ratio: exact.ratio }, { width: 1440, height: 1080, ratio: '4:3' })
+  assert.equal(exact.preset, null, '自定义档不该假装属于某个平台')
+  // 1080×1900 按最大公约数会写成 54:95，那不是给人看的：只报像素
+  assert.equal(custom(1080, 1900).ratio, null, '对不上常见画幅时不该硬编比例')
+  assert.equal(custom(1080, 1350).ratio, '4:5')
+  assert.equal(custom(1080, 1080).ratio, '1:1')
+  // 稍有零头但仍然算 9:16（容忍 0.5%）
+  assert.equal(custom(1440, 2560).ratio, '9:16')
+  assert.equal(internals.matchCommonRatio(1080, 1920), '9:16')
+  assert.equal(internals.matchCommonRatio(1000, 2000), null, '1:2 不是短视频常见画幅')
+  const vertical = internals.videoFrame({ ...internals.DEFAULT_VIDEO })
+  assert.equal(vertical.ratio, '9:16')
+  assert.equal(vertical.preset.id, 'vertical')
+})
+
+test('开始页只为含视频的档位问成片规格与音色', () => {
+  const { ctx } = fakeContext()
+  const i18n = internals.createI18n(ctx)
+  for (const preset of internals.PRESETS) {
+    const tree = internals.StartPage(startPageProps({ preset: preset.id }))
+    const labels = byRole(tree, 'radiogroup').map((group) => group.props['aria-label'])
+    const asked = labels.includes(internals.COPY.sizeLabel.zh) && labels.includes(internals.COPY.voiceLabel.zh)
+    assert.equal(asked, preset.video === true, `${preset.id}：问不问规格要跟「含不含视频」一致`)
+    assert.equal(byClassAll(tree, 'mcs-video-num').length, 0, `${preset.id}：默认档不该展开自定义宽高`)
+    // 不含视频的档位按下去不该凭空要求画幅与音色——那会让技能去建一个空视频工程
+    const prompt = internals.promptFor(preset.id, (leaf) => leaf.zh)
+    assert.equal(prompt.includes('1080×1920'), preset.video === true, `${preset.id} 的画幅句`)
+    assert.equal(prompt.includes(internals.VOICES[0].id), preset.video === true, `${preset.id} 的音色句`)
+  }
+})
+
+test('视频规格选择器：换平台换像素与安全区，点音色送出 id', () => {
+  const text = internals.createI18n(fakeContext().ctx).text
+  const seen = []
+  const props = {
+    onSize: (id) => seen.push(id),
+    onVoice: (id) => seen.push(id),
+    onCustomSize: () => {},
+    text,
+    baseId: 'test',
+  }
+  const vertical = internals.VideoPicker({ ...props, video: { ...internals.DEFAULT_VIDEO } })
+  const groups = byRole(vertical, 'radiogroup')
+  assert.equal(groups.length, 2, '一组尺寸、一组音色')
+  assert.deepEqual(groups.map((group) => group.props['aria-label']), [internals.COPY.sizeLabel.zh, internals.COPY.voiceLabel.zh])
+  // 两组都画成了胶囊，数目与数据表一致
+  assert.equal(byClassAll(vertical, 'mcs-style').length, internals.VIDEO_SIZES.length + internals.VOICES.length)
+  const shown = texts(vertical).join(' | ')
+  assert.ok(shown.includes('1080×1920'), shown)
+  assert.ok(shown.includes('抖音'), '默认档的说明行要点名平台')
+  assert.ok(shown.includes('安全区'), '说明行要写清留多少空')
+  assert.ok(shown.includes(internals.COPY.videoNote.zh), '要说清选了会写进指令')
+
+  // 换成横屏档：说明行跟着换成 1920×1080 与 B站
+  const wide = internals.VIDEO_SIZES.find((item) => item.id === 'wide')
+  const wideTree = internals.VideoPicker({ ...props, video: { ...internals.DEFAULT_VIDEO, size: wide.id } })
+  const wideText = texts(wideTree).join(' | ')
+  assert.ok(wideText.includes('1920×1080'), wideText)
+  assert.ok(wideText.includes('B站'), wideText)
+  assert.ok(!wideText.includes('590px'), '横屏不该出现抖音底部安全区')
+
+  // 点胶囊：尺寸与音色各回自己的回调
+  const radios = (group) => flatten(group).filter((element) => element.props.role === 'radio')
+  radios(groups[0])[1].props.onClick()
+  assert.deepEqual(seen, [internals.VIDEO_SIZES[1].id])
+  radios(groups[1])[3].props.onClick()
+  assert.deepEqual(seen, [internals.VIDEO_SIZES[1].id, internals.VOICES[3].id])
+})
+
+test('自定义尺寸输入：合法才提交，非法只提示不拦「开始」', () => {
+  const text = internals.createI18n(fakeContext().ctx).text
+  const calls = []
+  const props = {
+    video: { ...internals.DEFAULT_VIDEO, size: internals.VIDEO_SIZE_CUSTOM },
+    onChange: (size) => calls.push(size),
+    text,
+    baseId: 'test',
+  }
+  const mounted = mount(internals.VideoSizeInputs, props)
+  const inputs = () => byClassAll(mounted.tree, 'mcs-video-num')
+  assert.equal(inputs().length, 2, '宽高各一个输入框')
+  assert.equal(inputs()[0].props.value, 1080, '切到自定义时用当前画幅当起点')
+
+  // 奇数：不提交，输入框留着用户敲的字，并给出告警
+  inputs()[0].props.onChange({ target: { value: '1441' } })
+  assert.deepEqual(calls, [], '奇数不该提交')
+  assert.equal(inputs()[0].props.value, 1441, '草稿期间显示用户敲的值')
+  const hint = byClass(mounted.tree, 'mcs-video-invalid')
+  assert.ok(hint !== undefined, '非法值要有告警行')
+  assert.equal(hint.props.role, 'status', '常驻 live region（role 不随状态出现/消失）')
+  assert.equal(inputs()[0].props['aria-invalid'], true, '出错的是宽')
+  assert.equal(inputs()[1].props['aria-invalid'], undefined, '高还合法，不该跟着标红')
+
+  // 合法偶数：立即提交
+  inputs()[0].props.onChange({ target: { value: '1440' } })
+  inputs()[1].props.onChange({ target: { value: '1080' } })
+  assert.deepEqual(calls.at(-1), { customWidth: 1440, customHeight: 1080 })
+  assert.equal(byClass(mounted.tree, 'mcs-video-invalid'), undefined, '合法后告警消失')
+})
+
+test('指令：含视频时写明像素、平台、安全区与音色 id', () => {
+  const text = internals.createI18n(fakeContext().ctx).text
+  const prompt = internals.promptFor('video', text, internals.DEFAULT_CHOICE, {
+    video: { size: 'wide', voice: internals.VOICES[4].id },
+  })
+  assert.ok(prompt.includes('1920×1080（16:9）'), prompt)
+  assert.ok(prompt.includes('B站'), '要点名目标平台')
+  assert.ok(prompt.includes('安全区'), '要写安全区，否则横屏会照搬竖屏的 168/590')
+  assert.ok(prompt.includes('"width": 1920') && prompt.includes('"height": 1080'), '要写进 scenes.json 的字段')
+  assert.ok(prompt.includes('--expect-w 1920 --expect-h 1080'), '验收命令要带同一组尺寸')
+  assert.ok(prompt.includes(internals.VOICES[4].id), '音色 id 要写进指令')
+  assert.ok(prompt.endsWith(internals.COPY.contentHint.zh), '内容占位仍在末尾')
+  // 自定义档：比例现算，安全区改成按画幅自动留
+  const custom = internals.promptFor('video', text, internals.DEFAULT_CHOICE, {
+    video: { size: 'custom', customWidth: 1440, customHeight: 1080 },
+  })
+  assert.ok(custom.includes('1440×1080（4:3）'), custom)
+  assert.ok(!custom.includes('目标平台是'), '自定义尺寸不该假装属于某个平台')
+  assert.ok(custom.includes(internals.COPY.videoCustomSafe.zh), custom)
+  // 对不上常见画幅的尺寸只报像素：不能把 54:95 这种约分结果写进指令
+  const odd = internals.promptFor('video', text, internals.DEFAULT_CHOICE, {
+    video: { size: 'custom', customWidth: 1080, customHeight: 1900 },
+  })
+  assert.ok(odd.includes('1080×1900'), odd)
+  assert.ok(!odd.includes('54:95'), odd)
+  assert.ok(!odd.includes('比例'), '没比例可写时不该留一个空括号')
+  // 英文侧的比例括号是半角 + 前导空格（中文是全角），两套都要对
+  const en = internals.promptFor('video', (leaf) => leaf.en, internals.DEFAULT_CHOICE, { video: { size: 'wide' } })
+  assert.ok(en.includes('1920×1080 (16:9)'), en)
+  assert.ok(!en.includes('（'), '英文指令里不该出现全角括号')
+})
+
+test('成片档位与音色目录和技能文档同一套（改一处不会只改半边）', () => {
+  const read = (rel) => readFileSync(join(PLUGIN_DIR, 'assets', 'multichannel-story', rel), 'utf8')
+  const video = read('references/video.md')
+  const voice = read('references/voice.md')
+  const skill = read('SKILL.md')
+  // 像素与比例现在同时写在界面数据、video.md 与 SKILL.md 三处：这里守住它们是同一套。
+  for (const preset of internals.VIDEO_SIZES) {
+    if (preset.id === internals.VIDEO_SIZE_CUSTOM) continue
+    const pixels = `${preset.width}×${preset.height}`
+    assert.ok(video.includes(pixels), `references/video.md 缺 ${preset.id} 的像素 ${pixels}`)
+    assert.ok(video.includes(preset.ratio), `references/video.md 缺 ${preset.id} 的比例 ${preset.ratio}`)
+    assert.ok(skill.includes(pixels), `SKILL.md 缺 ${preset.id} 的像素 ${pixels}`)
+  }
+  for (const item of internals.VOICES) {
+    assert.ok(voice.includes(item.id), `references/voice.md 缺音色 ${item.id}`)
+    assert.ok(skill.includes(item.name.zh), `SKILL.md 的选音色表缺「${item.name.zh}」`)
+  }
+  assert.ok(voice.includes(internals.VOICES[0].id), '默认音色要写在音色表里')
+})
+
+test('做同款：视频作品额外要求沿用原成片的画幅与音色', () => {
+  const zh = (leaf) => leaf.zh
+  const videoWork = {
+    id: 'w', title: '一条', folder: '/tmp/works/w', kind: 'video',
+    counts: { pages: 1, cards: 0, covers: 0, videos: 1 },
+  }
+  const prompt = internals.remixPrompt(videoWork, zh, { root: '/tmp/works' })
+  assert.ok(prompt.includes('画幅'), prompt)
+  assert.ok(prompt.includes('ffprobe'), '要给技能一条能查画幅的路')
+  assert.ok(prompt.endsWith(internals.COPY.contentHint.zh), '内容占位仍在末尾')
+  // 没有视频的作品不该被要求沿用成片规格
+  const pageWork = { id: 'p', title: '一篇', folder: '/tmp/works/p', kind: 'page', counts: { pages: 1, cards: 0, covers: 0, videos: 0 } }
+  const pagePrompt = internals.remixPrompt(pageWork, zh, { root: '/tmp/works' })
+  assert.ok(!pagePrompt.includes('ffprobe'), '没有成片就不要提 ffprobe')
 })
 
 // ---------------------------------------------------------------- 风格与配色
@@ -2429,6 +2672,31 @@ test('面板挂载时读一次作品接口，开始按钮把存放位置写进�
     byClass(mounted.tree, 'mcs-cta').props.onClick()
     assert.ok(fake.started[0][1].prompt.includes('/tmp/works'), '存放位置要写进草稿')
   } finally {
+    delete globalThis.fetch
+  }
+})
+
+test('面板：含视频档位把成片规格与音色写进草稿', async () => {
+  globalThis.fetch = async (url) => (String(url).endsWith('/api/works')
+    ? { ok: true, status: 200, json: async () => ({ root: '/tmp/works', displayRoot: '/tmp/works', defaultRoot: '/tmp/works', exists: true, items: [], total: 0 }) }
+    : { ok: false, status: 404, json: async () => ({ error: 'not-found' }) })
+  // 上次在工作台选过横屏 + 女主音：面板挂载时就该读回来，草稿里直接按它写。
+  storage.set(internals.VIDEO_KEY, JSON.stringify({ size: 'wide', voice: internals.VOICES[4].id }))
+  try {
+    const fake = fakeContext()
+    const mounted = mountPanel(fake)
+    await settle()
+    // 切到「网页 + 卡片 + 封面 + 视频」再开始
+    const presets = flatten(byRole(mounted.tree, 'radiogroup')[0]).filter((element) => element.props.role === 'radio')
+    presets[1].props.onClick()
+    byClass(mounted.tree, 'mcs-cta').props.onClick()
+    const prompt = fake.started[0][1].prompt
+    assert.ok(prompt.includes('1920×1080（16:9）'), prompt)
+    assert.ok(prompt.includes('"width": 1920'), '画幅要写进 scenes.json 的字段')
+    assert.ok(prompt.includes('--expect-w 1920 --expect-h 1080'), '验收命令要带同一组尺寸')
+    assert.ok(prompt.includes(internals.VOICES[4].id), '音色 id 要写进草稿')
+  } finally {
+    storage.delete(internals.VIDEO_KEY)
     delete globalThis.fetch
   }
 })

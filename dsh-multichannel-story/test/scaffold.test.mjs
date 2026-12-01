@@ -368,3 +368,126 @@ test('旁白只接受工程内相对路径，且损坏/空文件要硬失败', (
   assert.equal(emptyRun.code, 1, emptyRun.output)
   assert.match(emptyRun.output, /旁白音频/u)
 })
+
+// ---------------------------------------------------------------- 画幅与安全区
+
+test('1920×1080 横屏：边距按宽度缩放，安全区按方形/横屏推导', (t) => {
+  const reason = skipNoPython()
+  if (reason !== false) {
+    t.skip(reason)
+    return
+  }
+  const dir = makeProject(t, { ...SCENES, width: 1920, height: 1080 })
+  const { code, output } = runScaffold(['--dir', dir, '--scenes', join(dir, 'scenes.json')])
+  assert.equal(code, 0, output)
+  const index = readFileSync(join(dir, 'index.html'), 'utf8')
+  assert.ok(index.includes('data-width="1920"'), '根合成要写 1920 宽')
+  assert.ok(index.includes('data-height="1080"'), '根合成要写 1080 高')
+  const html = readFileSync(join(dir, 'compositions', 's1.html'), 'utf8')
+  assert.ok(html.includes('left:128px;right:128px'), '左右边距 = round(72 * 1920 / 1080) = 128px')
+  assert.match(output, /1920×1080（16:9）/u, '生成日志要报画幅与约分后的比例')
+  assert.match(output, /top 65 \/ bottom 1015/u,
+    '横屏安全区 = round(1080 * 0.06) / round(1080 * 0.94)')
+})
+
+test('显式 safe 覆盖推导值（绝对像素，照片遮罩底部也跟着走）', (t) => {
+  const reason = skipNoPython()
+  if (reason !== false) {
+    t.skip(reason)
+    return
+  }
+  const dir = makeProject(t, {
+    ...SCENES,
+    width: 1920,
+    height: 1080,
+    safe: { top: 40, bottom: 900 },
+    scenes: [{ id: 's1', start: 0, duration: 3, kind: 'photo', photo: 'assets/p.jpg', title: ['一'] }],
+  })
+  writeFileSync(join(dir, 'assets', 'p.jpg'), 'placeholder', 'utf8')
+  const { code, output } = runScaffold(['--dir', dir, '--scenes', join(dir, 'scenes.json')])
+  assert.equal(code, 0, output)
+  assert.match(output, /显式 safe/u, '日志要标出安全区来自显式 safe')
+  assert.match(output, /top 40 \/ bottom 900/u)
+  const html = readFileSync(join(dir, 'compositions', 's1.html'), 'utf8')
+  assert.ok(html.includes('top:62px'), 'kicker = safe.top + 22 = 62px，说明没用推导的 87px')
+  assert.ok(!html.includes('top:87px'), '不能再出现横屏推导的 kicker 位置')
+  assert.ok(html.includes('padding:0 0 180px'), '照片遮罩底部 = height - safe.bottom = 1080 - 900')
+})
+
+test('非法 safe 直接失败，且一个文件都不写', (t) => {
+  const reason = skipNoPython()
+  if (reason !== false) {
+    t.skip(reason)
+    return
+  }
+  const cases = [
+    ['top ≥ bottom', { top: 900, bottom: 400 }],
+    ['负数', { top: -1, bottom: 900 }],
+    ['超过 height', { top: 40, bottom: 2000 }],
+    ['非数值', { top: '40', bottom: 900 }],
+    ['不是对象', 168],
+    ['显式 null', null],
+  ]
+  for (const [label, safe] of cases) {
+    const dir = makeProject(t, { ...SCENES, safe })
+    const { code, output } = runScaffold(['--dir', dir, '--scenes', join(dir, 'scenes.json')])
+    assert.equal(code, 1, `${label} 应该失败：${output}`)
+    assert.match(output, /safe/u, `${label} 的错误信息要提到 safe`)
+    assert.ok(!existsSync(join(dir, 'index.html')), `${label} 失败后不能留下 index.html`)
+    assert.ok(!existsSync(join(dir, 'compositions')), `${label} 失败后不能留下 compositions/`)
+  }
+})
+
+test('1080×1920 默认画幅的排版量没被改坏（72 / 190 / 250）', (t) => {
+  const reason = skipNoPython()
+  if (reason !== false) {
+    t.skip(reason)
+    return
+  }
+  const dir = makeProject(t)
+  const { code, output } = runScaffold(['--dir', dir, '--scenes', join(dir, 'scenes.json')])
+  assert.equal(code, 0, output)
+  const html = readFileSync(join(dir, 'compositions', 's1.html'), 'utf8')
+  assert.ok(html.includes('left:72px;right:72px'), '1080 宽仍是 72px 边距')
+  assert.ok(html.includes('top:190px'), 'kicker 仍贴顶部安全区：168 + 22 = 190px')
+  assert.ok(html.includes('top:250px'), '标题默认位仍是 round(1920 * 0.13) = 250px')
+  assert.match(output, /9:16 抖音基准推导/u)
+  assert.match(output, /top 168 \/ bottom 1330/u, '9:16 老安全区一个像素都不能变')
+})
+
+test('1080×1440 竖版 3:4：安全区按竖屏推导（5% / 8%），kicker 与标题位跟着走', (t) => {
+  const reason = skipNoPython()
+  if (reason !== false) {
+    t.skip(reason)
+    return
+  }
+  const dir = makeProject(t, { ...SCENES, width: 1080, height: 1440 })
+  const { code, output } = runScaffold(['--dir', dir, '--scenes', join(dir, 'scenes.json')])
+  assert.equal(code, 0, output)
+  const index = readFileSync(join(dir, 'index.html'), 'utf8')
+  assert.ok(index.includes('data-width="1080"'), '根合成要写 1080 宽')
+  assert.ok(index.includes('data-height="1440"'), '根合成要写 1440 高')
+  assert.match(output, /1080×1440（3:4）/u, '生成日志要报画幅与约分后的比例')
+  assert.match(output, /按竖屏推导/u, '3:4 不该走 9:16 的抖音基准')
+  assert.match(output, /top 72 \/ bottom 1325/u,
+    '竖版安全区 = round(1440 * 0.05) / round(1440 * 0.92)')
+  const html = readFileSync(join(dir, 'compositions', 's1.html'), 'utf8')
+  assert.ok(html.includes('left:72px;right:72px'), '1080 宽仍是 72px 边距')
+  assert.ok(html.includes('top:94px'), 'kicker = 顶部安全区 72 + 22 = 94px')
+  assert.ok(html.includes('top:187px'), '标题默认位 = round(1440 * 0.13) = 187px')
+})
+
+test('宽高为奇数直接失败（H.264 的 yuv420p 要求偶数）', (t) => {
+  const reason = skipNoPython()
+  if (reason !== false) {
+    t.skip(reason)
+    return
+  }
+  for (const [label, size] of [['宽', { width: 1081 }], ['高', { height: 1921 }]]) {
+    const dir = makeProject(t, { ...SCENES, ...size })
+    const { code, output } = runScaffold(['--dir', dir, '--scenes', join(dir, 'scenes.json')])
+    assert.equal(code, 1, `${label}为奇数应该失败：${output}`)
+    assert.match(output, /偶数/u, `${label}为奇数时错误信息要说明原因`)
+    assert.ok(!existsSync(join(dir, 'index.html')), `${label}为奇数时不能留下 index.html`)
+  }
+})

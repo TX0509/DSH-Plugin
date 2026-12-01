@@ -1,11 +1,36 @@
-# 抖音竖屏短视频（OpenMotion / HyperFrames）
+# 短视频：成片规格、工程结构、导出与验收（OpenMotion / HyperFrames）
 
-## 目标规格（抖音）
+## 成片规格：先定平台，再定像素
 
-- `1080×1920` / `30fps` / 30–45s，H.264 + AAC 48kHz。
-- 顶部 168px（状态/搜索栏）、底部 590px（文案/按钮）**不放正文**；正文落在 168–1330px 内。底部只放装饰（进度条、纹理）。
+分辨率好查，难的是这个平台要留多少安全区：抖音底部 590px 是文案与按钮，横屏和方形根本没有这一条。所以先让用户选平台，像素与安全区跟着档位走。
+
+| 平台/尺寸档 | 比例 | 像素 | 目标平台 | 安全区 |
+| --- | --- | --- | --- | --- |
+| 竖屏（默认） | 9:16 | 1080×1920 | 抖音 / 快手 / 视频号 / 小红书 / TikTok / Reels / Shorts | 顶部 168px、底部 590px 不放正文（按抖音留） |
+| 竖版 | 3:4 | 1080×1440 | 小红书视频 / Instagram 主页 | 上 5%、下 8% |
+| 方形 | 1:1 | 1080×1080 | 微博 / 朋友圈 / Instagram 方形 | 四周 6% |
+| 横屏 | 16:9 | 1920×1080 | B站 / YouTube / 视频号横屏 | 四周 6% |
+| 自定义 | 对得上常见画幅才标比例 | 240–4096，**宽高必须是偶数** | 用户指定 | 9:16 级用抖音基准；其他竖屏上 5% 下 8%；方形/横屏四周 6% |
+
+- **默认仍是抖音 9:16（1080×1920）**：用户没说平台、指令里也没写尺寸，就按这一档，不用专门问。
+- 用户在工作台开始页或指令里选过平台/尺寸就照做，不再问一遍。
+- **宽高必须是偶数**：H.264 的 yuv420p 要求宽高能被 2 整除，`scaffold-video.py` 遇到奇数直接失败（不会先写半个工程）。
+- 通用项不变：`30fps`、H.264 + AAC 48kHz；时长按画幅档位给（竖屏 30–45s，横屏见下面「时长与节奏」）。
 - 第 0 帧必须是钩子：人脸或大字，不能黑屏、不能是 logo。
-- 单行中文 ≤ 8 字；标题 90–130px，正文 ≥ 28px。
+- 单行中文 ≤ 8 字；标题 90–130px（按 1920 高算，别的画幅见下面「其他画幅怎么排」），正文 ≥ 28px。
+
+## 安全区怎么留
+
+- **9:16（默认）**：顶部 168px（状态/搜索栏）、底部 590px（文案/按钮）**不放正文**；正文落在 168–1330px 内。底部只放装饰（进度条、纹理）。
+- 其余画幅由骨架按比例推导；也可以在 `scenes.json` 顶层写 `safe: {"top": <px>, "bottom": <px>}` 覆盖。显式 `safe` 是绝对像素，必须 `0 ≤ top < bottom ≤ height`，不成立脚本直接失败（排版一定会错，不做「帮你修一下」）。
+
+### 其他画幅怎么排
+
+`scaffold-video.py` 生成的骨架只是起点：它按画幅换算的只有**左右边距**与**标题默认位置**，**字号不缩放**——默认仍是 228（≤6 字钩子大字）/ 120 / 96 与正文 42，和 1080×1920 时一模一样。所以**非 9:16 时必须显式写 `titleSize` / `bodySize` / `titleTop`**，按该画幅微调，不要指望骨架顺手帮你缩。
+
+- **竖版 3:4（1080×1440）**：上方留 5%、下方留 8%（1440 高即约 72px / 115px）。单行中文仍 ≤ 8 字；标题字号按帧高比例给，1440 高时 90–110px 级别（别照搬 1920 的 130px）。
+- **方形 1:1（1080×1080）**：四周 6%（约 65px）内不放正文；一屏一件事，标题不要撑满整宽。
+- **横屏 16:9（1920×1080）**：四周 6%（1080 高时上下约 65px）内不放正文；正文每行 ≤ 18–22 个汉字——1920 宽下 42px 正文会排到 60+ 字/行，必须缩窄行宽（加 `max-width`）或分栏。标题建议两栏布局（左标题右数据/图），不要一条 1664px 宽的行。
 
 ## 操作顺序（照这个顺序，别乱）
 
@@ -16,14 +41,15 @@
 5. `openmotion_import_assets({projectId, requestId, items:[{itemId, name, sourcePath}]})` → 图片/音频逐个导入，用返回的 `assets/imported/…` 路径。中文名用「内容 + 用途」。
 6. **写 `scenes.json`**：场景 id、`start`、`duration`、文案、`photo`/`photoPos`（模板见下面「工程结构」）。先定分镜起点，后面旁白按这些起点对齐。
 7. **旁白（要视频就必做）**：写 TTS `spec.json`（`total_duration` 必填，取最终视频时长）→ `py -3 "<base>/scripts/tts.py" spec.json --out vo.mp3`（macOS/Linux 用 `python3`）→ `openmotion_import_assets` 导入 → 把 `voice.src` 写成**工程内相对路径**（例如 `assets/imported/vo.mp3`；绝对路径或 `../` 会被拒绝）→ 在 `scenes.json` 里加 `voice: {"src": "assets/imported/vo.mp3", "fadeOut": 0.5}`。
-8. **搭结构**：`py -3 "<base>/scripts/scaffold-video.py" --dir <工程目录> --scenes scenes.json`。脚本会**先全量校验**（id 唯一、首场从 0 开始、末场不超时长、旁白存在且时长够）再写文件，失败不会留下半个工程；根合成的 `<audio>` 由它按 `voice.src` 写入，**不要手写**。骨架已存在时重跑会被拒绝，确认要覆盖逐场手改才加 `--force`（同时保护 `index.html` 与 `compositions/sN.html`）。scenes.json 里的文本会 `html.escape` 后写入，不要把 HTML 标签当样式用。生成后脚本会自动调 `mcs video-fonts`，把 OFL 字体子集内联进每个子合成（见下面「字体」一节）；逐场改完文案要再跑一次，`--no-fonts` 可以跳过但换机器会掉字。
+8. **搭结构**：先确认 `scenes.json` 顶层按所选平台写了 `width` / `height`（见开头平台表；不写就是 1080×1920，非竖屏会被后面 `verify` 判失败），需要时再用 `safe: {"top": …, "bottom": …}` 覆盖自动安全区。然后 `py -3 "<base>/scripts/scaffold-video.py" --dir <工程目录> --scenes scenes.json`。脚本会**先全量校验**（id 唯一、首场从 0 开始、末场不超时长、旁白存在且时长够）再写文件，失败不会留下半个工程；根合成的 `<audio>` 由它按 `voice.src` 写入，**不要手写**。骨架已存在时重跑会被拒绝，确认要覆盖逐场手改才加 `--force`（同时保护 `index.html` 与 `compositions/sN.html`）。scenes.json 里的文本会 `html.escape` 后写入，不要把 HTML 标签当样式用。生成后会打印一行「画幅 1080×1920（9:16） / 安全区按 9:16 抖音基准推导：top 168 / bottom 1330」（横屏是「画幅 1920×1080（16:9） / 安全区按方形/横屏推导：top 65 / bottom 1015」，3:4 是「按竖屏推导」）——**先核对画幅与安全区是否等于所选平台**，不对就别往下走。之后脚本会自动调 `mcs video-fonts`，把 OFL 字体子集内联进每个子合成（见下面「字体」一节）；逐场改完文案要再跑一次，`--no-fonts` 可以跳过但换机器会掉字。
 9. 本地校验：`node "<base>/scripts/mcs.mjs" check <工程目录>`（验收时加 `--strict-fonts`，字体没内联或子集过期会以非 0 退出；不加只警告）。CLI 定位顺序：`HYPERFRAMES_CLI` → 旧版 `install.json` → `$DSH_HOME/profiles/<profile>/openmotion-onboarding.json` → 已知安装目录直接探测；成功时会打印用的是哪一条。CLI 输出无法解析时按失败退出，`scaffold-video.py --check` 也转发到这一条。**Studio 的 lint 比 CLI 严**，CLI 通过不代表能过 `complete_generation`。
 10. `openmotion_open_preview({action:"begin", mode:"create"|"modify"})` → 拿 `workId`。
 11. 若第 10 步之后没有内容变化，`complete_generation` 会报 `GENERATION_CONTENT_UNCHANGED`：**先 begin 再改最后一处内容**，或 begin 后补一个小改动（例如给音频加 `data-fade-out`）。
 12. 改过文案就先重跑 `node "<base>/scripts/mcs.mjs" video-fonts <工程目录>`（`mcs check` 会把过期子集列出来），再 `openmotion_open_preview({action:"complete_generation", workId, expectedRevision, expectedVersionId})`
 13. `openmotion_open_preview({action:"open", expectedRevision, expectedVersionId})` → 返回 `previewUrl`。
 14. `openmotion_export_request({projectId, requestId, versionId, expectedRevision, audio:"required"})` → 用 `openmotion_get_project({exportJobId})` 轮询到 `completed` 且 `verification.status=passed`。
-15. `node "<base>/scripts/mcs.mjs" verify <mp4> --expect-audio required --expect-dur <秒> --expect-cues scenes.json`，再从成品抽帧核对画面。
+15. `node "<base>/scripts/mcs.mjs" verify <mp4> --expect-audio required --expect-dur <秒> --expect-w <宽> --expect-h <高> --expect-cues scenes.json`，再从成品抽帧核对画面。
+    - `--expect-w` / `--expect-h` 必须与所选平台一致（9:16 是 `1080` / `1920`，16:9 是 `1920` / `1080`）：不写就按 1080×1920 查，非竖屏会被判失败。
     - `verify` 会查分辨率/帧率（29.97 这类用浮点容差）/时长/音轨，响度用 loudnorm 两遍法读积分响度与真峰（默认 -16 LUFS ±1、真峰 ≤ -1.0 dBTP），并按 `--expect-cues` 的场次起点核对语句落点（容差 0.4s）。
     - 不给 `--expect-cues` 时它会明确打印「未校验语句落点」，不会用「全部通过」暗示已经核对过。
 
@@ -45,6 +71,8 @@
 ## 工程结构（Studio 要求的形状）
 
 根合成 `index.html` 只放：变量声明、8 个场景 host、进度条、音轨、根时间线。
+
+下面的 `1080` / `1920` 是**默认抖音竖屏示例**；选了别的平台就整份换成所选尺寸：`scenes.json` 的 `width` / `height`、根合成 `#main` 与每个 host 的 `data-width` / `data-height`、子合成 `#root` 上的 `data-width` / `data-height` 必须一致。
 
 ```html
 <div id="main" data-composition-id="main" data-start="0" data-duration="40.5"
@@ -113,6 +141,7 @@
 | 字体不生效 / lint 报 `font_family_without_font_face` | `font-family` 里写了没有 `@font-face` 的家族（`Songti SC`、`PingFang SC`、`Microsoft YaHei` 都会踩） | `font-family` 只写 `'Noto Serif SC',serif` / `'Noto Sans SC',sans-serif`；系统字体放进 `@font-face` 的 `local()` 兜底 |
 | 改完文案后有字变成系统衬线体 / 掉字 | 字体子集还是旧文案的 | 重跑 `node <base>/scripts/mcs.mjs video-fonts <工程目录>`；`mcs check` 会先提示 `stale` |
 | 换机器渲染字体全变了 | 用了系统字体或没内联 | 只用 OFL 字体并内联子集；`video-fonts --check` 不给 `fresh` 就说明没做 |
+| `mcs verify` 报宽高不符 | `scenes.json` 顶层没写 `width` / `height`，或工程里 `data-width` / `data-height` 还是 1080×1920 | 按所选平台改 `scenes.json` 与三个位置的 `data-width` / `data-height`，重新导出；`verify` 也要带 `--expect-w` / `--expect-h` |
 
 ## 保存与版本
 
@@ -126,12 +155,14 @@
 
 ## 成片验收
 
+- 命名：`<标题>-<平台>版.mp4`（默认 `<标题>-抖音竖版.mp4`；横屏写 `<标题>-B站横版.mp4`，3:4 写 `<标题>-小红书竖版.mp4`），发布文案同名加「发布文案」。
 - `verification.checks` 全 passed（尺寸、帧率、时长、音轨、全解码、首/中/尾 seek）。
-- `mcs verify`：音轨存在、响度均值/峰值合理（无削波）、语句落点与分镜对齐。
+- `mcs verify`：画幅与所选平台一致（`--expect-w` / `--expect-h`）、音轨存在、响度均值/峰值合理（无削波）、语句落点与分镜对齐。
 - ffmpeg 从**成品文件**抽 6–9 帧做接触表，核对与分镜一致（不是看工程截图）。
 
 ## 时长与节奏
 
 - 15–20s：一个钩子 + 一个数字 + 一个结尾。
 - 30–45s：6–8 场，2–6s 一场，硬切为主，场内有缓慢推近/位移。
-- 超过 45s 抖音完播率明显下降，优先砍字而不是加速旁白。
+- **竖屏 30–45s 是抖音的完播基准**，超过 45s 完播率明显下降，优先砍字而不是加速旁白。
+- **横屏（B站 / YouTube）可以按内容放宽到 45–90s**，但这是改变时长档位，先跟用户确认；不要因为「横屏容得下」就擅自加长。

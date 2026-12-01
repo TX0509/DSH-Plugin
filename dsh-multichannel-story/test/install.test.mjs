@@ -9,7 +9,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpath
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import test from 'node:test'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const PLUGIN_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const INSTALL_SCRIPT = join(PLUGIN_DIR, 'scripts', 'install.mjs')
@@ -34,24 +34,85 @@ function makeDir(t, prefix) {
 /** 一个假 DSH_HOME，里面只有一个 web profile。 */
 function fakeDshHome(t) {
   const home = makeDir(t, 'mcs-install-')
-  const profileDir = join(home, 'profiles', 'web')
+  const profile = addProfile(home, 'web')
+  return { home, ...profile }
+}
+
+/** 往假 DSH_HOME 里再放一个 profile（例如 desktop）。 */
+function addProfile(home, name) {
+  const profileDir = join(home, 'profiles', name)
   mkdirSync(profileDir, { recursive: true })
   writeFileSync(join(profileDir, 'package.json'), JSON.stringify({
-    name: 'dsh-profile-web',
+    name: 'dsh-profile-' + name,
     private: true,
     dependencies: {},
     dsh: { profile: { bundles: [] } },
   }, null, 2) + '\n', 'utf8')
-  return { home, profileDir, manifestPath: join(profileDir, 'package.json'), linkPath: join(profileDir, 'node_modules', PLUGIN_NAME) }
+  return {
+    profileDir,
+    manifestPath: join(profileDir, 'package.json'),
+    linkPath: join(profileDir, 'node_modules', PLUGIN_NAME),
+  }
 }
 
-function runInstall(home, args) {
-  const result = spawnSync(process.execPath, [INSTALL_SCRIPT, ...args], {
+function runInstall(home, args, options = {}) {
+  // --import 预加载钩子只在测试的临时子进程里用，用来稳定复现「验签/写盘」的失败路径；
+  // 它不影响真实安装路径（不传 hook 时命令行与线上完全一致）。
+  const nodeArgs = options.hook === undefined ? [] : ['--import', pathToFileURL(options.hook).href]
+  const result = spawnSync(process.execPath, [...nodeArgs, INSTALL_SCRIPT, ...args], {
     encoding: 'utf8',
     windowsHide: true,
-    env: { ...process.env, DSH_HOME: home },
+    env: { ...process.env, DSH_HOME: home, ...(options.env ?? {}) },
   })
   return { code: result.status, output: `${result.stdout ?? ''}${result.stderr ?? ''}` }
+}
+
+/**
+ * 预加载钩子：替换 fs 的一个写盘点，模拟真实环境里无法稳定复现的两种场景。
+ * 只作用于假 DSH_HOME 的 web profile，不碰临时目录之外的任何文件。
+ */
+const HOOK_SOURCE = String.raw`
+import fs from 'node:fs'
+import { join } from 'node:path'
+
+const mode = process.env.MCS_TEST_HOOK
+const writeFile = fs.writeFileSync
+const originalSymlink = fs.symlinkSync
+const manifestPath = () => join(process.env.DSH_HOME ?? '', 'profiles', 'web', 'package.json')
+const isProfileManifest = (file) => String(file) === String(manifestPath())
+
+if (mode === 'corrupt-write') {
+  // 模拟写坏：读回校验必须发现，安装器随后要把备份原样还原回去。
+  fs.writeFileSync = function (file, data, ...rest) {
+    if (isProfileManifest(file)) {
+      return writeFile.call(fs, file, '{"name":"clobbered"}', 'utf8')
+    }
+    return writeFile.call(fs, file, data, ...rest)
+  }
+}
+
+if (mode === 'concurrent-write') {
+  // 模拟并发：本次运行读到 manifest 之后、真正写盘之前，另一个程序往同一个
+  // package.json 里加了一个 bundle。安装器必须发现冲突并放弃，而不是覆盖掉它。
+  let injected = false
+  fs.symlinkSync = function (...args) {
+    if (!injected) {
+      injected = true
+      const file = manifestPath()
+      const profile = JSON.parse(fs.readFileSync(file, 'utf8'))
+      profile.dependencies = { ...profile.dependencies, 'dsh-concurrent-bundle': 'link:/tmp/concurrent' }
+      writeFile.call(fs, file, JSON.stringify(profile, null, 2) + '\n', 'utf8')
+    }
+    return originalSymlink.apply(fs, args)
+  }
+}
+`
+
+function makeHook(t) {
+  const dir = makeDir(t, 'mcs-hook-')
+  const file = join(dir, 'fs-hook.mjs')
+  writeFileSync(file, HOOK_SOURCE, 'utf8')
+  return file
 }
 
 const readManifest = (file) => JSON.parse(readFileSync(file, 'utf8'))
@@ -202,4 +263,73 @@ test('profile package.json 带 BOM 也能读取', (t) => {
   assert.equal(code, 1, output) // 未安装 → FAIL，但不应该抛解析错误
   assert.match(output, /\[FAIL\] web/u)
   assert.ok(!/JSON|Unexpected token/u.test(output), output)
+})
+
+// ---------------------------------------------------------------- 写盘门禁（回归用）
+// 下面三条对应「安装顺序与 AGENTS.md §2.5 相反 + 失败不回滚」：Desktop 必须先退出应用，
+// 写盘要么整份成功，要么把 package.json 与本次新建的链接一起还原。
+
+test('desktop profile：写盘之前先提示完全退出 DSH Desktop', (t) => {
+  const { home } = fakeDshHome(t)
+  const desktop = addProfile(home, 'desktop')
+  const { code, output } = runInstall(home, [])
+  assert.equal(code, 0, output)
+  assert.match(output, /请先完全退出 DSH Desktop（⌘Q），再运行本脚本；应用运行中写入可能在退出时被覆盖/u)
+  const noticeAt = output.indexOf('请先完全退出 DSH Desktop')
+  const installedAt = output.indexOf('[ok] desktop')
+  assert.notEqual(installedAt, -1, output)
+  assert.ok(noticeAt < installedAt, '「先退出应用」的提示必须出现在写盘成功信息之前，而不是装完才说')
+  assert.ok(readManifest(desktop.manifestPath).dsh.profile.bundles.includes(PLUGIN_NAME))
+  assert.ok(existsSync(desktop.linkPath))
+})
+
+test('web profile 的普通安装不打印 Desktop 提示（只针对桌面端）', (t) => {
+  const { home } = fakeDshHome(t)
+  const { code, output } = runInstall(home, [])
+  assert.equal(code, 0, output)
+  assert.ok(!output.includes('请先完全退出 DSH Desktop'), output)
+})
+
+test('写入失败时回滚 package.json 并撤销本次新建的链接', (t) => {
+  const { home, profileDir, manifestPath, linkPath } = fakeDshHome(t)
+  const before = readFileSync(manifestPath, 'utf8')
+  const hook = makeHook(t)
+  const { code, output } = runInstall(home, [], { hook, env: { MCS_TEST_HOOK: 'corrupt-write' } })
+
+  assert.equal(code, 1, output)
+  assert.match(output, /已从备份 package\.json\.bak-multichannel-story-[^）]*回滚/u)
+  assert.equal(readFileSync(manifestPath, 'utf8'), before, '写入失败必须把 package.json 还原成备份内容')
+  assert.ok(!existsSync(linkPath), '写入失败必须撤掉本次新建的链接（不留「有链接无登记」）')
+  assert.ok(
+    readdirSync(profileDir).some((name) => name.startsWith('package.json.bak-multichannel-story-')),
+    '回滚后应保留备份，便于排查',
+  )
+})
+
+test('卸载写入失败时还原登记并保留链接', (t) => {
+  const { home, manifestPath, linkPath } = fakeDshHome(t)
+  assert.equal(runInstall(home, []).code, 0)
+  const registered = readFileSync(manifestPath, 'utf8')
+  const hook = makeHook(t)
+
+  const { code, output } = runInstall(home, ['--uninstall'], { hook, env: { MCS_TEST_HOOK: 'corrupt-write' } })
+  assert.equal(code, 1, output)
+  assert.match(output, /已从备份 package\.json\.bak-multichannel-story-[^）]*回滚/u)
+  assert.equal(readFileSync(manifestPath, 'utf8'), registered, '卸载写失败必须还原登记')
+  assert.ok(existsSync(linkPath), '登记没撤掉之前不能先删链接（否则留下孤儿目录）')
+  assert.ok(readManifest(manifestPath).dsh.profile.bundles.includes(PLUGIN_NAME))
+})
+
+test('运行期间 package.json 被改动：以冲突退出，不覆盖别人的 bundle 条目', (t) => {
+  const { home, manifestPath, linkPath } = fakeDshHome(t)
+  const hook = makeHook(t)
+  const { code, output } = runInstall(home, [], { hook, env: { MCS_TEST_HOOK: 'concurrent-write' } })
+
+  assert.equal(code, 1, output)
+  assert.match(output, /在本次运行期间被其它程序改动/u)
+  assert.match(output, /重跑本脚本/u)
+  const after = readManifest(manifestPath)
+  assert.equal(after.dependencies['dsh-concurrent-bundle'], 'link:/tmp/concurrent', '并发写入的条目不能被整份覆盖')
+  assert.ok(!after.dsh.profile.bundles.includes(PLUGIN_NAME), '冲突时不得写入本插件的登记')
+  assert.ok(!existsSync(linkPath), '冲突时不得留下「有链接无登记」的半套状态')
 })

@@ -140,3 +140,89 @@ test('缺 SKILL.md 时给一条 FAIL 而不是抛栈', (t) => {
   assert.match(output, /FAIL bundled SKILL\.md exists/u)
   assert.ok(!/at Object\.<anonymous>/u.test(output), output)
 })
+
+// ---------------------------------------------------------------- files[] 与 patch 解析
+// 这两项曾经是「假绿」：files[] 只查固定文件名，漏掉 icon.svg / locale/*.json 照样通过；
+// cordis.patch.yml 则完全没被读过，挂错 name、id 非法、重复挂载都拦不住。
+
+test('files[] 漏掉 icon.svg 或 locale/*.json 会被判失败', (t) => {
+  const dir = copyPackage(t)
+  const manifestPath = join(dir, 'package.json')
+  const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
+  manifest.files = manifest.files.filter((entry) => entry !== 'icon.svg' && !entry.startsWith('locale/'))
+  writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + '\n', 'utf8')
+
+  const { code, output } = runCheck(dir)
+  assert.equal(code, 1, output)
+  assert.match(output, /FAIL files\[\] lists icon\.svg/u)
+  assert.match(output, /FAIL files\[\] lists locale\/\*\.json/u)
+})
+
+test('cordis.patch.yml：重复挂载 / name 不符 / id 非法 / 多条 insert 都会被判失败', (t) => {
+  const patchWith = (body) => `# 顶部说明（含注释不应影响解析）\n${body}\n`
+  const cases = [
+    {
+      label: '重复挂载',
+      body: '- insert:\n    - id: multichannel-story\n      name: \'dsh-multichannel-story\'\n'
+        + '- insert:\n    - id: multichannel-story-2\n      name: \'dsh-multichannel-story\'',
+      expects: [/FAIL patch declares exactly one top-level insert/u, /FAIL patch does not mount the plugin twice/u],
+    },
+    {
+      label: 'name 与包名不符',
+      body: '- insert:\n    - id: multichannel-story\n      name: \'dsh-other-plugin\'',
+      expects: [/FAIL patch insert name matches package\.json name/u],
+    },
+    {
+      label: 'id 非法',
+      body: '- insert:\n    - id: Multichannel_Story\n      name: \'dsh-multichannel-story\'',
+      expects: [/FAIL patch insert id is a valid loader id/u],
+    },
+    {
+      label: 'id 缺失',
+      body: '- insert:\n    - name: \'dsh-multichannel-story\'',
+      expects: [/FAIL patch insert id is a valid loader id/u],
+    },
+    {
+      label: 'insert 下列了两个条目',
+      body: '- insert:\n    - id: multichannel-story\n      name: \'dsh-multichannel-story\'\n'
+        + '    - id: multichannel-story-2\n      name: \'dsh-multichannel-story\'',
+      expects: [/FAIL patch insert lists a single entry/u],
+    },
+  ]
+  for (const item of cases) {
+    const dir = copyPackage(t)
+    writeFileSync(join(dir, 'cordis.patch.yml'), patchWith(item.body), 'utf8')
+    const { code, output } = runCheck(dir)
+    assert.equal(code, 1, `${item.label}：${output}`)
+    for (const pattern of item.expects) assert.match(output, pattern, item.label)
+  }
+})
+
+test('cordis.patch.yml：注释、行尾注释与单引号写法不影响解析', (t) => {
+  const dir = copyPackage(t)
+  writeFileSync(join(dir, 'cordis.patch.yml'), [
+    '# 注释里出现 - insert: 只是示例，不算挂载',
+    '#   - insert:',
+    '',
+    '- insert:',
+    '    # 这条挂载 multichannel-story 的 Host 行',
+    '    - id: multichannel-story   # loader 内唯一即可，可以和包名不同',
+    '      name: \'dsh-multichannel-story\'   # 单引号写法',
+    '',
+  ].join('\n'), 'utf8')
+
+  const { code, output } = runCheck(dir)
+  assert.equal(code, 0, output)
+  assert.match(output, /ok   patch insert name matches package\.json name/u)
+  assert.match(output, /ok   patch insert id is a valid loader id/u)
+})
+
+test('check-themes 门禁强制要求上游，且 npm test 不依赖它', () => {
+  const manifest = JSON.parse(readFileSync(join(PLUGIN_DIR, 'package.json'), 'utf8'))
+  // 没装 dsh-guizang-design 时 sync-themes.mjs --check 会打印「跳过」并以 0 退出，
+  // 不带 --require-source 的 check-themes 就是一道永远绿的门禁。
+  assert.match(manifest.scripts['check-themes'], /--check\b/u)
+  assert.match(manifest.scripts['check-themes'], /--require-source\b/u)
+  // 反过来，npm test 也不能依赖 check-themes：那会让没装上游的机器假红。
+  assert.ok(!/check-themes/u.test(manifest.scripts.test), 'npm test 不应调用 check-themes')
+})

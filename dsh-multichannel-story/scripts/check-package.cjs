@@ -30,9 +30,17 @@ check('engines.node', typeof manifest.engines?.node === 'string', manifest.engin
 check('engines.dsh', typeof manifest.engines?.dsh === 'string', manifest.engines?.dsh)
 check('exports icon', manifest.exports?.['./icon'] === './icon.svg')
 check('exports locale glob', manifest.exports?.['./locale/*.json'] === './locale/*.json')
-for (const file of ['index.js', 'client.js', 'works.js', 'cordis.patch.yml', 'assets', 'docs', 'scripts', 'test', 'README.md', 'INSTALL.md', 'LICENSE']) {
+for (const file of ['index.js', 'client.js', 'works.js', 'cordis.patch.yml', 'icon.svg', 'assets', 'docs', 'scripts', 'test', 'README.md', 'INSTALL.md', 'LICENSE']) {
   check(`files[] lists ${file}`, (manifest.files ?? []).includes(file))
 }
+// 插件管理器靠 icon 与 locale 显示图标/标题：这两条漏掉时界面会退回默认图标与包名，
+// 而旧的清单自检只查固定文件名，删掉它们仍然全绿（假绿）。locale 在 files[] 里是
+// `locale/*.json` 这种 glob，精确相等永远为假，必须按前缀判断。
+check(
+  'files[] lists locale/*.json',
+  (manifest.files ?? []).some((entry) => typeof entry === 'string' && entry.startsWith('locale/')),
+  'files[] 里需要有以 locale/ 开头的条目',
+)
 // files[] 漏掉运行时模块时，打包产物会少文件、插件加载直接 ERR_MODULE_NOT_FOUND。
 // 这里按 index.js 的顶层相对 import 兜底：新加的本地模块必须同时进 files[]。
 const localImports = [...read('index.js').matchAll(/from\s+'\.\/([\w.-]+\.js)'/gu)].map((match) => match[1])
@@ -43,6 +51,90 @@ const missingEntries = (manifest.files ?? [])
   .filter((entry) => !entry.includes('*'))
   .filter((entry) => !fs.existsSync(path.join(pkg, entry)))
 check('files[] entries exist', missingEntries.length === 0, missingEntries.join(', '))
+
+// ---------------------------------------------------------------- cordis.patch.yml
+// patch 是 bundle 唯一的挂载声明：insert 多一条就会挂两次（loader 里 id 冲突或重复注册），
+// name 写错则 loader 找不到模块，id 非法则挂载直接失败。这里用正则读它（不引 YAML 依赖），
+// 注释与单/双引号都要容错——patch 文件通常带着大段中文说明，注释里也可能出现示例。
+const LOADER_ID = /^[a-z0-9]+(?:-[a-z0-9]+)*$/u
+
+/** YAML 标量的最小还原：去引号、去行尾注释；引号没闭合时返回 undefined（按解析失败处理）。 */
+function yamlScalar(raw) {
+  const text = raw.trim()
+  const quote = text[0]
+  if (quote === "'" || quote === '"') {
+    let out = ''
+    for (let index = 1; index < text.length; index += 1) {
+      if (text[index] !== quote) {
+        out += text[index]
+        continue
+      }
+      // 单引号里的 '' 表示一个引号（YAML 的转义写法）。
+      if (quote === "'" && text[index + 1] === "'") {
+        out += "'"
+        index += 1
+        continue
+      }
+      return out
+    }
+    return undefined
+  }
+  return text.replace(/\s+#.*$/u, '').trim()
+}
+
+/** 解析 patch：insert 出现次数、条目数，以及唯一条目的 id / name。 */
+function parseCordisPatch(text) {
+  // 整行注释先丢掉：注释里出现的 `- insert:` 只是说明文字，不算挂载。
+  const lines = text.split(/\r?\n/u).filter((line) => !/^\s*#/u.test(line))
+  const insertLines = []
+  lines.forEach((line, index) => {
+    if (/^\s*-\s*insert:[ \t]*(?:#.*)?$/u.test(line)) insertLines.push(index)
+  })
+  const parsed = {
+    total: insertLines.length,
+    topLevel: insertLines.filter((index) => !/^\s/u.test(lines[index])).length,
+    entries: 0,
+    id: undefined,
+    name: undefined,
+  }
+  const first = insertLines[0]
+  if (first === undefined) return parsed
+  const baseIndent = /^\s*/u.exec(lines[first])[0].length
+  const block = []
+  for (let index = first + 1; index < lines.length; index += 1) {
+    const line = lines[index]
+    if (line.trim() === '') continue
+    // 缩进回到 insert 所在层级，说明这个 insert 块结束了。
+    if (/^\s*/u.exec(line)[0].length <= baseIndent) break
+    block.push(line)
+  }
+  const itemStarts = block.filter((line) => /^\s*-\s+/u.test(line))
+  parsed.entries = itemStarts.length
+  if (itemStarts.length !== 1) return parsed
+  // 唯一条目的字段跨若干行；第一行的 `- ` 前缀去掉后按 `key: value` 逐项读。
+  const itemLines = [itemStarts[0].replace(/^\s*-\s+/u, '')]
+  for (let index = block.indexOf(itemStarts[0]) + 1; index < block.length; index += 1) {
+    if (/^\s*-\s+/u.test(block[index])) break
+    itemLines.push(block[index])
+  }
+  const scalar = (key) => {
+    const found = new RegExp(`^\\s*${key}:\\s*(\\S.*?)\\s*$`, 'mu').exec(itemLines.join('\n'))
+    return found === null ? undefined : yamlScalar(found[1])
+  }
+  parsed.id = scalar('id')
+  parsed.name = scalar('name')
+  return parsed
+}
+
+const patch = parseCordisPatch(read('cordis.patch.yml'))
+check('patch declares exactly one top-level insert', patch.topLevel === 1, `顶层 - insert: 有 ${patch.topLevel} 处（应为 1）`)
+check('patch does not mount the plugin twice', patch.total <= 1,
+  patch.total > 1 ? `文件里出现 ${patch.total} 次 - insert:（重复挂载）` : '')
+check('patch insert lists a single entry', patch.entries === 1, `insert 下 ${patch.entries} 个条目（应为 1）`)
+check('patch insert name matches package.json name', patch.name === manifest.name,
+  `patch: ${patch.name ?? '（缺失或无法解析）'}，package.json: ${manifest.name}`)
+check('patch insert id is a valid loader id', typeof patch.id === 'string' && LOADER_ID.test(patch.id),
+  patch.id === undefined ? 'id 缺失或无法解析' : `id: ${patch.id}（只允许小写字母、数字与单个连字符分段）`)
 
 // 源文件里不许有裸控制字节：一个 NUL 就会让 git 把整份文件当二进制，diff / blame / 代码审查
 // 全部失效（踩过：注释里的 `\u0000` 本意是转义文本，结果写成了真字节）。

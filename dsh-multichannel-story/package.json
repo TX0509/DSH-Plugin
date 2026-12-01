@@ -48,7 +48,7 @@
     "check": "node scripts/check-package.cjs .",
     "sync-assets": "node scripts/sync-assets.mjs",
     "sync-themes": "node scripts/sync-themes.mjs",
-    "check-themes": "node scripts/sync-themes.mjs --check",
+    "check-themes": "node scripts/sync-themes.mjs --check --require-source",
     "install-plugin": "node scripts/install.mjs",
     "uninstall-plugin": "node scripts/install.mjs --uninstall",
     "check-install": "node scripts/install.mjs --check"

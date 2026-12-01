@@ -43,7 +43,9 @@ function printHelp() {
 只处理目录链接：node_modules 里已是真实目录（复制式安装）时会拒绝删除或替换，
 并提示手动处理；链接指向别的 checkout 时也不会替你清掉它的登记与链接。
 
-安装或升级后请完全退出并重新打开 DSH；Desktop 仅刷新页面不会重建 bundle。`)
+安装或升级后请完全退出并重新打开 DSH；Desktop 仅刷新页面不会重建 bundle。
+
+Desktop 用户请先完全退出应用（⌘Q）再运行本脚本：应用运行中的写入可能在退出时被覆盖。`)
 }
 
 function parseArgs(argv) {
@@ -83,8 +85,12 @@ function dshHome() {
 }
 
 function readJson(file) {
+  return parseJson(fs.readFileSync(file, 'utf8'))
+}
+
+function parseJson(text) {
   // Some editors on Windows prepend a BOM; JSON.parse rejects it.
-  return JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''))
+  return JSON.parse(text.replace(/^\uFEFF/, ''))
 }
 
 /** Absolute, case-normalized comparison for link targets. */
@@ -182,18 +188,72 @@ function prepareManifest(profileName, profilesRoot) {
   const dir = path.join(profilesRoot, profileName)
   const file = path.join(dir, 'package.json')
   if (!fs.existsSync(file)) throw new Error('找不到 ' + file + '（先启动一次 DSH 生成 profile）')
-  const profile = readJson(file)
+  // 进入时的原始文本要留着：写盘前会重新读一次并与它比对，用来发现并发写入。
+  const raw = fs.readFileSync(file, 'utf8')
+  const profile = parseJson(raw)
   if (profile.dsh === undefined || typeof profile.dsh.profile !== 'object' || profile.dsh.profile === null) {
     throw new Error(profileName + ' 不是 DSH profile（缺少 dsh.profile）')
   }
   if (!Array.isArray(profile.dsh.profile.bundles)) {
     throw new Error(profileName + ' 的 dsh.profile.bundles 不是数组，无法安全安装')
   }
-  return { dir, file, profile }
+  return { dir, file, profile, raw }
+}
+
+/** 已经提示过 Desktop 的 profile：同一次运行只提示一次，别为多 profile 刷屏。 */
+const desktopNoticed = new Set()
+
+/**
+ * AGENTS.md §2.5：Desktop profile 由 Electron 独占管理，应用运行中的写入可能在退出时
+ * 被应用回写覆盖。这条提示必须出现在**任何写盘动作之前**——等到安装完再说「请退出 DSH」
+ * 就晚了：那时写进去的登记可能已经被覆盖，用户却以为装好了。
+ */
+function announceDesktopWrite(profileName) {
+  if (profileName !== 'desktop' || desktopNoticed.has(profileName)) return
+  desktopNoticed.add(profileName)
+  console.log('[注意] 请先完全退出 DSH Desktop（⌘Q），再运行本脚本；应用运行中写入可能在退出时被覆盖')
+}
+
+/**
+ * 事务式写 profile 的 package.json：并发检查 → 备份 → 写 → 读回校验。
+ *
+ * - 写前重新读盘并与进入时的内容（字符串）比对：期间被别的程序改过（DSH 退出回写、
+ *   另一个安装脚本）时直接以冲突退出，而不是拿内存里的旧副本整份覆盖——那会悄悄
+ *   丢掉别人刚加进来的 bundle 条目。
+ * - 写或校验失败时从备份还原，绝不把 profile 停在「写了一半」的状态。
+ * - 返回备份文件名，供成功信息里显示。
+ */
+function writeManifest(profileName, file, expected, nextProfile, verify) {
+  let current
+  try {
+    current = fs.readFileSync(file, 'utf8')
+  } catch (readError) {
+    throw new Error(profileName + ' 的 package.json 在写盘前读不到了（' + (readError.code ?? readError.message)
+      + '）；可能有程序正在改它，请完全退出 DSH 后重跑本脚本')
+  }
+  if (current !== expected) {
+    throw new Error(profileName + ' 的 package.json 在本次运行期间被其它程序改动'
+      + '（可能是 DSH 正在运行，或另一个安装脚本在写）；为避免覆盖别人的改动，本次没有写入，'
+      + '请完全退出 DSH 后重跑本脚本')
+  }
+  const backup = backupManifest(file, false)
+  try {
+    fs.writeFileSync(file, JSON.stringify(nextProfile, null, 2) + '\n', 'utf8')
+    verify()
+  } catch (error) {
+    try {
+      fs.copyFileSync(backup, file)
+    } catch (restoreError) {
+      throw new Error(profileName + ' 写入失败，且从备份 ' + path.basename(backup) + ' 还原也失败（'
+        + restoreError.message + '）：' + error.message)
+    }
+    throw new Error(profileName + ' 写入失败，已从备份 ' + path.basename(backup) + ' 回滚：' + error.message)
+  }
+  return backup
 }
 
 function installProfile(profileName, profilesRoot, options) {
-  const { dir, file, profile } = prepareManifest(profileName, profilesRoot)
+  const { dir, file, profile, raw } = prepareManifest(profileName, profilesRoot)
   const linkPath = path.join(dir, 'node_modules', PLUGIN_NAME)
   const target = linkTarget(linkPath)
   const entry = entryAt(linkPath)
@@ -238,16 +298,24 @@ function installProfile(profileName, profilesRoot, options) {
       console.log('[plan] ' + profileName + ': 移出 bundles/dependencies' + (ownsLink ? '，并删除链接' : '（没有链接）'))
       return true
     }
-    const backup = backupManifest(file, false)
-    if (bundleListed) profile.dsh.profile.bundles = profile.dsh.profile.bundles.filter((name) => name !== PLUGIN_NAME)
-    if (profile.dependencies !== undefined && currentDep !== undefined) delete profile.dependencies[PLUGIN_NAME]
-    fs.writeFileSync(file, JSON.stringify(profile, null, 2) + '\n', 'utf8')
+    // 从这里开始写盘：Desktop 必须先退出应用（见 announceDesktopWrite 的说明）。
+    announceDesktopWrite(profileName)
 
-    // Read back so a broken write cannot be reported as success.
-    const written = readJson(file)
-    if (written.dsh.profile.bundles.includes(PLUGIN_NAME) || written.dependencies?.[PLUGIN_NAME] !== undefined) {
-      throw new Error(profileName + ' 卸载后校验失败')
-    }
+    const nextProfile = JSON.parse(JSON.stringify(profile))
+    if (bundleListed) nextProfile.dsh.profile.bundles = nextProfile.dsh.profile.bundles.filter((name) => name !== PLUGIN_NAME)
+    if (nextProfile.dependencies !== undefined && currentDep !== undefined) delete nextProfile.dependencies[PLUGIN_NAME]
+
+    const backup = writeManifest(profileName, file, raw, nextProfile, () => {
+      // Read back so a broken write cannot be reported as success. 结构被写坏时也要
+      // 判失败：否则「登记没删掉」会被当成卸载成功，紧接着把链接删了。
+      const written = readJson(file)
+      const stillListed = written.dsh?.profile?.bundles?.includes(PLUGIN_NAME) === true
+      const stillDependency = written.dependencies?.[PLUGIN_NAME] !== undefined
+      if (stillListed || stillDependency || !Array.isArray(written.dsh?.profile?.bundles)) {
+        throw new Error('读回校验失败：bundles/dependencies 里仍有本插件，或 profile 结构已被写坏')
+      }
+    })
+    // 登记确认写完、校验通过后才删链接：反过来会留下「登记没了、链接还在」的孤儿安装。
     if (ownsLink) removeLink(linkPath)
     console.log('[ok] ' + profileName + ': 已卸载（备份 ' + path.basename(backup) + '）')
     return true
@@ -269,30 +337,54 @@ function installProfile(profileName, profilesRoot, options) {
     return true
   }
 
-  if (!linked) {
-    if (entry !== null) {
-      if (!options.force) {
-        throw new Error(profileName + ' 已存在指向 ' + (target === 'BROKEN' ? '（失效目标）' : target) + ' 的链接；确认要替换请加 --force')
-      }
-      removeLink(linkPath)
-    }
-    createLink(linkPath)
+  // 链接被占用又没加 --force：在任何写盘之前就拒绝，也不打印 Desktop 提示。
+  if (!linked && entry !== null && !options.force) {
+    throw new Error(profileName + ' 已存在指向 ' + (target === 'BROKEN' ? '（失效目标）' : target) + ' 的链接；确认要替换请加 --force')
   }
 
-  const backup = backupManifest(file, false)
-  if (profile.dependencies === undefined) profile.dependencies = {}
-  profile.dependencies[PLUGIN_NAME] = DEP_SPEC
-  if (!bundleListed) profile.dsh.profile.bundles.push(PLUGIN_NAME)
-  fs.writeFileSync(file, JSON.stringify(profile, null, 2) + '\n', 'utf8')
+  // 从这里开始写盘：Desktop 必须先退出应用（见 announceDesktopWrite 的说明）。
+  announceDesktopWrite(profileName)
 
-  // Read back so a broken write cannot be reported as success.
-  const written = readJson(file)
-  const ok = written.dsh.profile.bundles.includes(PLUGIN_NAME) &&
-    written.dependencies[PLUGIN_NAME] === DEP_SPEC &&
-    samePath(fs.realpathSync(linkPath), PLUGIN_DIR)
-  if (!ok) throw new Error(profileName + ' 写入后校验失败')
-  console.log('[ok] ' + profileName + ': 已安装（备份 ' + path.basename(backup) + '）')
-  return true
+  let createdLink = false
+  try {
+    if (!linked) {
+      if (entry !== null) removeLink(linkPath)
+      createLink(linkPath)
+      createdLink = true
+    }
+
+    const nextProfile = JSON.parse(JSON.stringify(profile))
+    if (nextProfile.dependencies === undefined) nextProfile.dependencies = {}
+    nextProfile.dependencies[PLUGIN_NAME] = DEP_SPEC
+    if (!bundleListed) nextProfile.dsh.profile.bundles.push(PLUGIN_NAME)
+
+    const backup = writeManifest(profileName, file, raw, nextProfile, () => {
+      // Read back so a broken write cannot be reported as success.
+      const written = readJson(file)
+      let linkedNow = false
+      try {
+        linkedNow = samePath(fs.realpathSync(linkPath), PLUGIN_DIR)
+      } catch {
+        linkedNow = false
+      }
+      const ok = Array.isArray(written.dsh?.profile?.bundles) &&
+        written.dsh.profile.bundles.includes(PLUGIN_NAME) &&
+        written.dependencies?.[PLUGIN_NAME] === DEP_SPEC &&
+        linkedNow
+      if (!ok) throw new Error('读回校验失败：bundles/dependencies/链接与预期不一致')
+    })
+    console.log('[ok] ' + profileName + ': 已安装（备份 ' + path.basename(backup) + '）')
+    return true
+  } catch (error) {
+    // 本次新建的链接要一起撤掉：留下「有链接无登记」比什么都没装更难排查。
+    if (!createdLink) throw error
+    try {
+      removeLink(linkPath)
+    } catch (removeError) {
+      throw new Error(error.message + '；另外撤销新建链接失败（' + removeError.message + '），请手动检查 ' + linkPath)
+    }
+    throw new Error(error.message + '；本次新建的链接已撤销')
+  }
 }
 
 function main() {

@@ -128,6 +128,8 @@ window.__ModuleLoader__.load({
       workTheme: { zh: '主题 {theme}', en: 'Theme {theme}' },
       workRemix: { zh: '做同款', en: 'Same style' },
       workRemixTip: { zh: '按这份作品的风格与配色再做一份', en: 'Start a new piece in this work’s style and palette' },
+      workEdit: { zh: '继续编辑', en: 'Keep editing' },
+      workEditTip: { zh: '在这份作品上接着改，覆盖原有产物', en: 'Keep editing this work in place, overwriting its files' },
       workRemove: { zh: '删除', en: 'Delete' },
       workRemoveLabel: { zh: '删除「{title}」', en: 'Delete “{title}”' },
       workRemoveConfirm: { zh: '确认删除', en: 'Delete it' },
@@ -142,6 +144,12 @@ window.__ModuleLoader__.load({
       },
       workRemoveUnknown: { zh: '没有成功，请刷新列表后再试。', en: 'That did not work; refresh the list and try again.' },
       remixStarted: { zh: '已新开对话，草稿里写好了「做同款」的指令；补上这次的内容再发送。', en: 'Opened a new Session with a “same style” draft; add this piece’s content and send.' },
+      editStarted: { zh: '已新开对话，草稿里写好了「继续编辑」的指令；把要改的地方补上再发送。', en: 'Opened a new Session with a “keep editing” draft; add what you want changed, then send.' },
+      // 「继续编辑」的草稿末尾：说清这一栏是给它写改动要求的，别让人以为要再贴一次原文。
+      editHint: {
+        zh: '（改什么：把要改的地方写在下面，例如「标题换一版」「配色改成墨绿」「第 3 张卡片重做」；写完再发送）',
+        en: '(What to change: describe it below, for example “try another headline”, “switch the palette to deep green”, “redo card 3”; then send.)',
+      },
       viewerClose: { zh: '关闭（Esc）', en: 'Close (Esc)' },
       viewerFull: { zh: '全屏', en: 'Full screen' },
       viewerExit: { zh: '退出全屏', en: 'Exit full screen' },
@@ -731,6 +739,75 @@ window.__ModuleLoader__.load({
       return `${text(START_PREFIX)}${lead}${gap}${reference}${gap}${styleLine}${stored === '' ? '' : gap + stored}${block}${text(COPY.contentHint)}`
     }
 
+    /**
+     * 「继续编辑」的草稿：还是点名技能，但这次不是另起一份，而是**在原地改**——
+     * 指向作品目录、要求覆盖原产物、风格不变，最后留一行让用户写改动要求。
+     *
+     * 三件事说在草稿里，是因为技能自己不会替我们想到：
+     *   - 覆盖：`mcs page` 对已存在的 `--out` 默认拒绝，要 `--force` 才覆盖；
+     *   - 底稿：重跑排版会再写 `article.orig.md`，那份必须是没改过的原稿；
+     *   - 沙箱：写不进作品目录时要停下来问，别按技能的兜底改写进当前工作区（等于另存一份）。
+     * 不写「产物目录」那句：改哪份作品由目录决定，根目录留给「做同款」（它要新建项目目录）；
+     * 只在列表接口连目录都没给时，才用存放位置指路（见下面的兜底分支）。
+     */
+    function editPrompt(work, text, context = {}) {
+      const root = typeof context.root === 'string' ? context.root : ''
+      const folder = typeof work?.folder === 'string' ? work.folder : ''
+      const title = typeof work?.title === 'string' && work.title !== '' ? work.title : String(work?.id ?? '')
+      const lead = text({
+        zh: '工作台里的这份作品已经做完了，接着在原目录上改：只改我提到的地方，不新建作品目录、也不要整篇重做。',
+        en: 'This work in the workbench is finished; keep editing it in its existing folder: change only what I mention, do not create a new work folder and do not redo the whole piece.',
+      })
+      const reference = folder !== ''
+        ? text({ zh: `作品「${title}」（${folder}），先读一遍它现有的产物再动手。`, en: `The work is “${title}” (${folder}); read its existing files before you change anything.` })
+        : root !== ''
+          ? text({
+            zh: `作品「${title}」（${root} 下名为 ${String(work?.id ?? '')} 的目录），先读一遍它现有的产物再动手。`,
+            en: `The work is “${title}” (the folder named ${String(work?.id ?? '')} under ${root}); read its existing files before you change anything.`,
+          })
+          : text({ zh: `作品「${title}」，先读一遍它现有的产物再动手。`, en: `The work is “${title}”; read its existing files before you change anything.` })
+      const style = findStyle(work?.style)
+      const theme = style?.themes.find((item) => item.id === work?.theme)
+      const styleLine = style !== undefined && theme !== undefined
+        ? text({
+          zh: `风格与配色保持不变：${text(style.name)}·${text(theme.name)}（--style ${style.id} --theme ${theme.id}）。`,
+          en: `Keep the style and palette: ${text(style.name)} / ${text(theme.name)} (--style ${style.id} --theme ${theme.id}).`,
+        })
+        : text({ zh: '风格、版式与配色保持不变。', en: 'Keep this work’s style, layout and palette.' })
+      const overwrite = folder === ''
+        ? text({
+          zh: '改动直接覆盖原有的文件：产物按原来那一套重出，同名的换掉、不另存一份（重出网页时按技能里的覆盖规则处理，mcs page 对已存在的同名文件要加 --force）。',
+          en: 'Overwrite the existing files: re-export the same set of deliverables and replace them by name instead of saving a second copy (for the page, follow the skill’s overwrite rule: mcs page needs --force for an existing file).',
+        })
+        : text({
+          zh: '改动直接覆盖这个目录里的原文件：产物按原来那一套重出，同名的换掉、不另存一份（重出网页时按技能里的覆盖规则处理，mcs page 对已存在的同名文件要加 --force）。',
+          en: 'Overwrite the files in that folder: re-export the same set of deliverables and replace them by name instead of saving a second copy (for the page, follow the skill’s overwrite rule: mcs page needs --force for an existing file).',
+        })
+      // 底稿只在网页作品上存在（技能把 article.md 写在项目目录里，作品清单不一定列它）：
+      // 卡片 / 视频作品不提，免得起草稿噪音。
+      const hasArticle = fileKind(work?.entry) === 'page'
+        || (Array.isArray(work?.files) && work.files.some((file) => file?.path === 'article.md'))
+      const backup = hasArticle
+        ? text({
+          zh: '改文案时保留现有的 article.orig.md——那是没改过的底稿，不要用新稿覆盖它。',
+          en: 'If you change the copy, keep the existing article.orig.md: it is the unedited original, so do not overwrite it.',
+        })
+        : ''
+      const guard = folder === ''
+        ? text({
+          zh: '写不进去时停下来告诉我放开访问权限，不要改写到别处、也不要另建一份。',
+          en: 'If it is not writable, stop and tell me to grant access; do not write elsewhere or create a second copy.',
+        })
+        : text({
+          zh: '写不进这个目录时停下来告诉我放开访问权限，不要改写到别处、也不要另建一份。',
+          en: 'If that folder is not writable, stop and tell me to grant access; do not write elsewhere or create a second copy.',
+        })
+      const gap = text({ zh: '', en: ' ' })
+      const block = text({ zh: '\n\n', en: '\n\n' })
+      const sentences = [backup, guard].filter((line) => line !== '')
+      return `${text(START_PREFIX)}${lead}${gap}${reference}${gap}${styleLine}${gap}${overwrite}${sentences.map((line) => gap + line).join('')}${block}${text(COPY.editHint)}`
+    }
+
     /** 删除失败的错误码 → 中文原因；认不出的码原样给，不吞。 */
     function removeProblem(code, text) {
       const leaf = COPY.workRemoveErrors[code]
@@ -1200,12 +1277,13 @@ window.__ModuleLoader__.load({
   -webkit-line-clamp: 2;
 }
 .mcs-work-theme { overflow: hidden; color: var(--ink3); font-size: 11.5px; line-height: 17px; text-overflow: ellipsis; white-space: nowrap; }
-.mcs-work-foot { display: flex; align-items: center; gap: 6px; margin-top: auto; padding: 10px 13px 12px; }
-.mcs-work-date { margin-right: auto; color: var(--ink3); font-size: 11.5px; line-height: 18px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.mcs-work-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin-top: auto; padding: 10px 12px 12px; }
+.mcs-work-date { min-width: 0; margin-right: auto; overflow: hidden; color: var(--ink3); font-size: 11.5px; line-height: 18px; font-variant-numeric: tabular-nums; text-overflow: ellipsis; white-space: nowrap; }
+.mcs-work-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; margin-left: auto; }
 .mcs-work-act {
   flex: none;
   height: 28px;
-  padding: 0 10px;
+  padding: 0 9px;
   border-radius: var(--r-sm);
   box-shadow: inset 0 0 0 .5px var(--line-strong);
   color: var(--ink2);
@@ -1986,8 +2064,8 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
           : null)
     }
 
-    /** 一张作品卡片：封面（打开预览）+ 产物说明 + 标题 + 主题 + 做同款 / 删除。 */
-    function WorkCard({ work, text, api, lang = 'zh', confirming = false, busy = false, onOpen, onRemix, onConfirm, onCancelRemove, onRemove }) {
+    /** 一张作品卡片：封面（打开预览）+ 产物说明 + 标题 + 主题 + 做同款 / 继续编辑 / 删除。 */
+    function WorkCard({ work, text, api, lang = 'zh', confirming = false, busy = false, onOpen, onRemix, onEdit, onConfirm, onCancelRemove, onRemove }) {
       const theme = themeLabel(work.style, work.theme, text)
       const when = relativeTime(work.updatedAt, text, Date.now(), lang)
       // 确认态会换掉卡片上的按钮：焦点要跟着走，否则键盘用户会掉到 body。
@@ -2013,41 +2091,50 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
           theme === '' ? null : h('span', { className: 'mcs-work-theme' }, fill(text(COPY.workTheme), { theme }))),
         h('div', { className: 'mcs-work-foot' },
           when === '' ? null : h('span', { className: 'mcs-work-date' }, when),
-          confirming
-            ? [
-              h('button', {
-                key: 'confirm',
-                type: 'button',
-                className: 'mcs-work-act mcs-work-danger',
-                ref: confirmRef,
-                onClick: () => onRemove(work),
-                disabled: busy,
-              }, text(COPY.workRemoveConfirm)),
-              h('button', {
-                key: 'cancel',
-                type: 'button',
-                className: 'mcs-work-act',
-                onClick: onCancelRemove,
-              }, text(COPY.workRemoveCancel)),
-            ]
-            : [
-              h('button', {
-                key: 'remix',
-                type: 'button',
-                className: 'mcs-work-act',
-                title: text(COPY.workRemixTip),
-                onClick: () => onRemix(work),
-              }, text(COPY.workRemix)),
-              h('button', {
-                key: 'remove',
-                type: 'button',
-                className: 'mcs-iconbtn mcs-work-del',
-                ref: trashRef,
-                title: text(COPY.workRemove),
-                'aria-label': fill(text(COPY.workRemoveLabel), { title: work.title }),
-                onClick: () => onConfirm(work.id),
-              }, h(Icon, { name: 'trash', size: 15 })),
-            ]))
+          // 动作单独一组：卡片窄（或英文标签更长）时整组换到第二行，不会把日期挤成省略号。
+          h('div', { className: 'mcs-work-acts' },
+            confirming
+              ? [
+                h('button', {
+                  key: 'confirm',
+                  type: 'button',
+                  className: 'mcs-work-act mcs-work-danger',
+                  ref: confirmRef,
+                  onClick: () => onRemove(work),
+                  disabled: busy,
+                }, text(COPY.workRemoveConfirm)),
+                h('button', {
+                  key: 'cancel',
+                  type: 'button',
+                  className: 'mcs-work-act',
+                  onClick: onCancelRemove,
+                }, text(COPY.workRemoveCancel)),
+              ]
+              : [
+                h('button', {
+                  key: 'remix',
+                  type: 'button',
+                  className: 'mcs-work-act',
+                  title: text(COPY.workRemixTip),
+                  onClick: () => onRemix(work),
+                }, text(COPY.workRemix)),
+                h('button', {
+                  key: 'edit',
+                  type: 'button',
+                  className: 'mcs-work-act',
+                  title: text(COPY.workEditTip),
+                  onClick: () => onEdit(work),
+                }, text(COPY.workEdit)),
+                h('button', {
+                  key: 'remove',
+                  type: 'button',
+                  className: 'mcs-iconbtn mcs-work-del',
+                  ref: trashRef,
+                  title: text(COPY.workRemove),
+                  'aria-label': fill(text(COPY.workRemoveLabel), { title: work.title }),
+                  onClick: () => onConfirm(work.id),
+                }, h(Icon, { name: 'trash', size: 15 })),
+              ])))
     }
 
     /**
@@ -2205,10 +2292,10 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
     }
 
     /**
-     * 作品页：存放位置 + 作品卡片网格。点封面开预览；「做同款」开新对话；
-     * 「删除」先要一次确认，再交给宿主把目录移进 .trash（不是真删）。
+     * 作品页：存放位置 + 作品卡片网格。点封面开预览；「做同款」按这套风格另开一条；
+     * 「继续编辑」在原作品上接着改；「删除」先要一次确认，再交给宿主把目录移进 .trash（不是真删）。
      */
-    function WorksPage({ works, text, api, onOpen, onRemix, onRemove, onRefresh, onStart, reveal, onReveal, lang = 'zh', removing = null }) {
+    function WorksPage({ works, text, api, onOpen, onRemix, onEdit, onRemove, onRefresh, onStart, reveal, onReveal, lang = 'zh', removing = null }) {
       const [confirming, setConfirming] = useState(null)
       // 列表变了（删除成功 / 刷新后作品被挪走）就把确认态收回来：别让一个已不存在的作品挂着确认按钮。
       useEffect(() => {
@@ -2244,6 +2331,7 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
           busy: removing === work.id,
           onOpen,
           onRemix,
+          onEdit,
           onConfirm: (id) => setConfirming(id),
           onCancelRemove: () => setConfirming(null),
           onRemove: (target) => {
@@ -2512,6 +2600,18 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
       // 与 DSH 自带的目录流程同一优先级（桥优先，其次宿主 native 选择器）；
       // 远程浏览器 / 无头会话两者都没有，调用会拒绝，界面届时收起按钮。
       const pickDirectory = resolveDirectoryPicker(ctx)
+      // 工作区是可选服务：用可选注入拿实例，不写进模块级 inject——缺它的老宿主照样加载。
+      // 拿不到时作品动作退回当前工作区（草稿里另有「写不进去就停下」的兜底）。
+      let workspaces = null
+      if (typeof ctx.inject === 'function') {
+        try {
+          ctx.inject(['workspaces'], (scope) => {
+            workspaces = scope?.workspaces ?? scope?.get?.('workspaces')
+          })
+        } catch {
+          workspaces = null
+        }
+      }
       return function Panel() {
         useSyncExternalStore(i18n.store.subscribe, i18n.store.get)
         const t = i18n.text
@@ -2643,9 +2743,9 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
          * 开新会话并把指令写进草稿（追加而不是覆盖：用户可能已经写了一半草稿）。
          * 返回 Promise 时按 Promise 收敛，同步返回时直接算成功；失败交给调用方给的 onFail。
          */
-        const openDraft = (prompt, done, onFail = fail) => {
+        const openDraft = (prompt, done, onFail = fail, workspaceId = undefined) => {
           try {
-            const result = ctx.uiWorkspace.startSession(undefined, { prompt, whenDraftExists: 'append' })
+            const result = ctx.uiWorkspace.startSession(workspaceId, { prompt, whenDraftExists: 'append' })
             // 用 then 判 thenable（而不是 catch）：只要有 then 就按 Promise 收敛，
             // 不会把「有 then 无 catch」的返回当成同步成功、漏掉 reject。
             if (result !== null && typeof result === 'object' && typeof result.then === 'function') {
@@ -2671,24 +2771,93 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
           })
         }
 
+        /**
+         * 作品目录通常在「存放位置」里，而新会话默认落在当前工作区：工作区内修改模式下写不进去，
+         * 技能又会按沙箱兜底把产物改写进当前工作区（等于另存一份）。所以作品动作先把这个位置解析成
+         * Workspace：已有包含它的 Workspace 就直接用；没有就登记一个（`create` 对同一路径幂等）。
+         * 宿主没有工作区服务、或登记失败时返回 null，退回当前工作区（草稿里另有「写不进就停下」的兜底）。
+         */
+        const resolveWorkspace = (path) => {
+          if (typeof path !== 'string' || path === '') return null
+          try {
+            // 工作区是可选服务：优先用面板注入时拿到的实例，再退回 ctx 上的同名服务。
+            const service = workspaces ?? ctx.workspaces ?? ctx.get?.('workspaces')
+            const items = service?.list?.getSnapshot?.()?.items
+            if (Array.isArray(items)) {
+              let best = null
+              for (const item of items) {
+                const root = typeof item?.path === 'string' ? item.path.replace(/[\\/]+$/u, '') : ''
+                if (root === '' || typeof item.workspaceId !== 'string') continue
+                // 用分隔符边界判断包含关系：/a/b 不能算在 /a/bc 里。
+                if (path !== root && !path.startsWith(root + '/') && !path.startsWith(root + '\\')) continue
+                if (best === null || root.length > best.length) best = { id: item.workspaceId, length: root.length }
+              }
+              if (best !== null) return { id: best.id }
+            }
+            const create = service?.create
+            if (typeof create !== 'function') return null
+            return { pending: create({ path }) }
+          } catch {
+            return null
+          }
+        }
+
+        /**
+         * 作品卡片上会写草稿的两个动作（做同款 / 继续编辑）共用这一份：
+         * 都是开新会话、把指令追加进草稿、成功后回一句「去会话里补什么」；
+         * 有存放位置时先落到对应的 Workspace 里，会话才写得进作品目录。
+         */
+        const openWorkDraft = (prompt, doneText, workspacePath = '') => {
+          setNotice('')
+          setBusy(true)
+          const start = (workspaceId) => {
+            openDraft(prompt, () => {
+              if (!alive.current) return
+              setBusy(false)
+              setNotice(doneText)
+            }, (cause) => {
+              if (!alive.current) return
+              setBusy(false)
+              setNotice(`${t(COPY.startFailed)}${String((cause && cause.message) || cause)}`)
+            }, workspaceId)
+          }
+          const resolved = resolveWorkspace(workspacePath)
+          if (resolved === null) {
+            start(undefined)
+            return
+          }
+          if (typeof resolved.id === 'string') {
+            start(resolved.id)
+            return
+          }
+          Promise.resolve(resolved.pending).then(
+            (view) => {
+              // 登记过程中面板可能已经卸载（切走 / 关掉）：不再去开一个会话。
+              if (alive.current) start(typeof view?.workspaceId === 'string' ? view.workspaceId : undefined)
+            },
+            () => {
+              if (alive.current) start(undefined)
+            },
+          )
+        }
+
+        /** 存放位置：面板设置还没读到时用上一次读到的值，避免把空字符串当路径去登记工作区。 */
+        const workRoot = () => (works.root === '' ? rootRef.current : works.root)
+
         /** 「做同款」：按这份作品的风格与配色开新对话，草稿里写好指令，内容由用户补。 */
         const remixWork = (work) => {
           if (busy) return
-          setNotice('')
-          setBusy(true)
-          const prompt = remixPrompt(work, t, {
-            root: works.root === '' ? rootRef.current : works.root,
-            lang: i18n.store.get(),
-          })
-          openDraft(prompt, () => {
-            if (!alive.current) return
-            setBusy(false)
-            setNotice(t(COPY.remixStarted))
-          }, (cause) => {
-            if (!alive.current) return
-            setBusy(false)
-            setNotice(`${t(COPY.startFailed)}${String((cause && cause.message) || cause)}`)
-          })
+          const root = workRoot()
+          openWorkDraft(remixPrompt(work, t, { root, lang: i18n.store.get() }), t(COPY.remixStarted), root)
+        }
+
+        /** 「继续编辑」：指向这份作品的原目录开新对话，让用户在草稿里写要改什么。 */
+        const editWork = (work) => {
+          if (busy) return
+          const root = workRoot()
+          // 作品目录在存放位置下；列表接口没给目录时退回存放位置（草稿里的兜底句会指过去）。
+          const target = root !== '' ? root : (typeof work?.folder === 'string' ? work.folder : '')
+          openWorkDraft(editPrompt(work, t, { root }), t(COPY.editStarted), target)
         }
 
         /**
@@ -2862,6 +3031,7 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
           api,
           onOpen: openWork,
           onRemix: remixWork,
+          onEdit: editWork,
           onRemove: removeWork,
           onRefresh: loadWorks,
           onStart: () => changeView('start'),
@@ -3073,6 +3243,7 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
         previewableFiles,
         themeLabel,
         remixPrompt,
+        editPrompt,
         removeProblem,
         EMPTY_WORKS,
         Icon,

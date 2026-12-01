@@ -146,6 +146,8 @@ function fakeContext(options = {}) {
             on: () => () => {},
             ...(options.resolveText === undefined ? {} : { resolveText: options.resolveText }),
           },
+          // 可选服务：只在注入回调里给，和生产里 ctx.inject(['workspaces'], …) 的形态一致。
+          ...(options.workspaces === undefined ? {} : { workspaces: options.workspaces }),
         }
         if (services.includes('betterSidebar')) {
           if (options.betterSidebar === undefined) return () => {}
@@ -251,6 +253,37 @@ const fakeWorksApi = (options = {}) => ({
   remove: async (id) => (options.remove === undefined ? sampleWorks() : options.remove(id)),
   fileUrl: (id, rel) => `multichannel-story/works/${encodeURIComponent(id)}/${rel}`,
 })
+
+/**
+ * 作品页会自己 fetch `/api/works`：把它换成固定的一份列表，测试不联网。
+ * 调用方在 finally 里 `delete globalThis.fetch`（照现有用例的写法）。
+ */
+const stubWorksFetch = (items, root = '/tmp/works') => {
+  globalThis.fetch = async (url) => {
+    const text = String(url)
+    if (text.endsWith('/api/works')) {
+      return { ok: true, status: 200, json: async () => ({ root, displayRoot: root, defaultRoot: root, exists: true, items, total: items.length }) }
+    }
+    return { ok: false, status: 404, json: async () => ({ error: 'not-found' }) }
+  }
+}
+
+/** 继续编辑用的作品 fixture：带目录、带 article.md（底稿那句话只在网页作品上出现）。 */
+const editableWork = (overrides = {}) => ({
+  id: 'w1',
+  title: '一条',
+  kind: 'page',
+  style: 'swiss',
+  theme: 'ikb',
+  entry: 'index.html',
+  cover: null,
+  files: [{ path: 'index.html' }, { path: 'article.md' }],
+  counts: { pages: 1, cards: 0, covers: 0, videos: 0 },
+  updatedAt: new Date().toISOString(),
+  folder: '/tmp/works/w1',
+  ...overrides,
+})
+
 
 /** 等微任务与几个宏任务：组件的 fetch 链、setState 回调都在这一轮里收敛。 */
 const settle = async (rounds = 5) => {
@@ -1601,6 +1634,7 @@ test('作品页：卡片带封面、产物说明与主题；点封面打开预�
     api: fakeWorksApi(),
     onOpen: (target, file) => opened.push([target.id, file]),
     onRemix: () => {},
+    onEdit: () => {},
     onRemove: () => {},
     onRefresh: () => {},
     onStart: () => {},
@@ -1623,9 +1657,10 @@ test('作品页：卡片带封面、产物说明与主题；点封面打开预�
   assert.equal(byClass(list, 'mcs-work-title').children[0], work.title)
   assert.equal(byClass(list, 'mcs-work-theme').children[0], '主题 杂志风·靛蓝瓷')
 
-  // 卡片上直接有「做同款」与「删除」；列表头仍有「在文件夹中打开」。
+  // 卡片上直接有「做同款」「继续编辑」与「删除」；列表头仍有「在文件夹中打开」。
   const all = texts(list)
   assert.ok(all.includes(internals.COPY.workRemix.zh))
+  assert.ok(all.includes(internals.COPY.workEdit.zh))
   assert.ok(all.includes(internals.COPY.worksOpenFolder.zh))
   assert.equal(flatten(list).find((element) => hasClass(element, 'mcs-work-del')).props['aria-label'], '删除「一篇长文」')
 })
@@ -1642,6 +1677,7 @@ test('作品页：做同款调用回调；删除第一下只进确认态，确�
     updatedAt: new Date().toISOString(),
   }
   const remixed = []
+  const edited = []
   const removed = []
   const mounted = mount(internals.WorksPage, {
     works: sampleWorks({ items: [work], total: 1 }),
@@ -1649,6 +1685,7 @@ test('作品页：做同款调用回调；删除第一下只进确认态，确�
     api: fakeWorksApi(),
     onOpen: () => {},
     onRemix: (target) => remixed.push(target.id),
+    onEdit: (target) => edited.push(target.id),
     onRemove: (target) => removed.push(target.id),
     onRefresh: () => {},
     onStart: () => {},
@@ -1660,6 +1697,17 @@ test('作品页：做同款调用回调；删除第一下只进确认态，确�
   assert.ok(remix !== undefined, '卡片上要有做同款')
   remix.props.onClick()
   assert.deepEqual(remixed, ['w1'])
+
+  // 顺序是「做同款 → 继续编辑 → 删除」：继续编辑紧挨在右边，删除仍是最后的图标按钮。
+  const acts = flatten(mounted.tree).filter((element) => hasClass(element, 'mcs-work-act'))
+  assert.deepEqual(acts.map((element) => texts(element).join('')), [internals.COPY.workRemix.zh, internals.COPY.workEdit.zh])
+  // 动作单独成组：卡片窄时整组换行，不会把日期挤成省略号（只断言结构，换行本身靠浏览器量）。
+  assert.ok(byClass(mounted.tree, 'mcs-work-acts') !== undefined, '动作要在自己的容器里')
+  acts[1].props.onClick()
+  assert.deepEqual(edited, ['w1'], '继续编辑要带上这份作品')
+  const foot = byClass(mounted.tree, 'mcs-work-foot')
+  const footButtons = flatten(foot).filter((element) => element.type === 'button')
+  assert.equal(footButtons[footButtons.length - 1].props.className, 'mcs-iconbtn mcs-work-del', '删除仍在最右')
 
   flatten(mounted.tree).find((element) => hasClass(element, 'mcs-work-del')).props.onClick()
   assert.deepEqual(removed, [], '第一下只是问一次，不直接删')
@@ -1836,6 +1884,149 @@ test('作品页：做同款开新会话并写进风格；删除调接口并把�
     assert.deepEqual(JSON.parse(post.init.body), { id: 'w1' })
     assert.ok(texts(mounted.tree).includes('已把「一条」移到存放位置的 .trash，可以从文件夹里找回。'), '删除后要给一条可恢复的说明')
     assert.ok(texts(mounted.tree).includes(internals.COPY.worksEmptyTitle.zh), '列表换成接口回的新一份')
+  } finally {
+    delete globalThis.fetch
+  }
+})
+
+test('作品页：继续编辑指向作品原目录、要求覆盖原产物，并在末尾留一行写改动', async () => {
+  const work = {
+    id: 'w1',
+    title: '一条',
+    kind: 'page',
+    style: 'swiss',
+    theme: 'ikb',
+    entry: 'index.html',
+    cover: null,
+    files: [{ path: 'index.html' }],
+    counts: { pages: 1, cards: 0, covers: 0, videos: 0 },
+    updatedAt: new Date().toISOString(),
+    folder: '/tmp/works/w1',
+  }
+  globalThis.fetch = async (url) => {
+    const text = String(url)
+    if (text.endsWith('/api/works')) {
+      return { ok: true, status: 200, json: async () => ({ root: '/tmp/works', displayRoot: '/tmp/works', defaultRoot: '/tmp/works', exists: true, items: [work], total: 1 }) }
+    }
+    return { ok: false, status: 404, json: async () => ({ error: 'not-found' }) }
+  }
+  try {
+    const fake = fakeContext()
+    const mounted = mountPanel(fake)
+    await settle()
+    navTo(mounted.tree, 'works').props.onClick()
+    await settle()
+
+    const edit = flatten(mounted.tree).find((button) => hasClass(button, 'mcs-work-act') && texts(button).includes(internals.COPY.workEdit.zh))
+    assert.ok(edit !== undefined, '完成的作品上要有继续编辑')
+    edit.props.onClick()
+    await settle()
+    const prompt = fake.started[0][1].prompt
+    assert.ok(prompt.includes('/tmp/works/w1'), '要指向这份作品的目录')
+    assert.ok(!prompt.includes('产物目录'), '继续编辑不该再写存放位置，免得另开一份')
+    assert.ok(prompt.includes('--style swiss --theme ikb'), '风格与配色保持不变')
+    assert.ok(prompt.includes('不新建作品目录'), '要明确在原地改')
+    assert.ok(prompt.includes('--force'), '要说明 mcs page 覆盖同名文件需要 --force')
+    assert.ok(prompt.includes('写不进这个目录时停下来'), '沙箱拦住时要停下，不要改写到别处')
+    assert.ok(prompt.endsWith(internals.COPY.editHint.zh), '末尾留一行让用户写改动')
+    assert.equal(fake.started[0][1].whenDraftExists, 'append', '草稿要追加而不是覆盖')
+    assert.equal(fake.started[0][0], undefined, '没有工作区服务时退回当前工作区')
+    assert.ok(texts(mounted.tree).includes(internals.COPY.editStarted.zh), '完成后要告诉用户去补改动')
+  } finally {
+    delete globalThis.fetch
+  }
+})
+
+test('作品页：继续编辑落到存放位置所在的工作区，已有包含它的工作区就直接用', async () => {
+  stubWorksFetch([editableWork()])
+  try {
+    const fake = fakeContext({
+      workspaces: { list: { getSnapshot: () => ({ items: [{ workspaceId: 'ws-root', path: '/tmp/works' }] }) } },
+    })
+    const mounted = mountPanel(fake)
+    await settle()
+    navTo(mounted.tree, 'works').props.onClick()
+    await settle()
+
+    assert.ok(fake.serviceInjections.includes('workspaces'), '工作区服务要作为可选注入拿到')
+
+    const edit = flatten(mounted.tree).find((button) => hasClass(button, 'mcs-work-act') && texts(button).includes(internals.COPY.workEdit.zh))
+    edit.props.onClick()
+    await settle()
+    assert.equal(fake.started[0][0], 'ws-root', '作品目录在已有工作区里时直接在那个工作区开会话')
+  } finally {
+    delete globalThis.fetch
+  }
+})
+
+test('作品页：没有包含存放位置的工作区时登记一个（create 对同一路径幂等）', async () => {
+  stubWorksFetch([editableWork()])
+  const created = []
+  try {
+    const fake = fakeContext({
+      workspaces: {
+        // /tmp/other 只是前缀像，不能当成包含 /tmp/works。
+        list: { getSnapshot: () => ({ items: [{ workspaceId: 'ws-other', path: '/tmp/other' }] }) },
+        create: (input) => {
+          created.push(input)
+          return Promise.resolve({ workspaceId: 'ws-new', path: input.path, title: 'works' })
+        },
+      },
+    })
+    const mounted = mountPanel(fake)
+    await settle()
+    navTo(mounted.tree, 'works').props.onClick()
+    await settle()
+
+    const edit = flatten(mounted.tree).find((button) => hasClass(button, 'mcs-work-act') && texts(button).includes(internals.COPY.workEdit.zh))
+    edit.props.onClick()
+    await settle()
+    assert.deepEqual(created, [{ path: '/tmp/works' }], '用存放位置登记，一个存放位置只多一个工作区')
+    assert.equal(fake.started[0][0], 'ws-new', '会话开在刚登记的工作区里')
+  } finally {
+    delete globalThis.fetch
+  }
+})
+
+test('作品页：登记工作区失败时退回当前工作区，会话照常打开', async () => {
+  stubWorksFetch([editableWork()])
+  try {
+    const fake = fakeContext({
+      workspaces: {
+        list: { getSnapshot: () => ({ items: [] }) },
+        create: () => Promise.reject(new Error('nope')),
+      },
+    })
+    const mounted = mountPanel(fake)
+    await settle()
+    navTo(mounted.tree, 'works').props.onClick()
+    await settle()
+
+    flatten(mounted.tree).find((button) => hasClass(button, 'mcs-work-act') && texts(button).includes(internals.COPY.workEdit.zh)).props.onClick()
+    await settle()
+    assert.equal(fake.started.length, 1, '登记失败不该把动作吞掉')
+    assert.equal(fake.started[0][0], undefined, '退回当前工作区')
+  } finally {
+    delete globalThis.fetch
+  }
+})
+
+test('作品页：继续编辑开会话失败时给出可重试的说明，不把异常抛给宿主', async () => {
+  stubWorksFetch([editableWork()])
+  try {
+    const fake = fakeContext({
+      startSession: () => Promise.reject(new Error('boom')),
+      workspaces: { list: { getSnapshot: () => ({ items: [{ workspaceId: 'ws-root', path: '/tmp/works' }] }) } },
+    })
+    const mounted = mountPanel(fake)
+    await settle()
+    navTo(mounted.tree, 'works').props.onClick()
+    await settle()
+
+    const edit = flatten(mounted.tree).find((button) => hasClass(button, 'mcs-work-act') && texts(button).includes(internals.COPY.workEdit.zh))
+    assert.doesNotThrow(() => edit.props.onClick())
+    await settle()
+    assert.ok(texts(mounted.tree).some((line) => line.startsWith(internals.COPY.startFailed.zh)), '失败要写在作品页的提示里')
   } finally {
     delete globalThis.fetch
   }
@@ -2362,6 +2553,52 @@ test('做同款：已知主题写 --style/--theme；品牌主题与读不出主�
   const english = internals.remixPrompt({ ...base, style: 'swiss', theme: 'ikb' }, en, { root: '/tmp/works' })
   assert.ok(english.includes('--style swiss --theme ikb'))
   assert.ok(english.includes('Make a new piece'), english)
+})
+
+test('继续编辑：已知主题写 --style/--theme；没有目录时不编路径、也不说「这个目录」', () => {
+  const zh = (leaf) => leaf.zh
+  const en = (leaf) => leaf.en
+  const base = { id: 'w', title: '一条', folder: '/tmp/works/w' }
+  const known = internals.editPrompt({ ...base, files: [{ path: 'article.md' }], style: 'swiss', theme: 'ikb' }, zh)
+  assert.ok(known.includes('--style swiss --theme ikb'), known)
+  assert.ok(known.includes('克莱因蓝'), known)
+  assert.ok(known.includes('/tmp/works/w'), '要指向这份作品的原目录')
+  assert.ok(known.includes('不新建作品目录'), known)
+  assert.ok(known.includes('--force'), '要说明 mcs page 覆盖同名文件需要 --force')
+  assert.ok(known.includes('保留现有的 article.orig.md'), '不能把没改过的底稿覆盖掉')
+  assert.ok(known.includes('写不进这个目录时停下来'), '沙箱拦住时要停下，不要改写到别处')
+  assert.ok(known.endsWith(internals.COPY.editHint.zh), '末尾要留一行写改动')
+
+  // 作品清单不列 article.md，但网页作品一定有：按入口类型判断，别漏掉底稿那句话。
+  const pageOnly = internals.editPrompt({ ...base, entry: 'index.html', files: [{ path: 'index.html' }] }, zh)
+  assert.ok(pageOnly.includes('article.orig.md'), pageOnly)
+
+  // 没有 article.md 的作品（卡片 / 视频）不提底稿，免得起草稿噪音。
+  const cards = internals.editPrompt({ ...base, entry: 'cards/output/xhs-01.png', files: [{ path: 'cards/output/xhs-01.png' }] }, zh)
+  assert.ok(!cards.includes('article.orig.md'), cards)
+
+  // 品牌主题 / 读不出的主题：只说保持不变，不编 --theme brand。
+  const brand = internals.editPrompt({ ...base, style: 'magazine', theme: 'brand' }, zh)
+  assert.ok(!brand.includes('--theme brand'), brand)
+  assert.ok(brand.includes('保持不变'), brand)
+
+  // 宿主没给目录（列表接口降级）时：不编路径，也不留下指向「这个目录」的悬空说法。
+  const loose = internals.editPrompt({ id: 'w', title: '一条' }, zh)
+  assert.ok(!loose.includes('/tmp'), loose)
+  assert.ok(!loose.includes('这个目录'), loose)
+  assert.ok(loose.includes('覆盖原有的文件'), loose)
+
+  // 没给目录但给了存放位置：至少说清去哪儿找（目录名就是作品 id）。
+  const located = internals.editPrompt({ id: '2026-11-30-一条', title: '一条' }, zh, { root: '/tmp/works' })
+  assert.ok(located.includes('/tmp/works'), located)
+  assert.ok(located.includes('2026-11-30-一条'), located)
+
+  const english = internals.editPrompt({ ...base, files: [{ path: 'article.md' }], style: 'swiss', theme: 'ikb' }, en)
+  assert.ok(english.includes('--style swiss --theme ikb'))
+  assert.ok(english.includes('do not create a new work folder'), english)
+  assert.ok(english.includes('--force'), english)
+  assert.ok(english.includes('article.orig.md'), english)
+  assert.ok(english.endsWith(internals.COPY.editHint.en))
 })
 
 test('删除失败：认得的码给原因，认不出的码给通用说明而不是裸错误码', () => {

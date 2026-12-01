@@ -52,8 +52,8 @@
 - **自定义配色**：配色行末尾的「自定义」展开成「原生取色器 + 十六进制输入 + 一排基准色（朱砂 / 玫瑰 / 藤紫 / 群青 / 天青 / 松绿 / 青柠 / 琥珀）」，选完写进指令的是 `--brand "#rrggbb"`（不是 `--theme brand`——上游没有这个主题，品牌配色是 `render.mjs` 调 `gz-theme.mjs` 现算的）。起点色是「上次用过的品牌色 → 当前主题的强调色」，所以切到预设主题再点回来不会把刚用过的颜色弄丢；换风格时品牌色跟着走（收敛规则换、颜色不换）。**边界写在界面上**：杂志风会把饱和度压到低饱和带、瑞士风要求高饱和（彩度约 0.15 以上，太灰会被上游拒绝并回落预设）、两者都出不了深色主题，所以太灰的颜色会在选的时候就给出提示（常驻 live region + 两个输入用 `aria-describedby` 关联，读屏用户也听得到），而不是等渲染完才发现回落。输入 `#7` 这种半截值不会被吞：合法才提交，失焦收回已提交的值。
 - **产物缩略图**：**内联 SVG 线稿**，图形数据在 `client.js` 的 `PRESET_ART`（viewBox 112×72，只用 rect / path），描边色是 CSS 的 `currentColor` ——亮色主题下是墨线、暗色主题下是纸线，一套图两种主题都成立。包内没有位图，也不需要包资源路由，所以没有「换图要换文件名」的缓存约定；改图形只改 `PRESET_ART`，线宽/圆角在 `.mcs-preset-thumb` 里。图只做装饰：`aria-hidden`，不参与选中态（选中仍靠圆点 + 描边 + 底色），卡片高度由固定的 112×72 决定。
 - **一键开始**：主按钮新开会话，把一段**自然语言指令**（点名 `multichannel-story` 技能 + 本次产物 + 风格与配色）写进输入框，指令末尾另起一段留一行**内容占位**「（内容：把文章全文贴在这里，或把文件上传到输入框；有推文 / 网页链接、原帖截图也一并贴进来，贴完再发送）」——只写「做什么」不写素材，用户容易直接发送，占位留在输入框里才看得见；素材既可以粘贴正文，也可以用宿主输入框自带的文件上传/附件，推文/网页链接或现成截图也一并贴进来（技能会按素材口径确认是否用 ego-browser 抓原帖）；**已有草稿时追加**而不是覆盖，也不会自动发送。刻意不用斜杠命令：宿主只在整段草稿以 `/` 开头时把它当命令裁决（`dsh-client-ui-conversation` 的 input machine），而这里会复用「空白会话」的未发送草稿，追加进去的文本不在开头，斜杠就退化成普通消息、技能不会被调用；自然语言点名在两种情况下都成立。斜杠命令仍可手动输入。打开期间按钮禁用并显示「正在打开…」，避免连点开两个会话；失败时 `role="alert"` + 「重试」，成功时给一行状态提示（会话没能打开时由宿主在会话区提示）。
-- **可访问性**：导航是 `nav` + 四个 `button`（当前页 `aria-current="page"`；每个入口用 `aria-controls` 指向自己的视图区域，区域是 `role="region"` 并用该入口当名字，读屏能从导航跳到视图；分组标题、分隔线、数量徽章都是 `aria-hidden` 装饰，作品入口的读屏名带「作品，N 份」；键盘按 DOM 顺序 Tab 切换，不再有页签的方向键语义；四个视图都常驻、非当前的 `hidden`，所以设置页未保存的草稿与「原生选择器不可用」的降级状态不会因为切走而丢）；预设、成片尺寸、旁白音色、风格、配色都是 `role="radiogroup"/"radio"` + roving tabindex，方向键 / Home / End 换档（配色组只在选定风格后出现，含视频档位才多出尺寸与音色两组），预设读屏名只读标题、说明走 `aria-describedby`，色卡用 `aria-hidden` 的色块 + 文本名；自定义宽高两个数字输入用 `label` + `aria-invalid` + `aria-describedby` 指向提示/告警行；自定义配色的两个输入用 `aria-describedby` 指向「会不会被上游改」的预警与说明，预警是常驻 live region（空时用 `:empty` 去掉边距，不占位）；基准色圆点 28px，放在触屏上也点得中；开关 `role="switch"` + `aria-checked`，用可见文字做名字；所有实例内 id 都带 `useId` 前缀，主面板与右侧栏标签页同时挂载也不会撞 id；主要控件（导航入口 34px 高、主按钮 44px）都在 34–44px，开关视觉 44×24 但命中区撑到 44 高。
-- **视觉约定**：所有界面颜色走 `--dsw-alias-*` 别名层（带 `color-mix` + 宿主 token 兜底）；唯一的字面色值是 `STYLES` 里的色卡数据（内容主题的纸色/强调色，用来画预览色块，不参与界面样式），`test/client.test.mjs` 会断言它只出现在那一个数据块里。产物缩略图是 SVG 线稿，颜色走 `currentColor`（`--ink2`），图形里不写任何颜色，所以不在例外范围内。圆角用 `--dsw-radius-*`、阴影用 `--dsw-elevation-soft`；左侧导航的背景用 `--dsw-specific-sidebar-fill`（与宿主自己的侧栏同一块面），选中行用 `--dsw-alias-brand-primary` + 反相字。响应式按**面板宽度**而不是视口宽度：首帧用 layout effect 先量一次（避免窄面板闪一帧左侧导航），之后靠 `ResizeObserver`（没有它时退回 `window.resize`）；≥880px 是左侧导航（208px 列宽），更窄或右侧栏标签页实例就收成顶部一行横排（分组标题、数量徽章隐藏，「设置」靠右；预设缩略图收成 64×64、主按钮满宽）——右侧栏一开、视口可能很宽而面板已经很窄，视口媒体查询会判断错。断点取 880px 而不是更小：左侧导航占 208px + 内容内边距 48px，再窄内容列就掉到 620px 以下（720px 面板时只有 464px），横排反而更宽、更好读。窄面板下 `prefers-reduced-motion` 照样关动效；中文行宽按 34em 收，避免一行排过长。开始页与设置页是单列窄版式（max-width 660px），作品页是封面卡片网格（max-width 980px，宽面板排三列、窄面板收回一列）；预览浮层盖住整个面板（不是整个窗口），全屏才交给浏览器。
+- **可访问性**：导航是 `nav` + 四个 `button`（当前页 `aria-current="page"`；每个入口用 `aria-controls` 指向自己的视图区域，区域是 `role="region"` 并用该入口当名字，读屏能从导航跳到视图；分组标题、分隔线、数量徽章都是 `aria-hidden` 装饰，作品入口的读屏名带「作品，N 份」；键盘按 DOM 顺序 Tab 切换，不再有页签的方向键语义；四个视图都常驻、非当前的 `hidden`，所以设置页未保存的草稿与「原生选择器不可用」的降级状态不会因为切走而丢）；预设、成片尺寸、旁白音色、风格、配色都是 `role="radiogroup"/"radio"` + roving tabindex，方向键 / Home / End 换档（配色组只在选定风格后出现，含视频档位才多出尺寸与音色两组），预设读屏名只读标题、说明走 `aria-describedby`，色卡用 `aria-hidden` 的色块 + 文本名；自定义宽高两个数字输入用 `label` + `aria-invalid` + `aria-describedby` 指向提示/告警行；自定义配色的两个输入用 `aria-describedby` 指向「会不会被上游改」的预警与说明，预警是常驻 live region（空时用 `:empty` 去掉边距，不占位）；基准色圆点 28px，放在触屏上也点得中；主按钮忙碌态用 `aria-disabled` + `aria-busy` 而不是 `disabled`（`disabled` 会让 Chromium 把焦点摘掉，读屏用户既丢位置又听不到「已开始」），忙碌文案同时进常驻 live region；开关 `role="switch"` + `aria-checked`，用可见文字做名字；所有实例内 id 都带 `useId` 前缀，主面板与右侧栏标签页同时挂载也不会撞 id；主要控件（导航入口 34px 高、主按钮 44px）都在 34–44px，开关视觉 44×24 但命中区撑到 44 高。
+- **视觉约定**：所有界面颜色走 `--dsw-alias-*` 别名层（带 `color-mix` + 宿主 token 兜底）；唯一的字面色值是 `STYLES` 里的色卡数据（内容主题的纸色/强调色，用来画预览色块，不参与界面样式），`test/client.test.mjs` 会断言它只出现在那一个数据块里。产物缩略图是 SVG 线稿，颜色走 `currentColor`（`--ink2`），图形里不写任何颜色，所以不在例外范围内。字号走 `--mcs-fs`（= `var(--dsh-content-font-size, 14px)`），正文与全部小字都由它派生、只有页面大标题固定 30/26px，宿主的「正文字号」设置对工作台生效；高对比 / `forced-colors` 模式下选中态改用 `Highlight` 描边、控件边界从 `box-shadow` 换成真 `border`（否则系统强制 Canvas 背景后选中态与控件边界会一起消失）。圆角用 `--dsw-radius-*`、阴影用 `--dsw-elevation-soft`；左侧导航的背景用 `--dsw-specific-sidebar-fill`（与宿主自己的侧栏同一块面），选中行用 `--dsw-alias-brand-primary` + 反相字。响应式按**面板宽度**而不是视口宽度：首帧用 layout effect 先量一次（避免窄面板闪一帧左侧导航），之后靠 `ResizeObserver`（没有它时退回 `window.resize`）；≥880px 是左侧导航（208px 列宽），更窄或右侧栏标签页实例就收成顶部一行横排（分组标题、数量徽章隐藏，「设置」靠右；预设缩略图收成 64×64、主按钮满宽）——右侧栏一开、视口可能很宽而面板已经很窄，视口媒体查询会判断错。断点取 880px 而不是更小：左侧导航占 208px + 内容内边距 48px，再窄内容列就掉到 620px 以下（720px 面板时只有 464px），横排反而更宽、更好读。窄面板下 `prefers-reduced-motion` 照样关动效；中文行宽按 34em 收，避免一行排过长。开始页与设置页是单列窄版式（max-width 660px），作品页是封面卡片网格（max-width 980px，宽面板排三列、窄面板收回一列）；预览浮层盖住整个面板（不是整个窗口），全屏才交给浏览器。
 - **桌面窗口 chrome**：macOS 的红绿灯/隐藏标题栏不占布局高度，主区面板（`mcs-host-main`）用框架发布的 `--dsh-frame-top-clearance`（macOS 48px，正好是窗口顶部那一条）给导航列与内容列各补顶部；收起侧栏时红绿灯与「展开侧栏 / 新会话」按钮都在这一条里（按 2× 截图折算底边约 39px），导航落到它下面就不会重叠；这条依赖 DSH 0.2.2 的「顶部条固定 48px」，哪天顶部条变高就该回来重算。**不再用 `--dsh-frame-leading-clearance` 做左右缩进**：那是 chrome 的横向占用宽度（收起侧栏时约 160px，按挤压后的宽度反推），压在 208px 的导航列上会把入口挤成 20 多像素的竖条、文字竖排（桌面端收起侧栏时的真实回归，已由测试守住）。Windows 的 frame 已经用 padding 让出标题栏高度，所以不再重复补。
 - **开关两处**：工作台里的开关；或 **设置 → 插件 → 内容工作台 → 配置** 里的同一个开关（入口关掉后仍能重新打开）。关掉时如果正停在工作台，会自动回到会话面板，不会把人困在无入口的页面里。
 - 开关与风格选择都是**纯 UI 偏好**（一个布尔值 + 一组 `{style, theme}`，存在浏览器 `localStorage`，不含任何个人信息）。DSH 0.2.2 有 Host settings 服务，但它是**跨浏览器共享**的（写进 profile 的 settings 文档）；这里要的是「每台浏览器各自记一个界面开关」，所以刻意留在客户端，不走 settings 命名空间。卸载插件后这条键不再被读取。
@@ -65,7 +65,7 @@
 
 **默认位置**：`~/Documents/DSH/内容工作台`（Windows 即 `%USERPROFILE%\Documents\DSH\内容工作台`）；没有 `Documents` 的精简环境退回 `~/DSH/内容工作台`。第一次打开内容工作台（或「作品」页）时会把目录建好——这就是「存放结果的地方」。除了保存设置时写 `$DSH_HOME/multichannel-story/config.json`，这是插件唯一会主动创建的目录。
 
-**改位置**：设置 → 存放位置 → 可以点「选择目录…」让**宿主的系统目录对话框**挑一个目录（Windows 的 `IFileOpenDialog` / macOS 的 `NSOpenPanel`），也可以直接填绝对路径（支持 `~` 与正斜杠，两侧引号会被去掉）→ 保存。**盘根、家目录和家目录的上级都不接受**（会把整片真实目录扫成作品，「删除」还会移动它们），请选一个子目录，例如 `~/Documents/DSH/内容工作台`。**选目录只把路径填进输入框，不会替你保存**。目录不存在会连同父目录一起创建；保存后作品页立刻指向新位置，**不用重启**。也可以点「恢复默认」。设置存在 `$DSH_HOME/multichannel-story/config.json`（Web 与 Desktop 是两个 profile，但共用同一个 `$DSH_HOME`，所以改一次两端都生效）。
+**改位置**：设置 → 存放位置 → 可以点「选择目录…」让**宿主的系统目录对话框**挑一个目录（Windows 的 `IFileOpenDialog` / macOS 的 `NSOpenPanel`），也可以直接填绝对路径（支持 `~` 与正斜杠，两侧引号会被去掉）→ 保存。**盘根、家目录和家目录的上级都不接受**（会把整片真实目录扫成作品，「删除」还会移动它们）——按**真实路径**判断，用符号链接指到家目录或盘根也绕不过去；配置文件被手改成这些值时按默认位置处理。请选一个子目录，例如 `~/Documents/DSH/内容工作台`。**选目录只把路径填进输入框，不会替你保存**。目录不存在会连同父目录一起创建；保存后作品页立刻指向新位置，**不用重启**。也可以点「恢复默认」。设置存在 `$DSH_HOME/multichannel-story/config.json`（Web 与 Desktop 是两个 profile，但共用同一个 `$DSH_HOME`，所以改一次两端都生效）。
 
 **远程 / 无头会话没有系统选择器**：这种宿主只组合了应用内浏览后端，「选择目录…」第一次点击会说明原因并收起按钮，手动填路径照常保存——不会留下一点就报错的死按钮。
 
@@ -95,7 +95,7 @@
 
 **手动用斜杠命令也对得上**：技能正文末尾由插件追加一节「存放位置（插件配置）」，写的是当前设置的路径（每次 `get` 现读配置，改了设置立刻生效）。所以就算你自己敲 `/multichannel-story`、不走工作台按钮，技能也知道产物该放哪；代价是这个技能被加载时正文多三行，其它时候不占提示词。
 
-**预览浮层**：点卡片封面打开一层盖住工作台面板的预览（不是新标签页——桌面壳里 `target="_blank"` 会交给系统浏览器，那边没有宿主会话，点了没反应）。网页用 `sandbox="allow-scripts allow-popups allow-forms"` 的 iframe（刻意不给 `allow-same-origin`，作品页面因此拿不到宿主的同源身份，读不到会话与接口），长图 / 卡片用 `<img>`，视频用原生 `<video>`，PDF 交给浏览器内置阅读器。网页产物自带的右下角设置按钮照常可用，可以当场换配色与字体。同一份作品的网页、长图、PDF 在浮层底部文件条里直接切换；`article.md`、`annotations.json` 这类不在面板里预览的文件收在「其他文件」折叠区里，不会因为换预览而看不到。浮层支持全屏（`requestFullscreen`）、Esc 关闭（全屏时先退全屏）、焦点先落在「关闭」上、Tab 圈在浮层内，打开时底下的工作台设为 `inert`；macOS 桌面会给顶栏补 `--dsh-frame-top-clearance` 并给按钮设 `-webkit-app-region: no-drag`。
+**预览浮层**：点卡片封面打开一层盖住工作台面板的预览（不是新标签页——桌面壳里 `target="_blank"` 会交给系统浏览器，那边没有宿主会话，点了没反应）。网页用 `sandbox="allow-scripts allow-popups allow-forms"` 的 iframe（刻意不给 `allow-same-origin`，作品页面因此拿不到宿主的同源身份，读不到会话与接口），长图 / 卡片用 `<img>`，视频用原生 `<video>`，PDF 交给浏览器内置阅读器。网页产物自带的右下角设置按钮照常可用，可以当场换配色与字体。同一份作品的网页、长图、PDF 在浮层底部文件条里直接切换；`article.md`、`annotations.json` 这类不在面板里预览的文件收在「其他文件」折叠区里，不会因为换预览而看不到。浮层支持全屏（`requestFullscreen`）、Esc 关闭（全屏时先退全屏）、焦点先落在「关闭」上、Tab 圈在浮层内；Esc 与 Tab 还在 document 捕获阶段兜了一层、焦点跑到浮层外会被拉回「关闭」——因为网页预览是跨文档 iframe，点进页面内部后父文档收不到键盘事件（跨文档隔离的固有限制：那一刻 Esc 不生效，先 Tab 出来或点顶栏关闭按钮即可），打开时底下的工作台设为 `inert`；macOS 桌面会给顶栏补 `--dsh-frame-top-clearance` 并给按钮设 `-webkit-app-region: no-drag`。
 
 文件仍走 `/multichannel-story/works/<作品目录>/<相对路径>` 的只读路由：**HTML 响应带 `Content-Security-Policy: sandbox …`、SVG 带 `script-src 'none'`**，所以在**新标签页**里打开同一份作品也不会拿到宿主身份（iframe 的 `sandbox` 只管 iframe 那条路，两条路都要堵）。**只放行作品目录里的普通文件**：越界、点文件、符号链接（包括作品目录本身指到存放位置外面）一律 404；`Range` 请求按单段回 206，视频能拖动。
 
@@ -143,10 +143,11 @@ node scripts/install.mjs --dry-run    # 只打印计划
 node scripts/install.mjs --uninstall  # 卸载
 ```
 
+- **Desktop 用户请先完全退出 DSH Desktop（⌘Q）再运行 `scripts/install.mjs`**：应用运行中的 profile 写入可能在退出时被覆盖（安装器现在会重新读盘比对、冲突就报错回滚，但最好别触发）。
 - **安装或升级后请完全退出并重新打开 DSH**；Desktop 仅刷新页面不会重建 bundle 列表与客户端模块。
 - 装完看 **设置 → 插件** 里有没有「内容工作台」这一行（图标 + 说明 + 详情图）。
 - 新会话立即可见；已打开的会话会在下一次请求时收到更新后的技能目录。
-- 注意：DSH 的 **Web 与 Desktop 是两个独立 profile**，两端要分别安装（Desktop 用应用内插件管理，Web 用 `plugin_manager` 或 `scripts/install.mjs`）。本轮工作没有改任何 profile，安装前请先用 `node scripts/install.mjs --check` 看当前状态。
+- 注意：DSH 的 **Web 与 Desktop 是两个独立 profile**，两端要分别安装（Desktop 用应用内插件管理，Web 用 `plugin_manager` 或 `scripts/install.mjs`）。本机两端都已用 `link:` 装过，但装没装请以 `node scripts/install.mjs --check` 的输出为准。
 - 详细步骤、`DSH_HOME`、目录移动后重建链接、排障见 [INSTALL.md](INSTALL.md)。
 
 ## 兼容性与验证状态
@@ -154,19 +155,19 @@ node scripts/install.mjs --uninstall  # 卸载
 | 项 | 值 |
 | --- | --- |
 | `engines.dsh` | `>=0.2.2-rc.1 <0.3.0`；本机逐条核对的是 DSH `0.2.2-rc.5` 源码（`skills.registerProvider`、`main` keyed slot、`sidebar.panellist`、`plugins.bundle.config`、`uiWorkspace.startSession`、`layout.selectPanel`、locale 的 `resolveText`/`active`）。rc.1 只按文档核对过等价性，没有实机运行 |
-| 本轮安装状态 | 本轮**已在 Desktop profile 用 `plugin_manager` 装过 `link:` 依赖**（Web profile 之前就装过）；插件本体、profile 登记与卸载方式见 [INSTALL.md](INSTALL.md)。装没装请以 `node scripts/install.mjs --check` 为准 |
+| 本轮安装状态 | Web 与 Desktop **两个 profile 都已用 `link:` 装过**（Desktop 走 `plugin_manager`）；插件本体、profile 登记与卸载方式见 [INSTALL.md](INSTALL.md)。装没装请以 `node scripts/install.mjs --check` 为准 |
 | Node | `>= 20`（插件运行时无第三方依赖） |
 | 平台 | **macOS**（Node v26 / ffmpeg 9）：脚本层、单测、真实 Web 宿主都跑过；**Windows 11**（Node v24）：上一轮的 `node --test`、`check-package` 与作品接口的真实 HTTP 冒烟都跑过（junction 逃逸、中文路径、`os.homedir()`），但宿主窗口内的界面渲染仍未在 Windows 上目视验证；本轮改动的测试只在 macOS 上跑过，计数以 macOS 为准 |
 
 已验证（可复现）：
 
 - `test/platform.test.mjs` 覆盖 macOS / Windows 的跨平台约定（CRLF 归一化、`.gitattributes`、家目录、无 shell 调用、junction），`test/package.test.mjs` 还会解包校验 `npm pack` 的产物没有漏文件。
-- `node --test` 347 项（346 通过 + 1 跳过，跳过项里含需要 `MCS_REQUIRE_UPSTREAM=1` 的真实上游比对）。其中 `test/hot.test.mjs`（20 项）覆盖 AIHOT Markdown 解析（两种信源写法、来龙去脉可缺、控制字符清洗（真 U+0000/U+007F）、MAX_ITEMS 截断且不挂错元信息、改版/空内容不编条目）、链接白名单（非 aihot 域名 / `http` / `javascript:` / 带用户名密码 / 超长）、请求头（压缩 + Agent UA）、失败归一（429 / 5xx / 网络 / 超时 / 格式变了 / 宿主没有 fetch）、出网边界（302 不跟随、最终主机校验、响应体阶段超时、content-length 与流式读取的 512 KiB 上限）、缓存（TTL、`force`、过期重取、并发合并、失败不入缓存、20 秒强制刷新冷却与无缓存时放行、未知来源不发请求）；`test/works.test.mjs`（25 项）覆盖默认位置、`~`/引号输入归一化、盘根/家目录与文件拒绝、配置落盘与重启后读回、扫描规则（网页 / 卡片 / 视频、标题、封面、排序、页数、上限与时间戳、点目录与散文件排除）、页面风格/配色的读取与非法值拒绝、存放位置拒绝家目录与家目录上级、删除（移进 `.trash`、重复时间戳不互相覆盖、非法 id / 不存在 / 普通目录 / 指向外部的链接都不动、`.trash` 被预置成符号链接时拒绝移出存放位置）、文件服务的越界与两层符号链接逃逸；`test/plugin.test.mjs`（30 项）覆盖技能正文注入存放位置、`apply` 把宿主准入接到路由、列作品建目录、改位置落盘、坏输入 4xx、跨站 403、错误方法 405、非 JSON 415、请求体超限 413、文件路由与越界 404、HEAD、`Range` 206、HTML/SVG 的 CSP、同源围栏、准入 401/403（含「删除接口被准入拦下时目录一动不动」）、热点路由（默认来源 / `force` 透传 / 方法 405 / 来源白名单 400 / 上游失败 502 且不吞码 / 与作品路由同一套跨站与准入围栏），以及「客户端前缀 == Host 前缀」的契约；`test/client.test.mjs`（130 项）覆盖作品页空状态 / 封面卡片网格 / 做同款（含品牌主题与读不出主题的回退）/ 继续编辑（紧挨做同款右边、指向原目录、要求覆盖原产物、带上 `--force` / `article.orig.md` / 沙箱拦下时停下的说明，含没有目录、品牌主题与「给了存放位置但没给目录」的回退）/ 作品动作落到工作区（复用包含它的工作区、没有就用存放位置登记、登记失败退回当前工作区、开会话失败时给提示）/ 删除确认与失败说明 / 没有封面时的实时缩略图、文件类型归类与文件条顺序、预览浮层（iframe sandbox、文件条切换、图片 / 视频 / PDF / 不支持类型与其他文件折叠、全屏时 Esc 的优先级、作品消失后自动关闭）、刷新失败保留列表、`Intl` 日期、存放位置保存 / 错误码 / 宿主无接口时的降级 / 输入框 aria 关联、系统目录选择（选中只填输入框并提示还要保存、取消不动、打开期间禁用保存/恢复默认且输入框只读、非能力类失败可重试、原生能力缺失时收起按钮并提示手输、桌面桥优先于 uiWorkspace）、文件管理器探测与打开、产物目录写进草稿、接口地址与错误翻译、左侧导航（当前页 aria-current、装饰 aria-hidden、数量徽章与读屏名、`aria-controls` 与视图 region 的对应、单入口不画分隔线、断点与 mcs-compact、视图常驻 hidden）、品牌只显示名称不露包名、面板切换，以及成片规格与音色（平台档位表与安全区字段齐全、音色 id 是 edge-tts 的 zh-CN 格式、换档换像素与说明行、自定义宽高的合法/非法提交、坏值与旧值回落默认、指令里写明像素与平台与安全区与 --expect-w/--expect-h、只含视频档位才问这两项、面板把上次选过的横屏+女声写进草稿、自定义尺寸对不上常见画幅时只报像素、英文侧比例用半角括号、做同款对视频作品要求沿用原成片画幅，以及「成片档位/音色目录与 references 文档同一套」的防漂移断言），另有热点页 15 项：导航顺序（开始 / 热点 / 作品 / 设置）、名次与链接 / 纯文本标题 / 信源数（信源名在 title 里）/ 最新进展 / 来龙去脉、读取中 / 空 / 错误与重试（错误态不能显示成「没有热点」）、刷新失败保留列表、错误码翻译（含不把 5xx 代理状态码甩给用户、浏览器超时归一成 timeout）、「做这条」草稿（点名技能 + 热点地址 + 外部资料隔离句 + 风格 + 存放位置 + 默认档位 + 非斜杠命令）、`loadHot` 的 base 解析与 `force=1`、面板切页才请求 / 做这条开会话 / 刷新绕缓存 / 缓存超过 5 分钟切回来自动重读 / 加载中切回不重复请求 / busy 时「做这条」禁用 / 请求带浏览器超时信号。`test/skill-docs.test.mjs`（4 项）覆盖 X / 微博原帖截图的硬触发契约：素材口径要显式同意、选了抓取要补跑 `--images`、抓不到就停、截图只作证据（账号 / 原帖 URL / 截取时间），以及 `setup.md` 的 ego lite 修复路径；`test/cli.test.mjs` 新增 3 项覆盖 `preflight` 的素材链路（默认不查、`--images` 缺 ego-browser 时报缺并给修复路径、只在 `~/.local/bin` 找到 CLI 时提醒不在 PATH）。`node --check index.js client.js works.js hot.js`；`node scripts/check-package.cjs .` 全绿（含「`files[]` 覆盖 `index.js` 的本地 import」）。
+- `node --test` 367 项（366 通过 + 1 跳过，跳过项里含需要 `MCS_REQUIRE_UPSTREAM=1` 的真实上游比对）。其中 `test/hot.test.mjs`（20 项）覆盖 AIHOT Markdown 解析（两种信源写法、来龙去脉可缺、控制字符清洗（真 U+0000/U+007F）、MAX_ITEMS 截断且不挂错元信息、改版/空内容不编条目）、链接白名单（非 aihot 域名 / `http` / `javascript:` / 带用户名密码 / 超长）、请求头（压缩 + Agent UA）、失败归一（429 / 5xx / 网络 / 超时 / 格式变了 / 宿主没有 fetch）、出网边界（302 不跟随、最终主机校验、响应体阶段超时、content-length 与流式读取的 512 KiB 上限）、缓存（TTL、`force`、过期重取、并发合并、失败不入缓存、20 秒强制刷新冷却与无缓存时放行、未知来源不发请求）；`test/works.test.mjs`（29 项）覆盖默认位置、`~`/引号输入归一化、盘根/家目录与文件拒绝、配置落盘与重启后读回、扫描规则（网页 / 卡片 / 视频、标题、封面、排序、页数、上限与时间戳、点目录与散文件排除）、页面风格/配色的读取与非法值拒绝、存放位置拒绝家目录与家目录上级、存放位置按**真实路径**校验（链到家目录 / 盘根也拒绝）、配置被手改成家目录时回退默认、只有 markdown/json 的目录不算作品、删除（移进 `.trash`、重复时间戳不互相覆盖、非法 id / 不存在 / 普通目录 / 只有图片视频的目录 / 指向外部的链接都不动、`.trash` 被预置成符号链接时拒绝移出存放位置）、文件服务的越界与两层符号链接逃逸；`test/plugin.test.mjs`（34 项）覆盖技能正文注入存放位置、`apply` 把宿主准入接到路由、列作品建目录、改位置落盘、坏输入 4xx、跨站 403、错误方法 405、非 JSON 415、请求体超限 413、文件路由与越界 404、HEAD、`Range` 206、HTML/SVG 的 CSP、同源围栏、准入 401/403（含「删除接口被准入拦下时目录一动不动」）、热点路由（默认来源 / `force` 透传 / 方法 405 / 来源白名单 400 / 上游失败 502 且不吞码 / 与作品路由同一套跨站与准入围栏），以及「客户端前缀 == Host 前缀」的契约；`test/client.test.mjs`（133 项）覆盖作品页空状态 / 封面卡片网格 / 做同款（含品牌主题与读不出主题的回退）/ 继续编辑（紧挨做同款右边、指向原目录、要求覆盖原产物、带上 `--force` / `article.orig.md` / 沙箱拦下时停下的说明，含没有目录、品牌主题与「给了存放位置但没给目录」的回退）/ 作品动作落到工作区（复用包含它的工作区、没有就用存放位置登记、登记失败退回当前工作区、开会话失败时给提示）/ 删除确认与失败说明 / 没有封面时的实时缩略图、文件类型归类与文件条顺序、预览浮层（iframe sandbox、文件条切换、图片 / 视频 / PDF / 不支持类型与其他文件折叠、全屏时 Esc 的优先级、作品消失后自动关闭）、刷新失败保留列表、`Intl` 日期、存放位置保存 / 错误码 / 宿主无接口时的降级 / 输入框 aria 关联、系统目录选择（选中只填输入框并提示还要保存、取消不动、打开期间禁用保存/恢复默认且输入框只读、非能力类失败可重试、原生能力缺失时收起按钮并提示手输、桌面桥优先于 uiWorkspace）、文件管理器探测与打开、产物目录写进草稿、接口地址与错误翻译、左侧导航（当前页 aria-current、装饰 aria-hidden、数量徽章与读屏名、`aria-controls` 与视图 region 的对应、单入口不画分隔线、断点与 mcs-compact、视图常驻 hidden）、品牌只显示名称不露包名、面板切换，以及成片规格与音色（平台档位表与安全区字段齐全、音色 id 是 edge-tts 的 zh-CN 格式、换档换像素与说明行、自定义宽高的合法/非法提交、坏值与旧值回落默认、指令里写明像素与平台与安全区与 --expect-w/--expect-h、只含视频档位才问这两项、面板把上次选过的横屏+女声写进草稿、自定义尺寸对不上常见画幅时只报像素、英文侧比例用半角括号、做同款对视频作品要求沿用原成片画幅，以及「成片档位/音色目录与 references 文档同一套」的防漂移断言），另有热点页 15 项：导航顺序（开始 / 热点 / 作品 / 设置）、名次与链接 / 纯文本标题 / 信源数（信源名在 title 里）/ 最新进展 / 来龙去脉、读取中 / 空 / 错误与重试（错误态不能显示成「没有热点」）、刷新失败保留列表、错误码翻译（含不把 5xx 代理状态码甩给用户、浏览器超时归一成 timeout）、「做这条」草稿（点名技能 + 热点地址 + 外部资料隔离句 + 风格 + 存放位置 + 默认档位 + 非斜杠命令）、`loadHot` 的 base 解析与 `force=1`、面板切页才请求 / 做这条开会话 / 刷新绕缓存 / 缓存超过 5 分钟切回来自动重读 / 加载中切回不重复请求 / busy 时「做这条」禁用 / 请求带浏览器超时信号。`test/skill-docs.test.mjs`（4 项）覆盖 X / 微博原帖截图的硬触发契约：素材口径要显式同意、选了抓取要补跑 `--images`、抓不到就停、截图只作证据（账号 / 原帖 URL / 截取时间），以及 `setup.md` 的 ego lite 修复路径；`test/cli.test.mjs` 新增 3 项覆盖 `preflight` 的素材链路（默认不查、`--images` 缺 ego-browser 时报缺并给修复路径、只在 `~/.local/bin` 找到 CLI 时提醒不在 PATH）。`node --check index.js client.js works.js hot.js`；`node scripts/check-package.cjs .` 全绿（含「`files[]` 覆盖 `index.js` 的本地 import」）。
 - 作品接口用**真实 HTTP** 冒烟过：以同一份 `createWorksRouter` 起一个临时 `node:http` 服务，`GET /multichannel-story/api/works` 返回默认位置并在磁盘上建好目录，`POST /api/root` 改位置后重读仍是新值，`GET /works/<目录>/<文件>` 拿到正确 content-type 与 `Content-Security-Policy: sandbox …`，`Range: bytes=2-5` 回 206（`content-range`、4 字节 body），`../` 越界返回 404，带跨站 `Origin` 的 POST 返回 403，注入一个返回 401 的准入函数时整条路由（含文件）都被拦下，20 KiB 的请求体回 413 而不是断连。
 - 热点接口用**真实 HTTP + 真实 AIHOT** 冒烟过：以同一份 `createWorksRouter` 起临时 `node:http` 服务，`GET /multichannel-story/api/hot` 返回 10 条（名次 / 标题 / 信源数 / 最新进展 / 来龙去脉），第二次同 URL 命中进程内缓存，`?force=1` 首次仍会重取、20 秒内再次强刷回缓存（`throttled: true`），`?source=weibo` 回 400，跨站 `Origin` 回 403；直接用 `fetchAihotHot` 对一个 302 到 `127.0.0.1` 的假上游请求会以 `http-302` 拒绝，发完响应头再卡住 body 的假上游会在超时后回 `timeout`；README 的 `docs/hot-topics.png` 就是这次真实数据在独立 `dsh web` 实例里的截图。
 - 客户端槽位/服务契约按 rc.5 源码逐条核对；macOS 窗口 chrome 安全区有静态回归断言（补顶部、且**不**按 leading clearance 缩进导航列）与空闲状态圆点断言；写入草稿的指令有"不能是斜杠命令"的回归断言。
-- `sync-assets`：同目录/大小写/符号链接重叠保护，`--manifest-only` 重算清单（10 项测试）。
-- `mcs`：`--out` 的项目内/符号链接/已存在保护、导出 argv（不打印可粘贴的 shell 命令）、`--cap-fig` 名称注入、`cards` 比例标注与校验器缺失、`brand` 缺参数、`verify` 的帧率容差/响度分析失败/语句落点、`check` 的 CLI 多级发现（30 项测试）。
+- `sync-assets`：同目录/大小写/符号链接重叠保护，`--manifest-only` 重算清单（11 项测试）。
+- `mcs`：`--out` 的项目内/符号链接/已存在保护、导出 argv（不打印可粘贴的 shell 命令）、`--cap-fig` 名称注入、`cards` 比例标注与校验器缺失、`brand` 缺参数、`verify` 的帧率容差/响度分析失败/语句落点、`check` 的 CLI 多级发现（34 项测试）。
 - `tts.py`（11 项）/ `scaffold-video.py`（20 项）：离线桩测 31 项（id 路径穿越与重复、`total_duration` 必填、`--out` 覆盖保护、单句重试、HTML 转义、场景校验、旁白损坏/路径越界硬失败）；骨架另外覆盖画幅安全区：1920×1080 的推导值（top 65 / bottom 1015）、边距按宽度换算（128px）、显式 `safe` 覆盖、非法 `safe`（top ≥ bottom / 负数 / 超 height / 非数值 / 非对象）在写文件前失败、3:4 竖版走「按竖屏推导」（top 72 / bottom 1325，kicker 94、标题 187）、奇数宽高直接失败（H.264 要求偶数），以及 1080×1920 的输出逐字节不变（72px / 190px / 250px 回归）。
 - 技能自检 `mcs preflight --page --cards` 在本机全绿；`mcs preflight --video` 只剩 edge-tts 缺失（本机确实没装），`mcs check` 能从 onboarding 清单定位到 `~/openmotion/node_modules/hyperframes/bin/hyperframes.mjs`；`mcs verify` 对真实 ffmpeg 生成的 3 秒竖屏样例做过通过与失败两侧的端到端判定（含 `--expect-cues`）；`mcs page` / `mcs cards` 用真实 `dsh-guizang-design` 跑过最小样例（页脚清理、seed 退出码 3、渲染+校验 0 fail）。
 
@@ -211,7 +212,7 @@ node scripts/install.mjs --uninstall  # 卸载
 | 改系统提示词 / 注入上下文 | 没有改系统提示词；只在本插件那个技能被加载时，往它的正文末尾追加三行「存放位置（插件配置）」 |
 | 监听事件（`agent/*`、`tools/*`） | 没有 |
 | 客户端 UI | 一个侧栏入口 + 一个主面板（左侧导航：开始 / 热点 / 作品 / 设置 + 右侧内容）+ 插件详情页的一张配置卡片；用主题 token，随插件卸载自动注销 |
-| 写工作区或 profile 文件 | 不写工作区，也不写 profile。会写 `$DSH_HOME/multichannel-story/config.json`（只有存放位置一个字段），并在你确认的位置建存放目录；作品文件只读，唯一的写操作是「删除」把作品目录改名移进同一存放位置下的 `.trash/`（可找回） |
+| 写工作区或 profile 文件 | 不写工作区，也不写 profile。会写 `$DSH_HOME/multichannel-story/config.json`（只有存放位置一个字段，权限 `0600`，先写临时文件 + fsync 再 rename），并在你确认的位置建存放目录；作品文件只读，唯一的写操作是「删除」把作品目录改名移进同一存放位置下的 `.trash/`（可找回） |
 | 新增 HTTP 路由 | 一条 `/multichannel-story` 前缀路由（作品列表 / 改存放位置 / 作品文件只读 / 删除 = 移进 `.trash`）。先过宿主 `connection` 的准入（Host/Origin + 浏览器认证），再过插件自己的同源围栏（带 `Origin` 的请求必须与请求的 `Host` 一致，否则 403） |
 | 出网请求 | 只有一条：Host 半区代取 AIHOT 的热点（`https://aihot.news/api/v1/agent/hot`，匿名只读 GET），只在打开「热点」页 / 点「刷新」时发，进程内缓存 5 分钟；失败只回一个可重试的错误，不重试、不换源、不上报任何用户数据。客户端从不直连 AIHOT，也没有可配的任意地址 |
 
@@ -230,12 +231,11 @@ Host 半区的行为是：注册一个只读 skill provider（`list()` 返回缓
 
 ```bash
 node scripts/sync-themes.mjs            # 写入（npm run sync-themes）
-node scripts/sync-themes.mjs --check    # 只比对：有漂移、或某主题在上游缺 [data-theme] 块，都以 1 退出（npm run check-themes）
+node scripts/sync-themes.mjs --check --require-source   # 只比对：有漂移、某主题在上游缺 [data-theme] 块、或没装上游，都以 1 退出（npm run check-themes 就是这一条）
 node scripts/sync-themes.mjs --source <dsh-guizang-design 目录>   # 手动指定上游（也可用 GZ_ROOT）
 ```
 
-`--check` 在**没装**上游时不算漂移：打印跳过原因并以 0 退出，方便挂在没有该插件的 CI 上。
-要把「没装」也当失败，加 `--require-source`。
+`--check` 单独用时，没装上游不算漂移（打印跳过原因、以 0 退出）；但 `npm run check-themes` 固定带 `--require-source`，**没装上游直接失败**——发版前这道门禁不会因为「本机恰好没装上游」而假绿。
 
 除了比对元数据，`--check` 还会逐个核对每个主题 id 在上游的 `gz-<风格>.css` 与卡片 seed 里
 **确实有 `[data-theme]` 块**（文件不存在则跳过）：只有 `themes.json` 列了、CSS 没生成的状态会让
@@ -368,13 +368,13 @@ Windows（DSH Desktop）上直接 `node <base>/scripts/mcs.mjs preflight --page 
 
 ```bash
 node scripts/sync-themes.mjs               # 从已安装的 dsh-guizang-design 同步主题表（client.js + 两份文档）
-node scripts/sync-themes.mjs --check       # 上游换了主题而没同步时以 1 退出（没装上游则提示后跳过；要强制失败加 --require-source）
+node scripts/sync-themes.mjs --check --require-source  # 上游换了主题 / 缺主题块 / 没装上游，都以非 0 退出（npm run check-themes 同此）
 node scripts/sync-assets.mjs               # 从 ../multichannel-story（与本插件目录同级）同步副本 + 重建 MANIFEST.json
 node scripts/sync-assets.mjs <源目录>       # 或指到别的 skill 目录（也可用 MCS_SKILL_SRC）
 node scripts/sync-assets.mjs --manifest-only  # 上游源不在本机时：只按现有副本重算 MANIFEST.json
 node --test                                # 单元测试：provider、客户端、安装脚本、同步、主题同步、CLI、Python、跨平台约定
 node --check index.js && node --check client.js
-node scripts/check-package.cjs .           # 交付前静态检查（清单/图标/详情/副本哈希/个人路径/files 存在性）
+node scripts/check-package.cjs .           # 交付前静态检查（清单/图标/详情/副本哈希/个人路径/files 覆盖与存在性/cordis.patch 挂载）
 ```
 
 同步是"先校验源、复制到临时目录、再整体替换"：源不完整或源/目标重叠时会直接失败，现有副本保持不变。大小写不看平台猜——脚本会探测目标文件系统是否折叠大小写，再用 `dev+ino` 兜底，避免把「副本自己」当源删掉。
@@ -394,7 +394,7 @@ node scripts/install.mjs --uninstall
 
 - 技能正文以配置的方式交给模型，插件本身不执行任何渲染：卡片/视频的实际依赖与失败模式见 `references/setup.md`。
 - 插件不写日志文件、不缓存工作区状态（只在宿主缺少 skill provider API 时输出一条警告）；产物由技能脚本写进项目目录。插件自己只写两样东西：`$DSH_HOME/multichannel-story/config.json`（存放位置），以及「删除」时把作品目录 rename 进 `<存放位置>/.trash/`。
-- **「删除」不销毁文件**：`.trash/` 会一直留着（插件不自动清理），确认不要了请自己在文件管理器里清空；这也意味着删除操作对磁盘空间没有立刻回收。「删除」只接受会出现在作品页的目录（普通目录一律 404），存放位置里的 `.trash` 若是符号链接也会拒绝，避免把作品移出存放位置。
+- **「删除」不销毁文件**：`.trash/` 会一直留着（插件不自动清理），确认不要了请自己在文件管理器里清空；这也意味着删除操作对磁盘空间没有立刻回收。「删除」的判据比「会出现在作品页」更严：目录里必须有技能写过的痕迹（`article.md` / 入口 HTML / `cards/output` 图片三者之一），只有图片或视频的普通文件夹一律 404——存放位置完全可以被指到一个已有文件夹（`~/Desktop` 也符合形状校验），不能让那里的真实目录被一次点击 rename 走。存放位置里的 `.trash` 若是符号链接也会拒绝，避免把作品移出存放位置。
 - **实时缩略图有成本**：没有封面图的网页作品，滚入视野时各加载一个 1440×1080 的整页 iframe（和「歸藏设计」作品库同一套做法）。作品很多时内存占用会随之上涨，这是「不生成缩略图文件」换来的代价；介意的话可以给作品补一张封面图。
 - 作品页依赖宿主提供 `webServer`。headless / 纯 CLI 宿主没有这条路由，作品页会显示「这个宿主没提供作品接口」，技能与开始页照常可用。
 - 热点页同样依赖宿主提供 `webServer`：headless / 纯 CLI 宿主会显示「这个宿主没提供热点接口」，其它页照常可用。AIHOT 不可达（断网、限流、改版）时只显示错误与「重试」；**热点内容来自 AIHOT 的编辑与第三方信源，插件只做只读展示，没有核实事实**——引用数字或原话前请回 AIHOT / 原文核对。

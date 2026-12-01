@@ -33,8 +33,10 @@ node scripts/install.mjs --dry-run    # 只打印计划
 
 - 在 `$DSH_HOME/profiles/<name>/node_modules` 建目录链接（Windows 用 junction，macOS/Linux 用 symlink），并在 profile `package.json` 里登记 `dependencies` 的 `link:` 依赖与 `dsh.profile.bundles`。
 - 只处理链接：已存在的是**真实目录**（复制式安装）时拒绝删除或替换，并说明手动处理方式；不会为了装上链接而删用户文件。
-- 修改 profile `package.json` 前先备份为 `package.json.bak-multichannel-story-<时间戳>`；写入后读回校验，校验失败会报错而不是假装成功。
+- 修改 profile `package.json` 前先备份为 `package.json.bak-multichannel-story-<时间戳>`；**写前会重新读盘比对**（本次运行期间被别的程序改过就以冲突退出，不覆盖别人的 bundle 条目），**写坏或读回校验失败时自动从备份还原**，并撤销本次新建的链接（不会留下「有链接无登记」的半套状态）。
 - 插件目录被移动过时，用 `--force` 重建失效链接（`--force` 不会删除真实目录）。
+
+**Desktop 用户请先完全退出应用（⌘Q）再运行脚本**：profile 由 Electron 独占管理，应用运行中的写入可能在退出时被回写覆盖（安装器会以冲突报错并回滚，但最好别触发）。
 
 **安装或升级后请完全退出并重新打开 DSH。** Desktop 只刷新页面不会重建 bundle；Web 端通常刷新即可，但重启更稳。
 
@@ -45,8 +47,8 @@ node scripts/install.mjs --dry-run    # 只打印计划
 ```sh
 cd <本插件目录>
 node scripts/install.mjs --check      # 先看当前状态
-node scripts/install.mjs              # web + desktop
-# Desktop 装完请完全退出（⌘Q）再重新打开
+node scripts/install.mjs              # web + desktop（Desktop 先完全退出应用再跑）
+# Desktop 装完再重新打开
 ```
 
 **Windows（PowerShell 或 cmd）**
@@ -55,7 +57,7 @@ node scripts/install.mjs              # web + desktop
 cd <本插件目录>
 node scripts\install.mjs --check
 node scripts\install.mjs             # 建的是 junction（通常不需要管理员权限；遇到 EPERM 改用应用内插件管理器）
-# Desktop 装完请完全退出（托盘/任务管理器确认进程结束）再重新打开
+# Desktop 先完全退出（托盘/任务管理器确认进程结束）再跑；装完再重新打开
 ```
 
 - `DSH_HOME` 不是默认的 `%USERPROFILE%\.dsh` 时，先 `setx DSH_HOME "%USERPROFILE%\dsh"`（PowerShell 用 `$env:DSH_HOME="$env:USERPROFILE\dsh"`），再执行安装。
@@ -77,7 +79,7 @@ Windows 上额外看这几项（本轮没有 Windows 真机，这部分是给你
 | 检查 | 期望 |
 | --- | --- |
 | `dir "%USERPROFILE%\.dsh\profiles\desktop\node_modules"` | `dsh-multichannel-story` 是 `<JUNCTION>`，不是真实目录 |
-| `node --test` | 全部通过；1 项「真实上游比对」按设计跳过（需要 `MCS_REQUIRE_UPSTREAM=1`） |
+| `node --test` | 全部通过；1 项「真实上游比对」按设计跳过（需要 `MCS_REQUIRE_UPSTREAM=1`）。缺 Python 的机器上 `tts` / `scaffold` 两组会整组跳过（共约 31 项从未跑过）——这不是失败，但别把它当成「Python 链路已验证」 |
 | `node assets/multichannel-story/scripts/mcs.mjs preflight --page --cards` | 缺哪个依赖就照输出的安装命令补（winget / pip） |
 | 工作台「风格与配色」 | 色卡能点、方向键能换档、窄面板自动换行 |
 | 工作台左侧导航 | 品牌下方是分组「创作」（开始 / 热点 / 作品），设置固定在列底部，当前页是实心墨色行；把面板拉窄到 880px 以下会收成顶部一行（断点理由见插件 README） |
@@ -121,7 +123,7 @@ node scripts/install.mjs --uninstall
 # plugin_manager(action="remove_bundle", target="dsh-multichannel-story")
 ```
 
-卸载后技能立即从目录消失；profile `package.json` 的备份文件可以手动删除（它们只在排障时有用）。
+卸载后技能立即从目录消失；profile `package.json` 的备份文件可以手动删除（它们只在排障时有用）。卸载写盘失败时会还原登记并保留链接，不会留下「登记没了、链接还在」的孤儿。
 
 ## 5. 换机 / 迁移
 
@@ -142,7 +144,7 @@ node scripts/install.mjs --uninstall
 | 技能自检报缺依赖 | 按 `assets/multichannel-story/references/setup.md` 安装；缺依赖时技能会停下说明，不会降级交付 |
 | Windows：`bash` 报找不到文件 / 路径全乱 | 那是 WSL，不是同一个文件系统。技能脚本统一用 `node <插件目录>/assets/multichannel-story/scripts/mcs.mjs …`，不要用 `*.sh` |
 | Windows：看不出链接是不是 junction | 用 `dir /AL`，或在 PowerShell 里 `Get-Item <路径>` 看 `LinkType`；脚本装出来的是 `<JUNCTION>` |
-| Windows：`node --test` 有 1 项 skipped | 是「真实上游比对」，需要 `MCS_REQUIRE_UPSTREAM=1` 才跑；不是失败 |
+| Windows：`node --test` 会有多项 skipped | 「真实上游比对」（需 `MCS_REQUIRE_UPSTREAM=1`）、符号链接相关用例（`cli` / `video-fonts` / `works` 里建链接失败时）、POSIX 可执行桩，以及缺 Python 时的 `tts` / `scaffold` 整组；都是按平台/依赖跳过，不是失败 |
 | Windows：MANIFEST 校验失败但没改过文件 | 现在纯 CRLF/LF 差异已被哈希归一化，不会因此失败。还失败说明内容真的变了，或改的是图片等二进制（按原始字节校验）；确认后重跑 `node scripts/sync-assets.mjs --manifest-only`，或从源目录重新同步 |
 
 ## 7. 手动安装（无 Node 时）

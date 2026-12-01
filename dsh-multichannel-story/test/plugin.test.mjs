@@ -815,3 +815,109 @@ test('serveFile：content-length 按打开时的真实大小，不吃旧快照',
   assert.equal(res.headers['content-length'], '10')
   assert.equal(res.text(), '0123456789')
 })
+
+// ---------------------------------------------------------------- 音色试听路由
+
+/** 假音色服务：能力与样本都受用例控制，不碰 python。 */
+function fakeVoice(options = {}) {
+  const calls = []
+  return {
+    calls,
+    capability: async () => options.capability ?? { available: true },
+    sample: async (id) => {
+      calls.push(id)
+      if (typeof options.sample === 'function') return options.sample(id)
+      return { file: options.file, bytes: options.bytes ?? 0 }
+    },
+  }
+}
+
+test('音色试听：能力探测与样本下发（一次生成、按音频返回）', async (t) => {
+  const { store, root } = routerFixture(t)
+  const sampleFile = join(root, 'voice.mp3')
+  put(sampleFile, Buffer.from([1, 2, 3, 4, 5, 6]))
+  const voice = fakeVoice({ file: sampleFile, bytes: 6 })
+  const router = createWorksRouter({ store, voice })
+
+  const capability = fakeRes()
+  await router(fakeReq({ url: `${WORKS_BASE}/api/voice/capability`, headers: { host: '127.0.0.1:1' } }), capability)
+  assert.equal(capability.status, 200)
+  assert.deepEqual(capability.json(), { available: true })
+
+  const unavailable = createWorksRouter({ store, voice: fakeVoice({ capability: { available: false, reason: 'no-edge-tts' } }) })
+  const res = fakeRes()
+  await unavailable(fakeReq({ url: `${WORKS_BASE}/api/voice/capability`, headers: { host: '127.0.0.1:1' } }), res)
+  assert.deepEqual(res.json(), { available: false, reason: 'no-edge-tts' }, '缺依赖要如实报原因')
+
+  const audio = fakeRes()
+  const done = finished(audio)
+  await router(fakeReq({
+    url: `${WORKS_BASE}/api/voice/sample?voice=zh-CN-YunjianNeural`,
+    headers: { host: '127.0.0.1:1' },
+  }), audio)
+  await done
+  assert.equal(audio.status, 200)
+  assert.equal(audio.headers['content-type'], 'audio/mpeg')
+  assert.equal(audio.headers['content-length'], '6')
+  assert.equal(audio.text(), '\u0001\u0002\u0003\u0004\u0005\u0006')
+  assert.deepEqual(voice.calls, ['zh-CN-YunjianNeural'], '只请求了被点的那一个音色')
+
+  // HEAD 只回头部：<audio> 预检与浏览器缓存都用得上。
+  const head = fakeRes()
+  await router(fakeReq({ method: 'HEAD', url: `${WORKS_BASE}/api/voice/sample?voice=zh-CN-YunjianNeural`, headers: { host: '127.0.0.1:1' } }), head)
+  assert.equal(head.status, 200)
+  assert.equal(head.headers['content-length'], '6')
+  assert.equal(head.text(), '')
+})
+
+test('音色试听：非法音色 400、缺依赖 503、上游失败 502，方法不对 405', async (t) => {
+  const { store, root } = routerFixture(t)
+  const sampleFile = join(root, 'voice.mp3')
+  put(sampleFile, Buffer.from([1, 2, 3]))
+  const bad = (code) => fakeVoice({ sample: () => { throw Object.assign(new Error(code), { code }) } })
+
+  const cases = [
+    ['bad-voice', 400, 'bad-voice'],
+    ['no-python', 503, 'no-python'],
+    ['no-edge-tts', 503, 'no-edge-tts'],
+    ['tts-failed', 502, 'tts-failed'],
+    ['timeout', 502, 'tts-failed'],
+    ['cache-failed', 502, 'cache-failed'],
+  ]
+  for (const [code, status, expected] of cases) {
+    const router = createWorksRouter({ store, voice: bad(code) })
+    const res = fakeRes()
+    await router(fakeReq({ url: `${WORKS_BASE}/api/voice/sample?voice=zh-CN-YunjianNeural`, headers: { host: '127.0.0.1:1' } }), res)
+    assert.equal(res.status, status, `${code} 应回 ${status}`)
+    assert.equal(res.json().error, expected)
+  }
+
+  const router = createWorksRouter({ store, voice: fakeVoice({ file: sampleFile, bytes: 3 }) })
+  const wrongMethod = fakeRes()
+  await router(fakeReq({ method: 'POST', url: `${WORKS_BASE}/api/voice/sample?voice=x`, headers: { host: '127.0.0.1:1' } }), wrongMethod)
+  assert.equal(wrongMethod.status, 405)
+  const wrongCapability = fakeRes()
+  await router(fakeReq({ method: 'POST', url: `${WORKS_BASE}/api/voice/capability`, headers: { host: '127.0.0.1:1' } }), wrongCapability)
+  assert.equal(wrongCapability.status, 405)
+})
+
+test('音色试听：和作品路由同一套围栏（跨站与未登录都拒绝，且不会去生成音频）', async (t) => {
+  const { store, root } = routerFixture(t)
+  const sampleFile = join(root, 'voice.mp3')
+  put(sampleFile, Buffer.from([1]))
+  const voice = fakeVoice({ file: sampleFile, bytes: 1 })
+  const router = createWorksRouter({ store, voice })
+
+  const crossSite = fakeRes()
+  await router(fakeReq({
+    url: `${WORKS_BASE}/api/voice/sample?voice=zh-CN-YunjianNeural`,
+    headers: { host: '127.0.0.1:1', origin: 'http://evil.example' },
+  }), crossSite)
+  assert.equal(crossSite.status, 403)
+  assert.deepEqual(voice.calls, [], '被围栏拦下时不能触发生成')
+
+  const gated = createWorksRouter({ store, voice, requestRejection: () => 401 })
+  const unauthorized = fakeRes()
+  await gated(fakeReq({ url: `${WORKS_BASE}/api/voice/capability`, headers: { host: '127.0.0.1:1' } }), unauthorized)
+  assert.equal(unauthorized.status, 401)
+})

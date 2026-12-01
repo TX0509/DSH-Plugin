@@ -17,6 +17,7 @@
     "client.js",
     "works.js",
     "hot.js",
+    "voice.js",
     "cordis.patch.yml",
     "locale/*.json",
     "icon.svg",

@@ -44,6 +44,7 @@ import { extname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { DEFAULT_HOT_SOURCE, HOT_SOURCES, createHotService } from './hot.js'
+import { createVoiceService } from './voice.js'
 import { createWorksStore, resolveWorkFile, scanWorks, trashWork } from './works.js'
 
 /** Plugin identity for cordis rows / diagnostics. */
@@ -404,7 +405,7 @@ export function parseRange(header, size) {
  *   `hot` 是热点服务（见 hot.js），测试可以换成不发网络请求的假实现。
  * @returns {(req: object, res: object) => Promise<void>}
  */
-export function createWorksRouter({ store, requestRejection, hot = createHotService() }) {
+export function createWorksRouter({ store, requestRejection, hot = createHotService(), voice = createVoiceService() }) {
   const route = async (req, res) => {
     // 宿主自己的 Host/Origin 围栏 + 浏览器认证。这一步同时挡住 DNS rebinding
     // （那种场景下 Origin 与 Host 会一起变成攻击者的域名，只比这两者没用）。
@@ -445,6 +446,33 @@ export function createWorksRouter({ store, requestRejection, hot = createHotServ
         // 不在 Host 侧重试或改请求别的地址——热点只是工作台的一个入口。
         const code = typeof error?.code === 'string' ? error.code : 'upstream'
         return sendJson(res, 502, { error: code, source: requested })
+      }
+    }
+
+    // 音色试听：本机能不能生成（界面据此提示，而不是画一个死按钮）。
+    if (rest === '/api/voice/capability') {
+      if (req.method !== 'GET') return sendJson(res, 405, { error: 'method' })
+      try {
+        return sendJson(res, 200, await voice.capability())
+      } catch {
+        // 探测本身出错也按「不可用」处理：试听只是锦上添花，不该变成 500。
+        return sendJson(res, 200, { available: false, reason: 'unknown' })
+      }
+    }
+
+    // 试听样本：按需生成一次、之后读磁盘缓存。voice id 必须是白名单里的（见 voice.js）。
+    if (rest === '/api/voice/sample') {
+      if (req.method !== 'GET' && req.method !== 'HEAD') return sendJson(res, 405, { error: 'method' })
+      const id = url.searchParams.get('voice') ?? ''
+      try {
+        const sample = await voice.sample(id)
+        return serveFile(req, res, sample.file, sample.bytes)
+      } catch (error) {
+        const code = typeof error?.code === 'string' ? error.code : 'tts-failed'
+        if (code === 'bad-voice') return sendJson(res, 400, { error: code })
+        // 依赖缺失是可解释的状态（前端会提示去装 edge-tts），与「上游失败」分开。
+        if (code === 'no-python' || code === 'no-edge-tts') return sendJson(res, 503, { error: code })
+        return sendJson(res, 502, { error: code === 'cache-failed' ? code : 'tts-failed' })
       }
     }
 

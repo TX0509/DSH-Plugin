@@ -1,0 +1,83 @@
+/**
+ * 真实 HTTP 冒烟：起一个临时 node:http 服务，挂上插件的作品路由（真 python + 真 edge-tts
+ * 由 DSH_PYTHON 指向的临时 venv 提供），验证：
+ *   1. /api/voice/capability 能报出「可用」；
+ *   2. /api/voice/sample 真生成一段 mp3、回 audio/mpeg 与正确长度；
+ *   3. 第二次请求命中磁盘缓存、明显更快；
+ *   4. Range 请求回 206（试听可以拖）；
+ *   5. 跨站 Origin 被围栏拦下。
+ * 只在本地跑，不写真实 profile；缓存目录与 DSH_HOME 都在临时目录里。
+ */
+import { createServer } from 'node:http'
+import { mkdtempSync, statSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+import { createWorksRouter } from '../index.js'
+import { createWorksStore } from '../works.js'
+import { createVoiceService } from '../voice.js'
+
+const root = mkdtempSync(join(tmpdir(), 'mcs-e2e-home-'))
+const dshHome = mkdtempSync(join(tmpdir(), 'mcs-e2e-dsh-'))
+const cacheDir = join(dshHome, 'multichannel-story', 'voice-samples')
+const store = createWorksStore({ dshHome, home: root })
+const voice = createVoiceService({ cacheDir })
+const router = createWorksRouter({ store, voice })
+
+const server = createServer((req, res) => {
+  router(req, res).catch(() => {
+    res.destroy()
+  })
+})
+await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+const base = `http://127.0.0.1:${server.address().port}/multichannel-story`
+const origin = { origin: base.slice(0, base.indexOf('/multichannel-story')) }
+
+let failures = 0
+const check = (name, ok, detail = '') => {
+  console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}${detail === '' ? '' : ` — ${detail}`}`)
+  if (!ok) failures += 1
+}
+
+const capability = await fetch(`${base}/api/voice/capability`, { headers: origin })
+const capabilityBody = await capability.json()
+check('capability 200', capability.status === 200, JSON.stringify(capabilityBody))
+check('capability 报告可用', capabilityBody.available === true, JSON.stringify(capabilityBody))
+
+const started = Date.now()
+const first = await fetch(`${base}/api/voice/sample?voice=zh-CN-YunjianNeural`, { headers: origin })
+const firstBytes = Buffer.from(await first.arrayBuffer())
+const firstMs = Date.now() - started
+check('样本 200', first.status === 200)
+check('content-type 是 audio/mpeg', first.headers.get('content-type') === 'audio/mpeg', String(first.headers.get('content-type')))
+check('样本大于 20KB（真音频）', firstBytes.length > 20_000, `${firstBytes.length} bytes`)
+check('MP3 帧头', firstBytes[0] === 0xff && (firstBytes[1] & 0xe0) === 0xe0, firstBytes.subarray(0, 2).toString('hex'))
+check('生成耗时记录了', firstMs > 0, `${firstMs} ms`)
+check('文件落在缓存目录', statSync(join(cacheDir, 'zh-CN-YunjianNeural.mp3')).size === firstBytes.length)
+
+const cachedStart = Date.now()
+const second = await fetch(`${base}/api/voice/sample?voice=zh-CN-YunjianNeural`, { headers: origin })
+const secondBytes = Buffer.from(await second.arrayBuffer())
+const cachedMs = Date.now() - cachedStart
+check('第二次内容一致', secondBytes.equals(firstBytes))
+check('第二次明显更快（命中磁盘缓存）', cachedMs < firstMs / 2, `${firstMs} ms → ${cachedMs} ms`)
+
+const ranged = await fetch(`${base}/api/voice/sample?voice=zh-CN-YunjianNeural`, {
+  headers: { ...origin, range: 'bytes=100-199' },
+})
+const rangedBytes = Buffer.from(await ranged.arrayBuffer())
+check('Range 回 206', ranged.status === 206, String(ranged.status))
+check('Range 长度 100', rangedBytes.length === 100, `${rangedBytes.length}`)
+check('content-range 头', ranged.headers.get('content-range') === `bytes 100-199/${firstBytes.length}`, String(ranged.headers.get('content-range')))
+
+const bad = await fetch(`${base}/api/voice/sample?voice=zh-CN-Evil`, { headers: origin })
+check('非法音色 400', bad.status === 400, String(bad.status))
+
+const crossSite = await fetch(`${base}/api/voice/sample?voice=zh-CN-YunjianNeural`, {
+  headers: { origin: 'http://evil.example' },
+})
+check('跨站 Origin 403', crossSite.status === 403, String(crossSite.status))
+
+server.close()
+console.log(failures === 0 ? '\n全部通过' : `\n${failures} 项失败`)
+process.exit(failures === 0 ? 0 : 1)

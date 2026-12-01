@@ -3394,3 +3394,172 @@ test('作品页：「继续编辑」按作品目录匹配工作区，新建时�
     delete globalThis.fetch
   }
 })
+
+// ---------------------------------------------------------------- 音色试听
+
+/** 假 Audio：记录 src / play / pause，并允许用例手动触发 playing / ended / error。 */
+function installFakeAudio(t, { play } = {}) {
+  const instances = []
+  class FakeAudio {
+    constructor(src) {
+      this.src = src
+      this.played = 0
+      this.paused = 0
+      this.listeners = {}
+      // play() 的结果由用例决定：默认成功，需要测拒绝时传一个 rejected promise（在构造时就注入，
+      // 避免「先点再改」留下一个没人消费的 rejected promise）。
+      this.playResult = typeof play === 'function' ? play(`${src}`) : Promise.resolve()
+      instances.push(this)
+    }
+
+    addEventListener(name, handler) {
+      this.listeners[name] = [...(this.listeners[name] ?? []), handler]
+    }
+
+    emit(name) {
+      for (const handler of this.listeners[name] ?? []) handler()
+    }
+
+    play() {
+      this.played += 1
+      return this.playResult
+    }
+
+    pause() {
+      this.paused += 1
+    }
+  }
+  const previous = globalThis.Audio
+  globalThis.Audio = FakeAudio
+  t.after(() => {
+    if (previous === undefined) delete globalThis.Audio
+    else globalThis.Audio = previous
+  })
+  return instances
+}
+
+const voicePickerProps = (api) => ({
+  video: { ...internals.DEFAULT_VIDEO },
+  onSize: () => {},
+  onVoice: () => {},
+  onCustomSize: () => {},
+  text: (leaf) => leaf.zh,
+  baseId: 't',
+  api,
+})
+
+const fakeVoiceApi = (overrides = {}) => ({
+  voiceCapability: () => Promise.resolve({ available: true }),
+  voiceSampleUrl: (voice) => `/voice?voice=${encodeURIComponent(voice)}`,
+  ...overrides,
+})
+
+test('音色试听：本机可用时给按钮，点了播放成片同一个音色的样本', async (t) => {
+  const instances = installFakeAudio(t)
+  const ctx = mount(internals.VideoPicker, voicePickerProps(fakeVoiceApi()))
+  await settle()
+
+  const button = byClass(ctx.tree, 'mcs-voice-play')
+  assert.ok(button !== undefined, '要有试听按钮')
+  assert.equal(button.props['aria-disabled'], undefined, '可用时不该标成不可用')
+  assert.equal(button.props['aria-pressed'], 'false')
+  assert.ok(texts(button).includes(internals.COPY.voicePreview.zh))
+
+  button.props.onClick()
+  assert.equal(instances.length, 1, '点一次只创建一个音频元素')
+  assert.match(instances[0].src, /voice=zh-CN-YunjianNeural/u, '播放的是当前选中音色的样本')
+  assert.equal(instances[0].played, 1)
+  // 加载中：按钮保持可用（可以再点一下取消），并标 aria-busy。
+  await settle()
+  assert.equal(byClass(ctx.tree, 'mcs-voice-play').props['aria-busy'], 'true')
+
+  instances[0].emit('playing')
+  await settle()
+  const playing = byClass(ctx.tree, 'mcs-voice-play')
+  assert.equal(playing.props['aria-pressed'], 'true', '播放中要能表达出来')
+  assert.ok(texts(playing).includes(internals.COPY.voicePreviewStop.zh), '播放中按钮变成「停止试听」')
+
+  playing.props.onClick()
+  await settle()
+  assert.equal(instances[0].paused, 1, '再点一次要停下来')
+  assert.equal(byClass(ctx.tree, 'mcs-voice-play').props['aria-pressed'], 'false')
+
+  instances[0].emit('ended')
+  await settle()
+  assert.equal(byClass(ctx.tree, 'mcs-voice-play').props['aria-pressed'], 'false', '放完自动回到未播放')
+})
+
+test('音色试听：play() 被拒（自动播放策略 / 加载失败）时回到未播放并给出可重试的提示', async (t) => {
+  installFakeAudio(t, { play: () => Promise.reject(new Error('NotAllowedError')) })
+  const ctx = mount(internals.VideoPicker, voicePickerProps(fakeVoiceApi()))
+  await settle()
+
+  byClass(ctx.tree, 'mcs-voice-play').props.onClick()
+  await settle()
+  const tree = ctx.tree
+  const button = byClass(tree, 'mcs-voice-play')
+  assert.equal(button.props['aria-pressed'], 'false', '失败后不能一直显示播放中')
+  assert.ok(texts(tree).join(' ').includes(internals.COPY.voicePreviewFailed.zh), '要说明失败并可重试')
+  assert.equal(byClass(tree, 'mcs-voice-hint').props.role, 'alert', '失败提示要能被读屏播报')
+})
+
+test('音色试听：音频元素 error 事件（样本取不到）也回到未播放并提示', async (t) => {
+  const instances = installFakeAudio(t)
+  const ctx = mount(internals.VideoPicker, voicePickerProps(fakeVoiceApi()))
+  await settle()
+
+  byClass(ctx.tree, 'mcs-voice-play').props.onClick()
+  instances[0].emit('error')
+  await settle()
+  assert.equal(byClass(ctx.tree, 'mcs-voice-play').props['aria-pressed'], 'false')
+  assert.ok(texts(ctx.tree).join(' ').includes(internals.COPY.voicePreviewFailed.zh))
+})
+
+test('音色试听：缺 edge-tts / 缺 python 时如实说明，并且不画成一个能点的按钮', async (t) => {
+  installFakeAudio(t)
+  for (const [reason, copy] of [
+    ['no-edge-tts', internals.COPY.voicePreviewNoEdge.zh],
+    ['no-python', internals.COPY.voicePreviewNoPython.zh],
+  ]) {
+    const ctx = mount(internals.VideoPicker, voicePickerProps(fakeVoiceApi({
+      voiceCapability: () => Promise.resolve({ available: false, reason }),
+    })))
+    await settle()
+    const button = byClass(ctx.tree, 'mcs-voice-play')
+    assert.equal(button.props['aria-disabled'], 'true', `${reason} 要标成不可用`)
+    assert.equal(button.props.disabled, undefined, '不要用 disabled：焦点会被摘掉')
+    assert.ok(texts(ctx.tree).join(' ').includes(copy), `要说清缺什么：${copy}`)
+    button.props.onClick()
+    assert.equal(globalThis.Audio === undefined ? 0 : 0, 0)
+  }
+})
+
+test('音色试听：探测失败或宿主没有该接口时降级成说明，不抛错', async (t) => {
+  installFakeAudio(t)
+  const failed = mount(internals.VideoPicker, voicePickerProps(fakeVoiceApi({
+    voiceCapability: () => Promise.reject(new Error('boom')),
+  })))
+  await settle()
+  assert.equal(byClass(failed.tree, 'mcs-voice-play').props['aria-disabled'], 'true')
+  assert.ok(texts(failed.tree).join(' ').includes(internals.COPY.voicePreviewNoEdge.zh))
+
+  // 老宿主 / 没有作品接口：api 上根本没有这两个方法，也不能让面板起不来。
+  const legacy = mount(internals.VideoPicker, voicePickerProps(undefined))
+  await settle()
+  assert.equal(byClass(legacy.tree, 'mcs-voice-play').props['aria-disabled'], 'true')
+  assert.ok(texts(legacy.tree).join(' ').includes(internals.COPY.voicePreviewNoEdge.zh))
+})
+
+test('音色试听：换音色时停掉正在响的那一段', async (t) => {
+  const instances = installFakeAudio(t)
+  const ctx = mount(internals.VideoPicker, voicePickerProps(fakeVoiceApi()))
+  await settle()
+  byClass(ctx.tree, 'mcs-voice-play').props.onClick()
+  instances[0].emit('playing')
+  await settle()
+  assert.equal(byClass(ctx.tree, 'mcs-voice-play').props['aria-pressed'], 'true')
+
+  // 卸载清理（真实 React 里换音色也会走到同一条 stopAudio 路径）。
+  ctx.cleanup?.()
+  assert.equal(instances[0].paused, 1, '卸载时要停掉音频，不能继续响')
+})

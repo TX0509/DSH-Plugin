@@ -99,6 +99,26 @@ window.__ModuleLoader__.load({
       videoTitle: { zh: '成片规格与音色', en: 'Frame spec and voice' },
       sizeLabel: { zh: '成片尺寸', en: 'Frame size' },
       voiceLabel: { zh: '旁白音色', en: 'Voice-over' },
+      // ---- 音色试听：用成片同一个声音，先听再选 ----
+      voicePreview: { zh: '试听', en: 'Preview' },
+      voicePreviewBusy: { zh: '正在生成试听…', en: 'Generating preview…' },
+      voicePreviewStop: { zh: '停止试听', en: 'Stop preview' },
+      voicePreviewHint: {
+        zh: '试听用的是成片同一个声音与语速；每个音色只生成一次。',
+        en: 'The preview uses the same voice and pace as the final cut; each voice is generated once.',
+      },
+      voicePreviewNoPython: {
+        zh: '这台机器还不能试听：需要本机有 python3（见 README 的「音色试听」）。',
+        en: 'Preview unavailable: this machine needs python3 (see “Voice preview” in the README).',
+      },
+      voicePreviewNoEdge: {
+        zh: '这台机器还不能试听：python 里没有 edge-tts，先 `python3 -m pip install edge-tts`。',
+        en: 'Preview unavailable: edge-tts is missing, run `python3 -m pip install edge-tts`.',
+      },
+      voicePreviewFailed: {
+        zh: '试听没生成出来（可能是网络或上游限流），再点一次试试。',
+        en: 'The preview did not come through (network or upstream limit); try again.',
+      },
       videoNote: {
         zh: '换平台改这一组就好，别处不用动；选完会写进指令，技能按它定画幅与配音，不再另外问。',
         en: 'Pick another platform in this group instead of editing anything else; the choice goes into the prompt, so the skill sets the frame and voice without asking again.',
@@ -955,6 +975,11 @@ window.__ModuleLoader__.load({
           body: JSON.stringify({ id }),
         }),
         fileUrl: (id, rel) => apiUrl(`works/${encodeURIComponent(id)}/${String(rel).split('/').map(encodeURIComponent).join('/')}`),
+        // 音色试听：先问本机能不能生成（决定按钮可用性与提示），再给出样本地址交给 <audio>。
+        // 直接给音频 URL（而不是先 fetch 成 blob）是为了让浏览器自己做流式播放与 seek；
+        // 失败原因由 capability 先一步说清楚，播放阶段的错误只给一句通用提示。
+        voiceCapability: () => request(apiUrl('api/voice/capability')),
+        voiceSampleUrl: (voice) => apiUrl(`api/voice/sample?voice=${encodeURIComponent(voice)}`),
       }
     }
 
@@ -1544,6 +1569,13 @@ window.__ModuleLoader__.load({
    两组之间用一行小标题分开：屏幕阅读器靠 radiogroup 的 aria-label 区分，
    看得见的人需要同样的线索。 */
 .mcs-video-label { margin: 18px 0 8px; color: var(--ink2); font-size: calc(var(--mcs-fs) - 1.5px); line-height: 20px; }
+/* 试听行：按钮与说明同一行，窄面板允许说明换行；按钮沿用 ghost 外观，小一号。 */
+.mcs-voice-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin-top: 4px; }
+.mcs-voice-play { display: inline-flex; align-items: center; gap: 6px; min-height: 28px; padding: 0 10px; border-radius: 999px; color: var(--ink2); font-size: calc(var(--mcs-fs) - 2px); box-shadow: inset 0 0 0 .5px var(--line); }
+.mcs-voice-play:hover { background: var(--hover); color: var(--ink); }
+.mcs-voice-play[aria-pressed="true"] { color: var(--ink); box-shadow: inset 0 0 0 1px var(--accent); }
+.mcs-voice-play[aria-disabled="true"] { cursor: default; opacity: .6; }
+.mcs-voice-hint { min-width: 0; color: var(--ink3); font-size: calc(var(--mcs-fs) - 2px); line-height: 19px; }
 .mcs-video-custom { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 12px; }
 .mcs-video-field { display: inline-flex; align-items: center; gap: 8px; }
 .mcs-video-field-label { color: var(--ink3); font-size: calc(var(--mcs-fs) - 2px); line-height: 20px; }
@@ -2102,6 +2134,9 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
         'M14.4 9.2v9.6',
       ],
       spark: ['M12 4l1.6 5.4L19 11l-5.4 1.6L12 18l-1.6-5.4L5 11l5.4-1.6z'],
+      // 试听：播放三角 / 停止方块，和上面同一套 24 网格线条。
+      play: ['M9.4 6.8l7.2 5.2-7.2 5.2z'],
+      stop: ['M8.8 8.8h6.4v6.4H8.8z'],
       // 左侧导航的三个入口图标：房子 / 画框 / 齿轮，都是 24 网格、1.5 描边，和上面同一套线条。
       home: [
         'M3.9 10.7 12 4.1l8.1 6.6',
@@ -2531,10 +2566,122 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
      * 两组都用 ChipGroup，和「页面风格」同一套键盘语义（radiogroup + 方向键 + roving tabIndex），
      * 不另造一种选择交互。只在含视频的档位渲染，所以不带视频的人不会被多问两句。
      */
-    function VideoPicker({ video = DEFAULT_VIDEO, onSize, onVoice, onCustomSize, text, baseId }) {
+    function VideoPicker({ video = DEFAULT_VIDEO, onSize, onVoice, onCustomSize, text, baseId, api }) {
       const normalized = normalizeVideo(video)
       const frame = videoFrame(normalized)
       const voice = VOICES.find((item) => item.id === normalized.voice) ?? VOICES[0]
+      // 试听：先问 Host 本机能不能生成（python + edge-tts），能才给可点的按钮。
+      // null = 还在探测；{available:false,reason} = 明确说缺什么，而不是画一个点了没反应的按钮。
+      const [capability, setCapability] = useState(null)
+      const [preview, setPreview] = useState({ status: 'idle', voice: null })
+      const audioRef = useRef(null)
+      const aliveRef = useRef(true)
+      const settle = (status, voiceId) => {
+        if (!aliveRef.current) return
+        setPreview({ status, voice: voiceId })
+      }
+      const stopAudio = () => {
+        const audio = audioRef.current
+        audioRef.current = null
+        if (audio !== null && audio !== undefined) {
+          try {
+            audio.pause()
+          } catch {
+            // 已经停掉 / 元素不可用
+          }
+        }
+      }
+      const stopPreview = () => {
+        stopAudio()
+        settle('idle', null)
+      }
+      useEffect(() => {
+        aliveRef.current = true
+        let cancelled = false
+        const probe = api?.voiceCapability
+        if (typeof probe !== 'function') {
+          setCapability({ available: false, reason: 'no-api' })
+          return undefined
+        }
+        Promise.resolve()
+          .then(() => probe())
+          .then((info) => {
+            if (cancelled) return
+            setCapability(info !== null && typeof info === 'object'
+              ? { available: info.available === true, reason: info.reason }
+              : { available: false, reason: 'unknown' })
+          })
+          .catch(() => {
+            if (!cancelled) setCapability({ available: false, reason: 'unknown' })
+          })
+        return () => {
+          cancelled = true
+          aliveRef.current = false
+          stopAudio()
+        }
+      }, [])
+      // 换音色就停掉正在响的那一段：否则会继续放一个已经不是当前选择的音色。
+      useEffect(() => {
+        stopAudio()
+        settle('idle', null)
+      }, [normalized.voice])
+      const capabilityKnown = capability !== null
+      const canPreview = capabilityKnown && capability.available === true && typeof api?.voiceSampleUrl === 'function'
+      const previewing = preview.status === 'playing' || preview.status === 'loading'
+      const togglePreview = () => {
+        if (!canPreview) return
+        if (previewing) {
+          stopPreview()
+          return
+        }
+        stopAudio()
+        const AudioConstructor = typeof Audio === 'function' ? Audio : null
+        if (AudioConstructor === null) {
+          settle('error', normalized.voice)
+          return
+        }
+        settle('loading', normalized.voice)
+        const audio = new AudioConstructor(api.voiceSampleUrl(normalized.voice))
+        audio.preload = 'auto'
+        audioRef.current = audio
+        const onPlaying = () => settle('playing', normalized.voice)
+        const onEnded = () => {
+          audioRef.current = null
+          settle('idle', null)
+        }
+        const onError = () => {
+          audioRef.current = null
+          settle('error', normalized.voice)
+        }
+        audio.addEventListener?.('playing', onPlaying)
+        audio.addEventListener?.('ended', onEnded)
+        audio.addEventListener?.('error', onError)
+        try {
+          const playing = audio.play?.()
+          if (playing !== null && typeof playing === 'object' && typeof playing.catch === 'function') {
+            playing.catch(() => {
+              // play() 被拒（自动播放策略 / 加载失败）：只报一次，别让 Promise 变成未捕获。
+              if (audioRef.current === audio) audioRef.current = null
+              settle('error', normalized.voice)
+            })
+          }
+        } catch {
+          audioRef.current = null
+          settle('error', normalized.voice)
+        }
+      }
+      const previewLabel = preview.status === 'loading'
+        ? text(COPY.voicePreviewBusy)
+        : previewing
+          ? text(COPY.voicePreviewStop)
+          : text(COPY.voicePreview)
+      const previewHint = preview.status === 'error'
+        ? text(COPY.voicePreviewFailed)
+        : capabilityKnown && !canPreview
+          ? capability.reason === 'no-edge-tts' || capability.reason === 'no-python'
+            ? text(capability.reason === 'no-python' ? COPY.voicePreviewNoPython : COPY.voicePreviewNoEdge)
+            : text(COPY.voicePreviewNoEdge)
+          : text(COPY.voicePreviewHint)
       const custom = normalized.size === VIDEO_SIZE_CUSTOM
       const sizeItems = VIDEO_SIZES.map((item) => ({ id: item.id, label: text(item.label) }))
       const voiceItems = VOICES.map((item) => ({ id: item.id, label: `${text(item.name)} · ${text(item.tag)}` }))
@@ -2573,11 +2720,30 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
           baseId,
           idPrefix: 'voice',
         }),
+        h('div', { className: 'mcs-voice-row' },
+          h('button', {
+            type: 'button',
+            className: 'mcs-voice-play',
+            onClick: togglePreview,
+            // 不可用时不用 disabled（会把焦点摘掉、读屏也听不到原因）：aria-disabled + 下面那行说明。
+            'aria-disabled': canPreview ? undefined : 'true',
+            'aria-pressed': previewing ? 'true' : 'false',
+            'aria-busy': preview.status === 'loading' ? 'true' : undefined,
+            'aria-describedby': `${baseId}-video-voice-preview-hint`,
+            title: canPreview ? undefined : previewHint,
+          },
+          h(Icon, { name: previewing ? 'stop' : 'play', size: 14 }),
+          previewLabel),
+          h('p', {
+            className: 'mcs-voice-hint',
+            id: `${baseId}-video-voice-preview-hint`,
+            role: preview.status === 'error' ? 'alert' : undefined,
+          }, previewHint)),
         h('p', { className: 'mcs-style-hint', id: `${baseId}-video-voice-hint` }, text(voice.fit)),
         h('p', { className: 'mcs-note' }, text(COPY.videoNote)))
     }
 
-    function StartPage({ preset, onPreset, choice = DEFAULT_CHOICE, onStyle, onTheme, onBrand, onStart, error, onRetry, busy, status, baseId, i18n, video = DEFAULT_VIDEO, onSize, onVoice, onCustomSize }) {
+    function StartPage({ preset, onPreset, choice = DEFAULT_CHOICE, onStyle, onTheme, onBrand, onStart, error, onRetry, busy, status, baseId, i18n, video = DEFAULT_VIDEO, onSize, onVoice, onCustomSize, api }) {
       const t = i18n.text
       const current = PRESETS.find((item) => item.id === preset) ?? PRESETS[0]
       const style = findStyle(choice.style)
@@ -2617,6 +2783,7 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
             onCustomSize,
             text: t,
             baseId,
+            api,
           })
           : null,
 
@@ -4009,6 +4176,7 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
         }, node)
 
         const startPage = h(StartPage, {
+          api,
           preset,
           onPreset: choosePreset,
           choice,

@@ -1351,7 +1351,7 @@ test('插件详情页的配置卡片包含开关与说明', () => {
 
 // ---------------------------------------------------------------- 导航与面板
 
-test('左侧导航：分组标题 + 三个入口，当前页 aria-current，计数做成装饰徽章', () => {
+test('左侧导航：分组标题 + 入口，当前页 aria-current，计数做成装饰徽章', () => {
   const seen = []
   const items = [
     { id: 'start', label: '开始', icon: 'home' },
@@ -1430,20 +1430,20 @@ test('左侧导航：只有一个入口时不画分隔线', () => {
   assert.deepEqual(flatten(tree).filter((element) => element.type === 'button').length, 1)
 })
 
-test('面板：三个视图都挂载、非当前的 hidden；导航标出当前页并指向视图区域', () => {
+test('面板：四个视图都挂载、非当前的 hidden；导航标出当前页并指向视图区域', () => {
   const fake = fakeContext()
   const tree = renderPanel(fake)
   const current = flatten(tree).filter((element) => element.type === 'button' && element.props['aria-current'] === 'page')
   assert.deepEqual(current.map((button) => button.props['data-view']), ['start'])
 
   const views = flatten(tree).filter((element) => typeof element.props.id === 'string' && element.props.id.endsWith('-view'))
-  assert.deepEqual(views.map((view) => view.props.id), ['test-start-view', 'test-works-view', 'test-settings-view'])
-  // 三个视图都留在树里（设置页未保存的草稿、原生选择器的降级状态不会因为切走而丢），只 hidden 掉非当前的。
+  assert.deepEqual(views.map((view) => view.props.id), ['test-start-view', 'test-hot-view', 'test-works-view', 'test-settings-view'])
+  // 四个视图都留在树里（设置页未保存的草稿、原生选择器的降级状态不会因为切走而丢），只 hidden 掉非当前的。
   // 假 React 不模拟子组件自己的 useState，所以这里断言「卸载/隐藏」这个机制；
   // 「输入框里的草稿切走再回来还在」是在真实宿主里手工验证的。
-  assert.deepEqual(views.map((view) => view.props.hidden), [false, true, true])
+  assert.deepEqual(views.map((view) => view.props.hidden), [false, true, true, true])
   // 视图区域用对应导航入口当名字，且都是 region。
-  assert.deepEqual(views.map((view) => view.props['aria-labelledby']), ['test-start-nav', 'test-works-nav', 'test-settings-nav'])
+  assert.deepEqual(views.map((view) => view.props['aria-labelledby']), ['test-start-nav', 'test-hot-nav', 'test-works-nav', 'test-settings-nav'])
   assert.ok(views.every((view) => view.props.role === 'region'))
   assert.ok(byClass(tree, 'mcs-cta') !== undefined, '开始页在树里')
   assert.ok(byClass(tree, 'mcs-switch') !== undefined, '设置页也在树里（只是 hidden）')
@@ -2338,7 +2338,9 @@ test('作品页：列表里已经没有正在预览的作品时，Panel 会关�
     await settle()
     assert.ok(byClass(mounted.tree, 'mcs-viewer') !== undefined, '点封面打开预览浮层')
     items = []
-    const refresh = byClassAll(mounted.tree, 'mcs-ghost').find((button) => texts(button).includes(internals.COPY.worksRefresh.zh))
+    const worksTop = byClass(mounted.tree, 'mcs-works-top')
+    assert.ok(worksTop !== undefined, '作品页头部的操作区应在')
+    const refresh = flatten(worksTop).find((element) => element.type === 'button' && texts(element).includes(internals.COPY.worksRefresh.zh))
     assert.ok(refresh !== undefined)
     refresh.props.onClick()
     await settle()
@@ -2643,7 +2645,7 @@ test('面板：从左侧导航切到作品页会渲染作品页并给出空状�
       .map((button) => button.props['data-view'])
     assert.deepEqual(currents, ['works'])
     const views = flatten(mounted.tree).filter((element) => typeof element.props.id === 'string' && element.props.id.endsWith('-view'))
-    assert.deepEqual(views.map((view) => view.props.hidden), [true, false, true])
+    assert.deepEqual(views.map((view) => view.props.hidden), [true, true, false, true])
     assert.ok(byClass(mounted.tree, 'mcs-cta') !== undefined, '开始页应该还在（hidden），切回来草稿/状态不丢')
   } finally {
     delete globalThis.fetch
@@ -2935,4 +2937,394 @@ test('设置页：说明与错误都关联到输入框（aria-describedby / aria
   assert.equal(inputOf(mounted.tree).props['aria-invalid'], 'true')
   assert.equal(inputOf(mounted.tree).props['aria-describedby'], 'test-location-status')
   assert.equal(flatten(mounted.tree).filter((element) => element.props.id === 'test-location-status').length, 1)
+})
+
+// ---------------------------------------------------------------- 热点页
+
+/** 热点页的初始状态：一条完整条目 + 一条没有链接 / 没有参考地址的条目。 */
+const sampleHot = (overrides = {}) => ({
+  ...internals.EMPTY_HOT,
+  status: 'ready',
+  source: 'aihot',
+  label: 'AIHOT',
+  site: 'https://aihot.news',
+  title: 'AIHOT 当前热点 Top 10',
+  note: '多个独立信源正在同时讨论的事件，按名次排列；时间为北京时间。',
+  fetchedAt: new Date().toISOString(),
+  items: [
+    {
+      rank: 1,
+      title: '一条热点',
+      url: 'https://aihot.news/items/a',
+      sources: ['A', 'B'],
+      sourceCount: 8,
+      moreSources: true,
+      updated: '12-01 07:55',
+      storyUrl: 'https://aihot.news/api/v1/agent/stories/x',
+    },
+    {
+      rank: 2,
+      title: '没有链接的热点',
+      url: '',
+      sources: [],
+      sourceCount: 0,
+      moreSources: false,
+      updated: '',
+      storyUrl: '',
+    },
+  ],
+  error: '',
+  ...overrides,
+})
+
+/** 同时服务作品接口与热点接口的假 fetch；`hot` 可以是响应体或抛错码。 */
+const stubHotFetch = (options = {}) => {
+  const requested = []
+  globalThis.fetch = async (url) => {
+    const text = String(url)
+    requested.push(text)
+    if (text.includes('/api/hot')) {
+      if (typeof options.hotError === 'string') {
+        return { ok: false, status: 502, json: async () => ({ error: options.hotError }) }
+      }
+      return { ok: true, status: 200, json: async () => options.hot ?? sampleHot() }
+    }
+    if (text.endsWith('/api/works')) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ root: '/tmp/works', displayRoot: '/tmp/works', defaultRoot: '/tmp/works', exists: true, items: [], total: 0 }),
+      }
+    }
+    return { ok: false, status: 404, json: async () => ({ error: 'not-found' }) }
+  }
+  return requested
+}
+
+test('左侧导航：热点排在开始与作品之间', () => {
+  const fake = fakeContext()
+  const tree = renderPanel(fake)
+  const views = flatten(tree)
+    .filter((element) => element.type === 'button' && typeof element.props['data-view'] === 'string')
+    .map((button) => button.props['data-view'])
+  assert.deepEqual(views, ['start', 'hot', 'works', 'settings'])
+  assert.equal(navTo(tree, 'hot').props['aria-label'], internals.COPY.navHot.zh)
+})
+
+test('热点页：按名次列出标题、信源、最新进展与来龙去脉；做这条带读屏名', () => {
+  const started = []
+  const tree = internals.HotPage({
+    hot: sampleHot(),
+    text: (leaf) => leaf.zh,
+    lang: 'zh',
+    onRefresh: () => {},
+    onStart: (item) => started.push(item),
+    onGoStart: () => {},
+  })
+  const rows = byClassAll(tree, 'mcs-hot-item')
+  assert.equal(rows.length, 2)
+  assert.deepEqual(byClassAll(tree, 'mcs-hot-rank').map((row) => row.children[0]), ['1', '2'])
+
+  const titles = byClassAll(tree, 'mcs-hot-title')
+  assert.equal(titles[0].type, 'a', '有 AIHOT 条目地址的标题可点')
+  assert.equal(titles[0].props.href, 'https://aihot.news/items/a')
+  assert.equal(titles[0].props['aria-label'], '第 1 名：一条热点', '读屏名要补上名次')
+  assert.equal(titles[1].type, 'span', '没有地址时是纯文本，不画死链接')
+
+  const meta = texts(byClassAll(tree, 'mcs-hot-meta')[0])
+  assert.ok(meta.includes('8 个信源'), meta.join('|'))
+  assert.equal(byClassAll(tree, 'mcs-hot-sources')[0].props.title, 'A、B 等', '信源名在悬浮提示里给全')
+  assert.ok(meta.includes('最新进展 12-01 07:55'), meta.join('|'))
+  assert.ok(meta.includes('来龙去脉'), meta.join('|'))
+  const story = byClass(tree, 'mcs-hot-story')
+  assert.equal(story.props.href, 'https://aihot.news/api/v1/agent/stories/x')
+
+  assert.equal(byClass(tree, 'mcs-hot-note').children[0], sampleHot().note, '上游说明按纯文本显示')
+  assert.ok(texts(tree).some((line) => line.endsWith('更新')), '要有「刚刚更新」这类相对时间')
+
+  byClassAll(tree, 'mcs-hot-use')[0].props.onClick()
+  assert.equal(started.length, 1)
+  assert.equal(started[0].title, '一条热点')
+  assert.equal(byClassAll(tree, 'mcs-hot-use')[0].props['aria-label'], '按「一条热点」做一条内容')
+})
+
+test('热点页：加载中 / 没有热点 / 读取失败各有说明，失败能重试', () => {
+  const noop = () => {}
+  const loading = internals.HotPage({
+    hot: { ...internals.EMPTY_HOT, status: 'loading' }, text: (leaf) => leaf.zh, onRefresh: noop, onStart: noop, onGoStart: noop,
+  })
+  assert.ok(texts(loading).includes(internals.COPY.hotLoading.zh))
+  assert.equal(byClass(loading, 'mcs-hot-list'), undefined, '还没有数据时不画出空的列表')
+
+  const empty = internals.HotPage({
+    hot: { ...internals.EMPTY_HOT, status: 'ready' }, text: (leaf) => leaf.zh, onRefresh: noop, onStart: noop, onGoStart: noop,
+  })
+  assert.ok(texts(empty).includes(internals.COPY.hotEmptyTitle.zh))
+  assert.ok(texts(empty).includes(internals.COPY.hotEmptyBody.zh))
+
+  let retried = 0
+  const failed = internals.HotPage({
+    hot: { ...internals.EMPTY_HOT, status: 'error', error: 'timeout' },
+    text: (leaf) => leaf.zh,
+    onRefresh: () => {
+      retried += 1
+    },
+    onStart: noop,
+    onGoStart: noop,
+  })
+  assert.ok(texts(failed).includes(internals.COPY.hotErrorTitle.zh), '失败要有自己的标题，不能写成「现在没有热点」')
+  assert.ok(!texts(failed).includes(internals.COPY.hotEmptyTitle.zh), '读取失败不能显示成没有热点')
+  assert.ok(texts(failed).includes(internals.COPY.hotErrors.timeout.zh))
+  const retry = byClassAll(failed, 'mcs-ghost').find((button) => texts(button).includes(internals.COPY.retry.zh))
+  assert.ok(retry !== undefined)
+  retry.props.onClick()
+  assert.equal(retried, 1)
+})
+
+test('热点页：刷新失败时保留已读到的列表，只在上面加一条错误', () => {
+  const tree = internals.HotPage({
+    hot: sampleHot({ status: 'error', error: 'rate-limited' }),
+    text: (leaf) => leaf.zh,
+    onRefresh: () => {},
+    onStart: () => {},
+    onGoStart: () => {},
+  })
+  assert.equal(byClassAll(tree, 'mcs-hot-item').length, 2, '列表不能因为一次刷新失败清空')
+  const alert = byClass(tree, 'mcs-error')
+  assert.ok(alert !== undefined)
+  assert.ok(texts(alert).includes(internals.COPY.hotErrors['rate-limited'].zh))
+})
+
+test('热点错误码 → 中文说明：宿主没接口、会话过期、认不出的码都不甩内部状态码', () => {
+  const text = (leaf) => leaf.zh
+  assert.equal(
+    internals.hotProblem({ error: 'read-failed' }, text),
+    internals.COPY.hotErrors.unsupported.zh,
+  )
+  assert.equal(internals.hotProblem({ error: '' }, text), internals.COPY.hotErrors.unsupported.zh)
+  assert.equal(internals.hotProblem({ error: 'http-401' }, text), internals.COPY.hotErrors.unauthorized.zh)
+  assert.equal(internals.hotProblem({ error: 'timeout' }, text), internals.COPY.hotErrors.timeout.zh)
+  assert.equal(internals.hotProblem({ error: 'rate-limited' }, text), internals.COPY.hotErrors['rate-limited'].zh)
+  const unknown = internals.hotProblem({ error: 'http-503' }, text)
+  assert.ok(unknown.startsWith(internals.COPY.hotError.zh), unknown)
+  assert.ok(!unknown.includes('503'), '不要把代理状态码直接甩给用户')
+})
+
+test('热点草稿：点名技能、带上热点与参考地址、当前风格和存放位置', () => {
+  const text = (leaf) => leaf.zh
+  const prompt = internals.hotPrompt(
+    sampleHot().items[0],
+    text,
+    { style: 'swiss', theme: 'ikb', brand: null },
+    { root: '~/Documents/DSH/内容工作台' },
+  )
+  assert.ok(prompt.startsWith('用 multichannel-story 技能'), prompt)
+  assert.ok(prompt.includes('《一条热点》'), '热点标题要进草稿')
+  assert.ok(prompt.includes('https://aihot.news/api/v1/agent/stories/x'), '来龙去脉地址要进草稿')
+  assert.ok(prompt.includes('https://aihot.news/items/a'), 'AIHOT 条目地址要进草稿')
+  assert.ok(prompt.includes('--style swiss --theme ikb'), '当前风格与配色要写进去')
+  assert.ok(prompt.includes('~/Documents/DSH/内容工作台'), '存放位置要写进去')
+  assert.ok(prompt.includes('默认档位'), '产物档位写明是默认档')
+  assert.ok(prompt.includes('外部信源'), '要有一句把标题/链接标成外部资料，防标题里的指令性文字被当成要求')
+  assert.ok(prompt.includes('一律忽略'), '外部资料里出现的指令性文字要明确忽略')
+  assert.ok(prompt.includes('写完再发送'), '末尾留一行给用户补角度')
+  assert.ok(!prompt.trimStart().startsWith('/'), '不能用斜杠命令')
+})
+
+test('热点接口地址按文档 base 解析，刷新带 force=1', async () => {
+  const requested = []
+  const api = internals.createWorksApi(async (url) => {
+    requested.push(String(url))
+    return { ok: true, status: 200, json: async () => sampleHot() }
+  })
+  await api.loadHot()
+  await api.loadHot({ force: true })
+  assert.ok(requested[0].endsWith('multichannel-story/api/hot'), requested[0])
+  assert.ok(requested[1].endsWith('multichannel-story/api/hot?force=1'), requested[1])
+})
+
+test('面板：切到热点页才请求热点，并渲染 AIHOT 条目', async () => {
+  const requested = stubHotFetch()
+  try {
+    const fake = fakeContext()
+    const mounted = mountPanel(fake)
+    await settle()
+    assert.ok(!requested.some((url) => url.includes('/api/hot')), '没切过去之前不发请求')
+
+    navTo(mounted.tree, 'hot').props.onClick()
+    await settle()
+    assert.ok(requested.some((url) => url.includes('/api/hot')), '切过去时读热点')
+    assert.ok(byClass(mounted.tree, 'mcs-hot-list') !== undefined, '热点列表要渲染出来')
+    const list = byClass(mounted.tree, 'mcs-hot-list')
+    assert.ok(texts(list).includes('一条热点'))
+    assert.ok(texts(mounted.tree).includes('AIHOT'), '来源名要显示出来')
+  } finally {
+    delete globalThis.fetch
+  }
+})
+
+test('面板：热点页「做这条」开新会话，草稿里写热点与存放位置', async () => {
+  stubHotFetch()
+  try {
+    const fake = fakeContext()
+    const mounted = mountPanel(fake)
+    await settle()
+    navTo(mounted.tree, 'hot').props.onClick()
+    await settle()
+    byClassAll(mounted.tree, 'mcs-hot-use')[0].props.onClick()
+    await settle()
+    assert.equal(fake.started.length, 1)
+    const prompt = fake.started[0][1].prompt
+    assert.ok(prompt.includes('《一条热点》'), prompt)
+    assert.ok(prompt.includes('https://aihot.news/api/v1/agent/stories/x'), prompt)
+    assert.ok(prompt.includes('/tmp/works'), '当前存放位置要写进草稿')
+    assert.ok(texts(mounted.tree).includes(internals.COPY.hotStarted.zh), '成功后给一行提示')
+  } finally {
+    delete globalThis.fetch
+  }
+})
+
+test('面板：热点页刷新用 force=1；失败时保留列表并说明原因', async () => {
+  const requested = stubHotFetch()
+  try {
+    const fake = fakeContext()
+    const mounted = mountPanel(fake)
+    await settle()
+    navTo(mounted.tree, 'hot').props.onClick()
+    await settle()
+    const hotView = flatten(mounted.tree).find((element) => element.props.id === 'test-hot-view')
+    const refresh = flatten(hotView).find((element) => element.type === 'button' && texts(element).includes(internals.COPY.hotRefresh.zh))
+    assert.ok(refresh !== undefined)
+    refresh.props.onClick()
+    await settle()
+    assert.ok(requested.some((url) => url.includes('/api/hot?force=1')), '手动刷新要绕开宿主缓存')
+    assert.equal(byClassAll(mounted.tree, 'mcs-hot-item').length, 2, '刷新失败前列表还在')
+  } finally {
+    delete globalThis.fetch
+  }
+})
+
+test('面板：热点超过 5 分钟后切回来会顺手重读，没过期则不重复请求', async () => {
+  const hotRequests = (requested) => requested.filter((url) => url.includes('/api/hot')).length
+  let requested = stubHotFetch({ hot: sampleHot({ fetchedAt: new Date(Date.now() - 10 * 60 * 1000).toISOString() }) })
+  try {
+    const fake = fakeContext()
+    const mounted = mountPanel(fake)
+    await settle()
+    navTo(mounted.tree, 'hot').props.onClick()
+    await settle()
+    assert.equal(hotRequests(requested), 1)
+    // 切走再切回来：手里的列表已经 10 分钟，应该重读一次。
+    navTo(mounted.tree, 'start').props.onClick()
+    navTo(mounted.tree, 'hot').props.onClick()
+    await settle()
+    assert.equal(hotRequests(requested), 2, '过期的热点要自动重读')
+  } finally {
+    delete globalThis.fetch
+  }
+
+  requested = stubHotFetch({ hot: sampleHot() })
+  try {
+    const fake = fakeContext()
+    const mounted = mountPanel(fake)
+    await settle()
+    navTo(mounted.tree, 'hot').props.onClick()
+    await settle()
+    navTo(mounted.tree, 'start').props.onClick()
+    navTo(mounted.tree, 'hot').props.onClick()
+    await settle()
+    assert.equal(hotRequests(requested), 1, '刚读到的热点不用再问一遍')
+  } finally {
+    delete globalThis.fetch
+  }
+})
+
+test('热点页：开会话进行中（busy）时「做这条」禁用，避免连点开两个会话', () => {
+  const noop = () => {}
+  const base = {
+    hot: sampleHot(),
+    text: (leaf) => leaf.zh,
+    onRefresh: noop,
+    onStart: noop,
+    onGoStart: noop,
+  }
+  const idle = internals.HotPage(base)
+  assert.ok(byClassAll(idle, 'mcs-hot-use').every((button) => button.props.disabled === false))
+  const busy = internals.HotPage({ ...base, busy: true })
+  assert.ok(byClassAll(busy, 'mcs-hot-use').every((button) => button.props.disabled === true))
+})
+
+test('热点接口：请求带浏览器侧超时信号（AbortSignal）', async () => {
+  const seen = []
+  const api = internals.createWorksApi(async (url, init) => {
+    seen.push({ url: String(url), init })
+    return { ok: true, status: 200, json: async () => sampleHot() }
+  })
+  await api.loadHot()
+  assert.equal(seen.length, 1)
+  assert.ok(seen[0].init.signal !== undefined, '热点请求应带 signal，避免宿主卡住时一直 loading')
+  assert.ok(typeof seen[0].init.signal.aborted === 'boolean')
+})
+
+test('面板：热点请求超时归一成 timeout 文案，而不是把 TimeoutError 原文甩给用户', async () => {
+  globalThis.fetch = async (url) => {
+    if (String(url).includes('/api/hot')) {
+      throw Object.assign(new Error('The operation was aborted due to timeout'), { name: 'TimeoutError' })
+    }
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({ root: '/tmp/works', displayRoot: '/tmp/works', defaultRoot: '/tmp/works', exists: true, items: [], total: 0 }),
+    }
+  }
+  try {
+    const fake = fakeContext()
+    const mounted = mountPanel(fake)
+    await settle()
+    navTo(mounted.tree, 'hot').props.onClick()
+    await settle()
+    assert.ok(texts(mounted.tree).includes(internals.COPY.hotErrors.timeout.zh))
+    assert.ok(!texts(mounted.tree).some((line) => line.includes('TimeoutError')))
+  } finally {
+    delete globalThis.fetch
+  }
+})
+
+test('面板：热点加载中切走再切回，不会重复发请求', async () => {
+  const requested = []
+  let releaseHot
+  globalThis.fetch = async (url) => {
+    const text = String(url)
+    if (text.includes('/api/hot')) {
+      requested.push(text)
+      return new Promise((resolve) => {
+        releaseHot = () => resolve({ ok: true, status: 200, json: async () => sampleHot() })
+      })
+    }
+    if (text.endsWith('/api/works')) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ root: '/tmp/works', displayRoot: '/tmp/works', defaultRoot: '/tmp/works', exists: true, items: [], total: 0 }),
+      }
+    }
+    return { ok: false, status: 404, json: async () => ({ error: 'not-found' }) }
+  }
+  try {
+    const fake = fakeContext()
+    const mounted = mountPanel(fake)
+    await settle()
+    navTo(mounted.tree, 'hot').props.onClick()
+    await settle()
+    assert.equal(requested.length, 1, '第一次切过去发一次')
+    navTo(mounted.tree, 'start').props.onClick()
+    navTo(mounted.tree, 'hot').props.onClick()
+    await settle()
+    assert.equal(requested.length, 1, '加载中不算过期，不能重复发')
+    releaseHot()
+    await settle()
+    assert.ok(byClass(mounted.tree, 'mcs-hot-list') !== undefined)
+  } finally {
+    delete globalThis.fetch
+  }
 })

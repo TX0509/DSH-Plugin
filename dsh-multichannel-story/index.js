@@ -13,6 +13,11 @@
  *    inside it, and "delete" (which moves a work folder into `<root>/.trash/`
  *    instead of destroying it — see works.js). Without a web server the panel
  *    degrades to a hint and the skill keeps working.
+ * 3. Feeds the workbench's 热点 page from AIHOT (`https://aihot.news`): one
+ *    anonymous, read-only GET of its "now trending" endpoint, parsed into
+ *    structured items and cached in-process for a few minutes (see hot.js).
+ *    This is the plugin's only outbound request; it is fixed to that one URL,
+ *    fails softly with a retryable error, and never writes anything.
  *
  * Deliberately narrow elsewhere:
  * - no `ctx.tools.register`, no prompt section, no event listener, so the
@@ -38,6 +43,7 @@ import { createReadStream, readFileSync, statSync } from 'node:fs'
 import { extname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
+import { DEFAULT_HOT_SOURCE, HOT_SOURCES, createHotService } from './hot.js'
 import { createWorksStore, resolveWorkFile, scanWorks, trashWork } from './works.js'
 
 /** Plugin identity for cordis rows / diagnostics. */
@@ -355,13 +361,13 @@ export function parseRange(header, size) {
 
 /**
  * 生成 `/multichannel-story` 前缀路由。与 webServer 解耦，测试可以直接调用。
- * @param {{ store: object }} options 作品配置存取口
- * @param {{ store: object, requestRejection?: (req: object) => number | undefined }} options
- *   `requestRejection` 是宿主 connection 服务的准入结果（401/403/undefined）；
- *   没有它时退回本插件自己的同源围栏（见 `originAllowed`）。
+ * @param {{ store: object, hot?: object, requestRejection?: (req: object) => number | undefined }} options
+ *   `store` 是作品配置存取口；`requestRejection` 是宿主 connection 服务的准入结果
+ *   （401/403/undefined），没有它时退回本插件自己的同源围栏（见 `originAllowed`）；
+ *   `hot` 是热点服务（见 hot.js），测试可以换成不发网络请求的假实现。
  * @returns {(req: object, res: object) => Promise<void>}
  */
-export function createWorksRouter({ store, requestRejection }) {
+export function createWorksRouter({ store, requestRejection, hot = createHotService() }) {
   return async function handle(req, res) {
     // 宿主自己的 Host/Origin 围栏 + 浏览器认证。这一步同时挡住 DNS rebinding
     // （那种场景下 Origin 与 Host 会一起变成攻击者的域名，只比这两者没用）。
@@ -378,6 +384,23 @@ export function createWorksRouter({ store, requestRejection }) {
       rest = decodeURIComponent(url.pathname.slice(WORKS_BASE.length)) || '/'
     } catch {
       return notFound(res)
+    }
+
+    // 热点页的数据：默认来源是 AIHOT（hot.js 里固定登记的只读接口），
+    // `force=1` 表示用户点了「刷新」、绕开进程内 5 分钟缓存。
+    if (rest === '/api/hot') {
+      if (req.method !== 'GET') return sendJson(res, 405, { error: 'method' })
+      const requested = url.searchParams.get('source') ?? DEFAULT_HOT_SOURCE
+      if (!HOT_SOURCES.some((item) => item.id === requested)) return sendJson(res, 400, { error: 'bad-source' })
+      try {
+        const result = await hot.get({ source: requested, force: url.searchParams.get('force') === '1' })
+        return sendJson(res, 200, result)
+      } catch (error) {
+        // 上游（AIHOT）失败统一回 502：界面按 code 说明原因，并给一个「重试」。
+        // 不在 Host 侧重试或改请求别的地址——热点只是工作台的一个入口。
+        const code = typeof error?.code === 'string' ? error.code : 'upstream'
+        return sendJson(res, 502, { error: code, source: requested })
+      }
     }
 
     if (rest === '/api/works/remove') {

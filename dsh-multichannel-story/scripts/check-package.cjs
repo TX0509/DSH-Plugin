@@ -44,6 +44,17 @@ const missingEntries = (manifest.files ?? [])
   .filter((entry) => !fs.existsSync(path.join(pkg, entry)))
 check('files[] entries exist', missingEntries.length === 0, missingEntries.join(', '))
 
+// 源文件里不许有裸控制字节：一个 NUL 就会让 git 把整份文件当二进制，diff / blame / 代码审查
+// 全部失效（踩过：注释里的 `\u0000` 本意是转义文本，结果写成了真字节）。
+const hasRawControl = (text) => [...text].some((char) => {
+  const code = char.codePointAt(0)
+  return code < 9 || (code > 13 && code < 32) || code === 127
+})
+const controlFiles = ['index.js', 'client.js', 'works.js', 'hot.js']
+  .filter((file) => fs.existsSync(path.join(pkg, file)))
+  .filter((file) => hasRawControl(read(file)))
+check('runtime sources have no raw control bytes', controlFiles.length === 0, controlFiles.join(', '))
+
 // ---------------------------------------------------------------- 客户端半区约定
 if (fs.existsSync(path.join(pkg, 'client.js'))) {
   const client = read('client.js')

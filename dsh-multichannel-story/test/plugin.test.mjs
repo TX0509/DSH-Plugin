@@ -647,3 +647,100 @@ test('同源围栏：带 Origin 时必须与 Host 一致', () => {
   assert.equal(originAllowed({ host: '127.0.0.1:1', origin: 'null' }), false)
   assert.equal(originAllowed({ host: '127.0.0.1:1', origin: 'not a url' }), false)
 })
+
+// ---------------------------------------------------------------- 热点路由
+
+/** 假热点服务：不发网络请求，把调用参数记下来，按需返回或抛错。 */
+function fakeHotService(options = {}) {
+  const calls = []
+  const payload = {
+    source: 'aihot',
+    label: 'AIHOT',
+    site: 'https://aihot.news',
+    title: 'AIHOT 当前热点 Top 10',
+    note: '多个独立信源正在同时讨论的事件',
+    items: [{
+      rank: 1,
+      title: '一条热点',
+      url: 'https://aihot.news/items/a',
+      sources: ['A'],
+      sourceCount: 1,
+      moreSources: false,
+      updated: '12-01 07:55',
+      storyUrl: 'https://aihot.news/api/v1/agent/stories/x',
+    }],
+    fetchedAt: '2026-12-01T00:00:00.000Z',
+    cached: false,
+  }
+  return {
+    calls,
+    async get(request) {
+      calls.push(request)
+      if (options.error !== undefined) throw Object.assign(new Error(options.error), { code: options.error })
+      return options.payload ?? payload
+    },
+  }
+}
+
+test('热点路由：默认拉 aihot，refresh 透传 force，形状原样给客户端', async (t) => {
+  const { store } = routerFixture(t)
+  const hot = fakeHotService()
+  const router = createWorksRouter({ store, hot })
+
+  const first = fakeRes()
+  await router(fakeReq({ url: `${WORKS_BASE}/api/hot`, headers: { host: '127.0.0.1:1' } }), first)
+  assert.equal(first.status, 200)
+  const body = first.json()
+  assert.equal(body.source, 'aihot')
+  assert.equal(body.label, 'AIHOT')
+  assert.equal(body.items.length, 1)
+  assert.equal(body.items[0].rank, 1)
+  assert.deepEqual(hot.calls, [{ source: 'aihot', force: false }], '不带参数时默认按 aihot、走缓存')
+
+  const second = fakeRes()
+  await router(fakeReq({ url: `${WORKS_BASE}/api/hot?force=1`, headers: { host: '127.0.0.1:1' } }), second)
+  assert.equal(second.status, 200)
+  assert.equal(hot.calls[1].force, true, '「刷新」必须绕开缓存')
+})
+
+test('热点路由：方法、来源与上游失败都回明确的错误码', async (t) => {
+  const { store } = routerFixture(t)
+  const hot = fakeHotService()
+  const router = createWorksRouter({ store, hot })
+
+  const posted = fakeRes()
+  await router(fakeReq({ method: 'POST', url: `${WORKS_BASE}/api/hot`, headers: { host: '127.0.0.1:1' } }), posted)
+  assert.equal(posted.status, 405)
+  assert.equal(posted.json().error, 'method')
+
+  const badSource = fakeRes()
+  await router(fakeReq({ url: `${WORKS_BASE}/api/hot?source=weibo`, headers: { host: '127.0.0.1:1' } }), badSource)
+  assert.equal(badSource.status, 400)
+  assert.equal(badSource.json().error, 'bad-source')
+  assert.equal(hot.calls.length, 0, '来源白名单在调用上游之前就拦下')
+
+  const failing = createWorksRouter({ store, hot: fakeHotService({ error: 'timeout' }) })
+  const upstream = fakeRes()
+  await failing(fakeReq({ url: `${WORKS_BASE}/api/hot`, headers: { host: '127.0.0.1:1' } }), upstream)
+  assert.equal(upstream.status, 502)
+  assert.equal(upstream.json().error, 'timeout', '上游失败按 code 交给界面，不吞成 500')
+})
+
+test('热点路由：和作品路由同一套围栏（跨站与未登录一律拒绝）', async (t) => {
+  const { store } = routerFixture(t)
+  const hot = fakeHotService()
+  const cross = createWorksRouter({ store, hot })
+  const res = fakeRes()
+  await cross(fakeReq({
+    url: `${WORKS_BASE}/api/hot`,
+    headers: { host: '127.0.0.1:1', origin: 'http://evil.example' },
+  }), res)
+  assert.equal(res.status, 403)
+  assert.equal(hot.calls.length, 0)
+
+  const gated = createWorksRouter({ store, hot, requestRejection: () => 401 })
+  const unauthorized = fakeRes()
+  await gated(fakeReq({ url: `${WORKS_BASE}/api/hot`, headers: { host: '127.0.0.1:1' } }), unauthorized)
+  assert.equal(unauthorized.status, 401)
+  assert.equal(hot.calls.length, 0)
+})

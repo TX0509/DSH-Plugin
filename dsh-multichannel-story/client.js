@@ -251,8 +251,8 @@ window.__ModuleLoader__.load({
       },
       brandInvalid: { zh: '不是一个颜色值：用 #RGB 或 #RRGGBB。', en: 'Not a colour: use #RGB or #RRGGBB.' },
       brandSwiss: {
-        zh: '这个颜色太灰：瑞士风要求高饱和（彩度约 0.15 以上），技能会拒绝它并回落到预设配色。',
-        en: 'Too grey for Swiss: it needs a saturated accent (chroma about 0.15+), so the skill would reject this and fall back to a preset.',
+        zh: '这个颜色太灰：瑞士风要求彩度 0.04 以上，再被收进 0.15–0.32 的高饱和带；太灰会被拒绝并回落到预设配色。',
+        en: 'Too grey for Swiss: it needs chroma 0.04+ and is then pulled into a 0.15–0.32 saturated band; greyer colours are rejected and fall back to a preset.',
       },
       brandNeutral: {
         zh: '接近中性灰：杂志风会把它当墨色，强调色退回墨色（等于墨水经典）。',
@@ -652,7 +652,10 @@ window.__ModuleLoader__.load({
       return isValidCustomSide(width) && isValidCustomSide(height)
     }
 
-    /** 把任意来源的尺寸收敛成合法偶数：认不出、越界、奇数都退回上一次有效值，不留半个自定义。 */
+    /**
+     * 把任意来源的尺寸收敛成合法偶数：认不出、越界退回上一次有效值；奇数取到邻近的偶数
+     * （与输入框的严格校验不同——这里处理的是 hydration 拿到的旧值，就近取整比丢掉用户的选择好）。
+     */
     function normalizeCustomSize(value, fallback) {
       const raw = Number(value)
       if (!Number.isFinite(raw)) return fallback
@@ -1096,7 +1099,6 @@ window.__ModuleLoader__.load({
      * 读不到就只说「沿用这份作品的风格」，不编一个主题 id。
      */
     function remixPrompt(work, text, context = {}) {
-      const lang = context.lang === 'en' ? 'en' : 'zh'
       const root = typeof context.root === 'string' ? context.root : ''
       const folder = typeof work?.folder === 'string' ? work.folder : ''
       const title = typeof work?.title === 'string' && work.title !== '' ? work.title : String(work?.id ?? '')
@@ -1199,7 +1201,7 @@ window.__ModuleLoader__.load({
       return `${text(START_PREFIX)}${lead}${gap}${reference}${gap}${styleLine}${gap}${overwrite}${sentences.map((line) => gap + line).join('')}${block}${text(COPY.editHint)}`
     }
 
-    /** 删除失败的错误码 → 中文原因；认不出的码原样给，不吞。 */
+    /** 删除失败的错误码 → 中文原因；认不出的码给一句通用的重试说明，不把宿主状态码甩给用户。 */
     function removeProblem(code, text) {
       const leaf = COPY.workRemoveErrors[code]
       if (leaf !== undefined) return text(leaf)
@@ -1207,17 +1209,27 @@ window.__ModuleLoader__.load({
       return text(COPY.workRemoveUnknown)
     }
 
-    /** 服务端错误码 → 本地化文案；认不出的码原样显示，不吞掉。 */
+    /**
+     * 服务端错误码 → 本地化文案。
+     * 认不出的码（代理返回的 http-502、断网时的 Failed to fetch）统一给一句通用说明：
+     * 原始码只适合进日志，直接拼进中文句子会让用户看到 'http-502' 这种内部说法。
+     */
     function errorText(code, text) {
       const leaf = COPY.locationErrors[code]
       if (leaf !== undefined) return text(leaf)
-      return typeof code === 'string' && code !== '' ? code : text(COPY.locationErrors.failed)
+      return text(COPY.locationErrors.failed)
     }
 
     // ---------------------------------------------------------------- 样式
     // 先把 DSH 语义 token 收成一组别名（带兜底），再只用别名写样式。
     const STYLE = `
 .mcs-root {
+  /* 自建一层叠上下文：预览浮层的 z-index 只在本面板内比较，不会盖到宿主侧栏、也不会被宿主弹层反压。 */
+  isolation: isolate;
+  /* 字号跟宿主的「正文字号」设置走（DESIGN §3.2：正文跟随 --dsh-content-font-size，
+     插件不自建一套阶梯）。下面所有小字都由它 calc 派生，默认 14px 时与原来逐像素一致；
+     标题的 30/26px 保持固定，免得把正文调到 22px 的人看到标题把版式撑破。 */
+  --mcs-fs: var(--dsh-content-font-size, 14px);
   --ink: var(--dsw-alias-label-primary, currentColor);
   --ink2: var(--dsw-alias-label-secondary, color-mix(in srgb, var(--ink) 78%, transparent));
   --ink3: var(--dsw-alias-label-tertiary, color-mix(in srgb, var(--ink) 58%, transparent));
@@ -1253,8 +1265,9 @@ window.__ModuleLoader__.load({
   background: var(--bg);
   color: var(--ink);
   font-family: var(--dsw-font-family, inherit);
-  font-size: 14px;
-  line-height: 22px;
+  font-size: var(--mcs-fs);
+  /* 行高跟着字号走：默认 14 + 8 = 22（与原来一致），放大字号时不会挤成一团。 */
+  line-height: calc(var(--mcs-fs) + 8px);
   -webkit-font-smoothing: antialiased;
 }
 .mcs-root *, .mcs-root *::before, .mcs-root *::after { box-sizing: border-box; }
@@ -1263,7 +1276,11 @@ window.__ModuleLoader__.load({
 /* :where() 让这条重置的优先级为 0：否则 (0,1,1) 会压过 .mcs-cta / .mcs-preset 这些
    单类选择器，按钮就只剩文字（踩过：主按钮没底色、卡片没内边距）。 */
 .mcs-root :where(button) { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; text-align: inherit; }
-.mcs-root :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* 焦点环用宿主的焦点环 token（DESIGN §3.5），没有时退回链接色。 */
+.mcs-root :focus-visible {
+  outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--accent));
+  outline-offset: 2px;
+}
 
 /* 工作台外壳：功能入口在左，内容在右。
    左侧导航是「一块面 + 一条线」，不画窗口 chrome；右侧只有一条滚动的内容列。 */
@@ -1290,7 +1307,7 @@ window.__ModuleLoader__.load({
   min-width: 0;
   overflow: hidden;
   color: var(--ink);
-  font-size: 14px;
+  font-size: var(--mcs-fs);
   line-height: 20px;
   font-weight: 600;
   white-space: nowrap;
@@ -1299,7 +1316,7 @@ window.__ModuleLoader__.load({
 
 .mcs-nav { display: flex; flex: 1 0 auto; flex-direction: column; gap: 2px; min-height: 0; margin-top: 14px; }
 /* 分组标题只是视觉分隔，读屏靠 nav 的 aria-label 和按钮本身，所以 aria-hidden 且不占标题层级。 */
-.mcs-nav-group { padding: 10px 10px 4px; color: var(--ink3); font-family: var(--mono); font-size: 10.5px; line-height: 16px; letter-spacing: .09em; }
+.mcs-nav-group { padding: 10px 10px 4px; color: var(--ink3); font-family: var(--mono); font-size: max(11px, calc(var(--mcs-fs) - 3.5px)); line-height: 16px; letter-spacing: .09em; }
 .mcs-nav-group:first-child { padding-top: 0; }
 .mcs-nav-item {
   display: flex;
@@ -1310,7 +1327,7 @@ window.__ModuleLoader__.load({
   padding: 0 10px;
   border-radius: var(--r-sm);
   color: var(--ink2);
-  font-size: 13px;
+  font-size: calc(var(--mcs-fs) - 1px);
   line-height: 20px;
   text-align: left;
   white-space: nowrap;
@@ -1318,19 +1335,26 @@ window.__ModuleLoader__.load({
 }
 .mcs-nav-item:hover { background: var(--hover); color: var(--ink); }
 /* 当前页用「实心墨色 + 反相字」：和主按钮、选中胶囊同一对 token，明暗两套主题都成立。
-   不只靠底色：同时加粗字重，并用 aria-current 给出语义。 */
-.mcs-nav-item[aria-current="page"] { background: var(--primary); color: var(--on-primary); font-weight: 500; }
+   不只靠颜色：加粗字重、左侧一道反相竖条（形状线索，高对比模式下也留得住），
+   并用 aria-current 给出语义。 */
+.mcs-nav-item[aria-current="page"] {
+  background: var(--primary);
+  color: var(--on-primary);
+  font-weight: 500;
+  box-shadow: inset 2px 0 0 var(--on-primary);
+}
 .mcs-nav-label { overflow: hidden; text-overflow: ellipsis; }
 .mcs-nav-count {
   margin-left: auto;
   padding: 0 6px;
   border-radius: 999px;
   color: var(--ink3);
-  font-size: 11px;
+  font-size: max(11px, calc(var(--mcs-fs) - 3px));
   line-height: 16px;
   font-variant-numeric: tabular-nums;
 }
-.mcs-nav-item[aria-current="page"] .mcs-nav-count { color: inherit; opacity: .72; }
+/* 选中项上的计数不再压透明度：11px 小字乘 .72 会掉到 3:1 附近，这是要读的内容不是装饰。 */
+.mcs-nav-item[aria-current="page"] .mcs-nav-count { color: inherit; }
 /* 分隔线把「设置」压到侧栏底部（margin-top:auto）：它和「创作」里的入口不在同一簇。 */
 .mcs-nav-sep { flex: none; height: .5px; margin: auto 10px 10px; background: var(--line); }
 
@@ -1347,7 +1371,7 @@ window.__ModuleLoader__.load({
 
 /* 设置页按「分组」组织：这一条只是其中一个分组标题，字号比开始页的大标题小一档
    （15px 无衬线），后面再加分组时它是同级的 h2，不会和页面标题抢层级。 */
-.mcs-section-title { margin: 0 0 12px; color: var(--ink); font-size: 15px; line-height: 24px; font-weight: 500; letter-spacing: .01em; }
+.mcs-section-title { margin: 0 0 12px; color: var(--ink); font-size: calc(var(--mcs-fs) + 1px); line-height: 24px; font-weight: 500; letter-spacing: .01em; }
 
 .mcs-page > .mcs-section:first-of-type { margin-top: 24px; }
 /* 页面第一个元素就是分组时（设置页）不需要顶部的 24px：.mcs-main 已有内边距。 */
@@ -1389,14 +1413,14 @@ window.__ModuleLoader__.load({
 .mcs-preset[aria-checked="true"] .mcs-preset-dot { background: var(--accent); box-shadow: none; }
 /* 标题与标签同占第 2 列第 1 行：第 3 列让给缩略图。 */
 .mcs-preset-head { grid-column: 2; grid-row: 1; display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
-.mcs-preset-title { min-width: 0; overflow: hidden; color: var(--ink); font-size: 13.5px; line-height: 21px; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+.mcs-preset-title { min-width: 0; overflow: hidden; color: var(--ink); font-size: calc(var(--mcs-fs) - 0.5px); line-height: 21px; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
 .mcs-preset-tag {
   flex: none;
   padding: 0 7px;
   border-radius: 999px;
   box-shadow: inset 0 0 0 .5px var(--line);
   color: var(--ink3);
-  font-size: 11px;
+  font-size: max(11px, calc(var(--mcs-fs) - 3px));
   line-height: 17px;
   white-space: nowrap;
 }
@@ -1404,7 +1428,7 @@ window.__ModuleLoader__.load({
   color: var(--accent);
   box-shadow: inset 0 0 0 .5px color-mix(in srgb, var(--accent) 45%, transparent);
 }
-.mcs-preset-desc { grid-column: 2; grid-row: 2; color: var(--ink2); font-size: 12px; line-height: 19px; }
+.mcs-preset-desc { grid-column: 2; grid-row: 2; color: var(--ink2); font-size: calc(var(--mcs-fs) - 2px); line-height: 19px; }
 /* 装饰缩略图：内联 SVG 线稿，描边用 currentColor——暗色主题是纸线、亮色主题是墨线，
    一套图两种主题都成立，也没有位图要打包。线宽与圆角只在这里定，图形数据在 PRESET_ART。 */
 .mcs-preset-thumb {
@@ -1430,13 +1454,14 @@ window.__ModuleLoader__.load({
   border-radius: 999px;
   box-shadow: inset 0 0 0 .5px var(--line-strong);
   color: var(--ink2);
-  font-size: 13px;
+  font-size: calc(var(--mcs-fs) - 1px);
   line-height: 36px;
   transition: background .18s var(--ease), color .18s var(--ease), box-shadow .18s var(--ease);
 }
 .mcs-style:hover { background: var(--hover); color: var(--ink); }
-.mcs-style[aria-checked="true"] { background: var(--primary); color: var(--on-primary); box-shadow: none; }
-.mcs-style-hint { margin-top: 8px; color: var(--ink3); font-size: 12px; line-height: 19px; }
+/* 选中不只换底色：再补一道反相描边，形状上与未选项区分开（forced-colors 下由下面的媒体查询接手）。 */
+.mcs-style[aria-checked="true"] { background: var(--primary); color: var(--on-primary); box-shadow: inset 0 0 0 1px var(--on-primary); }
+.mcs-style-hint { margin-top: 8px; color: var(--ink3); font-size: calc(var(--mcs-fs) - 2px); line-height: 19px; }
 
 /* 配色：一行色卡。「纸色 / 强调色」对角切一半，是预览内容主题的色板，
    不是界面配色——所以这里允许写字面色值（由 STYLES 数据提供，不写进样式规则）。 */
@@ -1450,7 +1475,7 @@ window.__ModuleLoader__.load({
   border-radius: 999px;
   box-shadow: inset 0 0 0 .5px var(--line);
   color: var(--ink2);
-  font-size: 12.5px;
+  font-size: calc(var(--mcs-fs) - 1.5px);
   line-height: 36px;
   transition: box-shadow .18s var(--ease), color .18s var(--ease);
 }
@@ -1493,7 +1518,7 @@ window.__ModuleLoader__.load({
   background: var(--bg);
   color: var(--ink);
   font-family: var(--mono);
-  font-size: 12.5px;
+  font-size: calc(var(--mcs-fs) - 1.5px);
   line-height: 32px;
 }
 .mcs-brand-editor-hex:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
@@ -1509,7 +1534,7 @@ window.__ModuleLoader__.load({
 .mcs-brand-editor-dot:hover { transform: scale(1.08); }
 /* 选中环用「底色一圈 + 墨色一圈」：任何基准色上都看得出当前选的是哪一个。 */
 .mcs-brand-editor-dot[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--bg), 0 0 0 3.5px var(--ink); }
-.mcs-brand-editor-warn { max-width: 36em; margin-top: 8px; color: var(--danger); font-size: 12px; line-height: 19px; }
+.mcs-brand-editor-warn { max-width: 36em; margin-top: 8px; color: var(--danger); font-size: calc(var(--mcs-fs) - 2px); line-height: 19px; }
 /* live region 常驻：没有预警时不占位（有文字才让出上边距）。 */
 .mcs-brand-editor-warn:empty { margin-top: 0; }
 .mcs-brand-editor .mcs-note { margin-top: 6px; }
@@ -1518,10 +1543,10 @@ window.__ModuleLoader__.load({
    只在「含视频」档位出现，所以样式跟着开始页一起定义，不再单开一节。
    两组之间用一行小标题分开：屏幕阅读器靠 radiogroup 的 aria-label 区分，
    看得见的人需要同样的线索。 */
-.mcs-video-label { margin: 18px 0 8px; color: var(--ink2); font-size: 12.5px; line-height: 20px; }
+.mcs-video-label { margin: 18px 0 8px; color: var(--ink2); font-size: calc(var(--mcs-fs) - 1.5px); line-height: 20px; }
 .mcs-video-custom { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 12px; }
 .mcs-video-field { display: inline-flex; align-items: center; gap: 8px; }
-.mcs-video-field-label { color: var(--ink3); font-size: 12px; line-height: 20px; }
+.mcs-video-field-label { color: var(--ink3); font-size: calc(var(--mcs-fs) - 2px); line-height: 20px; }
 .mcs-video-num {
   width: 96px;
   height: 34px;
@@ -1532,7 +1557,7 @@ window.__ModuleLoader__.load({
   background: var(--bg);
   color: var(--ink);
   font-family: var(--mono);
-  font-size: 12.5px;
+  font-size: calc(var(--mcs-fs) - 1.5px);
   line-height: 32px;
   /* 原生数字输入框的上下箭头在窄栏里会把数字挤掉；Firefox 用这条属性去掉。 */
   -moz-appearance: textfield;
@@ -1541,9 +1566,9 @@ window.__ModuleLoader__.load({
 /* Chrome / Safari 的箭头是两颗伪元素，同样去掉。 */
 .mcs-video-num::-webkit-outer-spin-button,
 .mcs-video-num::-webkit-inner-spin-button { appearance: none; margin: 0; }
-.mcs-video-x { color: var(--ink3); font-size: 12.5px; line-height: 20px; }
+.mcs-video-x { color: var(--ink3); font-size: calc(var(--mcs-fs) - 1.5px); line-height: 20px; }
 /* 输入的宽高不合法时，说明行换成告警色并进 alert；只提示，不拦「开始」。 */
-.mcs-video-invalid { flex: 1 1 100%; margin: 0; color: var(--danger); font-size: 12px; line-height: 19px; }
+.mcs-video-invalid { flex: 1 1 100%; margin: 0; color: var(--danger); font-size: calc(var(--mcs-fs) - 2px); line-height: 19px; }
 
 .mcs-cta-row { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin-top: 10px; }
 .mcs-cta {
@@ -1556,15 +1581,15 @@ window.__ModuleLoader__.load({
   border-radius: var(--r-md);
   background: var(--primary);
   color: var(--on-primary);
-  font-size: 13.5px;
+  font-size: calc(var(--mcs-fs) - 0.5px);
   line-height: 20px;
   font-weight: 500;
   transition: filter .15s var(--ease), transform .3s cubic-bezier(.2, 1.2, .4, 1);
 }
 .mcs-cta:hover { filter: brightness(.94); }
 .mcs-cta:active { transform: translateY(1px); }
-.mcs-cta[disabled] { cursor: default; opacity: .72; }
-.mcs-status { margin-top: 12px; color: var(--ink2); font-size: 13px; line-height: 21px; }
+.mcs-cta[disabled], .mcs-cta[aria-disabled="true"] { cursor: default; opacity: .72; }
+.mcs-status { margin-top: 12px; color: var(--ink2); font-size: calc(var(--mcs-fs) - 1px); line-height: 21px; }
 /* 常驻的空 live region 不占位：内容改在已有节点里，读屏才会播报。
    :empty 只管外边距；伪元素照样会生成，所以圆点也要显式隐藏，否则空闲时
    按钮下面会留一个没意义的小圆点。 */
@@ -1574,9 +1599,9 @@ window.__ModuleLoader__.load({
 
 .mcs-card { padding: 18px 20px; border-radius: var(--r-lg); background: var(--card); border: .5px solid var(--line); box-shadow: var(--dsw-elevation-soft, none); }
 .mcs-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
-.mcs-row-label { font-size: 14px; line-height: 22px; }
-.mcs-note { max-width: 36em; margin-top: 10px; color: var(--ink3); font-size: 12px; line-height: 19px; }
-.mcs-error { display: flex; align-items: center; gap: 10px; margin-top: 12px; color: var(--danger); font-size: 12px; line-height: 20px; }
+.mcs-row-label { font-size: var(--mcs-fs); line-height: 22px; }
+.mcs-note { max-width: 36em; margin-top: 10px; color: var(--ink3); font-size: calc(var(--mcs-fs) - 2px); line-height: 19px; }
+.mcs-error { display: flex; align-items: center; gap: 10px; margin-top: 12px; color: var(--danger); font-size: calc(var(--mcs-fs) - 2px); line-height: 20px; }
 .mcs-retry {
   flex: none;
   height: 30px;
@@ -1584,7 +1609,7 @@ window.__ModuleLoader__.load({
   border-radius: var(--r-sm);
   box-shadow: inset 0 0 0 .5px var(--line-strong);
   color: var(--ink2);
-  font-size: 12px;
+  font-size: calc(var(--mcs-fs) - 2px);
   line-height: 30px;
 }
 .mcs-retry:hover { background: var(--hover); color: var(--ink); }
@@ -1621,7 +1646,7 @@ window.__ModuleLoader__.load({
 /* 作品页：一行一份作品（缩略图 + 标题 + 产物说明），点开在页内预览。
    列表只读存放位置里的目录，所以没有「登记 / 删除」这类动作要画。 */
 .mcs-works-top { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
-.mcs-works-count { color: var(--ink2); font-size: 13px; line-height: 20px; }
+.mcs-works-count { color: var(--ink2); font-size: calc(var(--mcs-fs) - 1px); line-height: 20px; }
 .mcs-works-actions { display: flex; align-items: center; gap: 8px; margin-left: auto; }
 .mcs-ghost {
   height: 32px;
@@ -1629,7 +1654,7 @@ window.__ModuleLoader__.load({
   border-radius: var(--r-sm);
   box-shadow: inset 0 0 0 .5px var(--line-strong);
   color: var(--ink2);
-  font-size: 12.5px;
+  font-size: calc(var(--mcs-fs) - 1.5px);
   line-height: 32px;
   white-space: nowrap;
   transition: background .18s var(--ease), color .18s var(--ease);
@@ -1687,20 +1712,20 @@ window.__ModuleLoader__.load({
   color: var(--ink3);
 }
 .mcs-work-body { display: flex; flex-direction: column; gap: 3px; min-width: 0; padding: 11px 13px 0; }
-.mcs-work-kicker { overflow: hidden; color: var(--ink3); font-family: var(--mono); font-size: 10.5px; line-height: 16px; letter-spacing: .06em; text-overflow: ellipsis; white-space: nowrap; }
+.mcs-work-kicker { overflow: hidden; color: var(--ink3); font-family: var(--mono); font-size: max(11px, calc(var(--mcs-fs) - 3.5px)); line-height: 16px; letter-spacing: .06em; text-overflow: ellipsis; white-space: nowrap; }
 .mcs-work-title {
   display: -webkit-box;
   overflow: hidden;
   color: var(--ink);
-  font-size: 13.5px;
+  font-size: calc(var(--mcs-fs) - 0.5px);
   line-height: 21px;
   font-weight: 500;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
 }
-.mcs-work-theme { overflow: hidden; color: var(--ink3); font-size: 11.5px; line-height: 17px; text-overflow: ellipsis; white-space: nowrap; }
+.mcs-work-theme { overflow: hidden; color: var(--ink3); font-size: calc(var(--mcs-fs) - 2.5px); line-height: 17px; text-overflow: ellipsis; white-space: nowrap; }
 .mcs-work-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin-top: auto; padding: 10px 12px 12px; }
-.mcs-work-date { min-width: 0; margin-right: auto; overflow: hidden; color: var(--ink3); font-size: 11.5px; line-height: 18px; font-variant-numeric: tabular-nums; text-overflow: ellipsis; white-space: nowrap; }
+.mcs-work-date { min-width: 0; margin-right: auto; overflow: hidden; color: var(--ink3); font-size: calc(var(--mcs-fs) - 2.5px); line-height: 18px; font-variant-numeric: tabular-nums; text-overflow: ellipsis; white-space: nowrap; }
 .mcs-work-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; margin-left: auto; }
 .mcs-work-act {
   flex: none;
@@ -1709,7 +1734,7 @@ window.__ModuleLoader__.load({
   border-radius: var(--r-sm);
   box-shadow: inset 0 0 0 .5px var(--line-strong);
   color: var(--ink2);
-  font-size: 12px;
+  font-size: calc(var(--mcs-fs) - 2px);
   line-height: 28px;
   white-space: nowrap;
   transition: background .18s var(--ease), color .18s var(--ease);
@@ -1749,7 +1774,7 @@ window.__ModuleLoader__.load({
   to { opacity: 1; transform: none; }
 }
 .mcs-viewer-bar { display: flex; flex: none; align-items: center; flex-wrap: wrap; gap: 8px; padding: 10px 12px 10px 16px; border-bottom: .5px solid var(--line); background: var(--card); }
-.mcs-viewer-title { flex: 1 1 140px; min-width: 0; overflow: hidden; color: var(--ink); font-size: 13px; line-height: 20px; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+.mcs-viewer-title { flex: 1 1 140px; min-width: 0; overflow: hidden; color: var(--ink); font-size: calc(var(--mcs-fs) - 1px); line-height: 20px; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
 .mcs-viewer-actions { display: flex; flex: none; align-items: center; gap: 6px; margin-left: auto; }
 .mcs-viewer-body { display: flex; flex: 1; flex-direction: column; min-height: 0; overflow: auto; }
 .mcs-viewer-body.is-page { overflow: hidden; }
@@ -1757,7 +1782,7 @@ window.__ModuleLoader__.load({
 .mcs-viewer-page { display: block; width: 100%; height: 100%; border: 0; background: var(--card); }
 .mcs-viewer-image { display: block; max-width: 100%; height: auto; background: var(--card); box-shadow: var(--dsw-elevation-soft, none); }
 .mcs-viewer-video { display: block; width: 100%; max-height: 100%; margin: auto; background: var(--dsw-alias-bg-base, var(--card)); }
-.mcs-viewer-empty { max-width: 32em; margin: auto; padding: 24px; color: var(--ink3); font-size: 12.5px; line-height: 20px; text-align: center; }
+.mcs-viewer-empty { max-width: 32em; margin: auto; padding: 24px; color: var(--ink3); font-size: calc(var(--mcs-fs) - 1.5px); line-height: 20px; text-align: center; }
 .mcs-viewer-files { display: flex; flex: none; gap: 6px; overflow-x: auto; padding: 8px 12px; border-top: .5px solid var(--line); background: var(--card); }
 .mcs-viewer-file {
   flex: none;
@@ -1769,16 +1794,16 @@ window.__ModuleLoader__.load({
   box-shadow: inset 0 0 0 .5px var(--line-strong);
   color: var(--ink2);
   font-family: var(--mono);
-  font-size: 11.5px;
+  font-size: calc(var(--mcs-fs) - 2.5px);
   line-height: 26px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .mcs-viewer-file:hover { background: var(--hover); color: var(--ink); }
 .mcs-viewer-file[aria-pressed="true"] { background: var(--primary); color: var(--on-primary); box-shadow: none; }
-.mcs-viewer-note { flex: none; padding: 6px 16px 10px; color: var(--ink3); font-size: 11.5px; line-height: 18px; }
+.mcs-viewer-note { flex: none; padding: 6px 16px 10px; color: var(--ink3); font-size: calc(var(--mcs-fs) - 2.5px); line-height: 18px; }
 /* 不在面板里预览的其它文件：折叠列出名字，信息不回退（点开仍走「在文件夹中打开」）。 */
-.mcs-viewer-more { flex: none; padding: 2px 16px 10px; color: var(--ink3); font-size: 11.5px; line-height: 18px; }
+.mcs-viewer-more { flex: none; padding: 2px 16px 10px; color: var(--ink3); font-size: calc(var(--mcs-fs) - 2.5px); line-height: 18px; }
 .mcs-viewer-more > summary { cursor: pointer; }
 .mcs-viewer-more-hint { margin-top: 4px; }
 .mcs-viewer-more-list { display: flex; flex-wrap: wrap; gap: 2px 14px; margin-top: 4px; }
@@ -1793,13 +1818,13 @@ html[data-platform="darwin"] .mcs-host-main .mcs-viewer-bar {
 /* 热点页：一行一条热点（名次 + 标题与元信息 + 做这条），和作品页一样用宽版式。
    名次用等宽数字对齐；标题可点（AIHOT 条目页），信源 / 时间 / 来龙去脉退到次级色。 */
 .mcs-hot-top { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
-.mcs-hot-source { display: inline-flex; align-items: center; gap: 8px; color: var(--ink2); font-size: 13px; line-height: 20px; }
-.mcs-hot-source-name { color: var(--ink); font-family: var(--mono); font-size: 11px; line-height: 16px; letter-spacing: .08em; }
-.mcs-hot-time { color: var(--ink3); font-size: 12px; }
+.mcs-hot-source { display: inline-flex; align-items: center; gap: 8px; color: var(--ink2); font-size: calc(var(--mcs-fs) - 1px); line-height: 20px; }
+.mcs-hot-source-name { color: var(--ink); font-family: var(--mono); font-size: max(11px, calc(var(--mcs-fs) - 3px)); line-height: 16px; letter-spacing: .08em; }
+.mcs-hot-time { color: var(--ink3); font-size: calc(var(--mcs-fs) - 2px); }
 .mcs-hot-actions { display: flex; align-items: center; gap: 8px; margin-left: auto; }
 /* 「去 AIHOT」是链接，但和旁边的「刷新」要长得一样：同一套 ghost 尺寸，去掉链接下划线。 */
 .mcs-hot-actions .mcs-ghost { display: inline-flex; align-items: center; text-decoration: none; }
-.mcs-hot-note { max-width: 40em; margin-top: 10px; color: var(--ink3); font-size: 12px; line-height: 19px; }
+.mcs-hot-note { max-width: 40em; margin-top: 10px; color: var(--ink3); font-size: calc(var(--mcs-fs) - 2px); line-height: 19px; }
 .mcs-hot-list { display: flex; flex-direction: column; gap: 2px; margin-top: 14px; }
 .mcs-hot-item {
   display: grid;
@@ -1815,15 +1840,15 @@ html[data-platform="darwin"] .mcs-host-main .mcs-viewer-bar {
   padding-top: 1px;
   color: var(--ink3);
   font-family: var(--mono);
-  font-size: 12px;
+  font-size: calc(var(--mcs-fs) - 2px);
   line-height: 20px;
   font-variant-numeric: tabular-nums;
   text-align: right;
 }
 .mcs-hot-main { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
-.mcs-hot-title { color: var(--ink); font-size: 14px; line-height: 22px; font-weight: 500; text-decoration: none; }
+.mcs-hot-title { color: var(--ink); font-size: var(--mcs-fs); line-height: 22px; font-weight: 500; text-decoration: none; }
 a.mcs-hot-title:hover { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
-.mcs-hot-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; color: var(--ink3); font-size: 11.5px; line-height: 18px; }
+.mcs-hot-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; color: var(--ink3); font-size: calc(var(--mcs-fs) - 2.5px); line-height: 18px; }
 .mcs-hot-story { color: var(--accent); text-decoration: none; }
 .mcs-hot-story:hover { text-decoration: underline; text-underline-offset: 2px; }
 .mcs-hot-use {
@@ -1833,26 +1858,26 @@ a.mcs-hot-title:hover { color: var(--accent); text-decoration: underline; text-u
   border-radius: 999px;
   box-shadow: inset 0 0 0 .5px var(--line-strong);
   color: var(--ink2);
-  font-size: 12px;
+  font-size: calc(var(--mcs-fs) - 2px);
   line-height: 30px;
   white-space: nowrap;
   transition: background .18s var(--ease), color .18s var(--ease), box-shadow .18s var(--ease);
 }
 .mcs-hot-use:hover { background: var(--primary); color: var(--on-primary); box-shadow: none; }
 .mcs-hot-foot { margin-top: 18px; }
-.mcs-link { color: var(--accent); font-size: 12.5px; line-height: 20px; text-decoration: none; }
+.mcs-link { color: var(--accent); font-size: calc(var(--mcs-fs) - 1.5px); line-height: 20px; text-decoration: none; }
 .mcs-link:hover { text-decoration: underline; text-underline-offset: 2px; }
 /* 窄面板：名次与按钮不再和正文抢宽，「做这条」落到标题下面一行。 */
 .mcs-compact .mcs-hot-item { grid-template-columns: 24px minmax(0, 1fr); }
 .mcs-compact .mcs-hot-use { grid-column: 2; justify-self: start; margin-top: 2px; }
 
 .mcs-empty { padding: 22px 20px; border-radius: var(--r-lg); background: var(--card); box-shadow: inset 0 0 0 .5px var(--line); }
-.mcs-empty-title { font-size: 14px; line-height: 22px; font-weight: 500; }
-.mcs-empty-body { max-width: 34em; margin-top: 6px; color: var(--ink3); font-size: 12.5px; line-height: 20px; }
+.mcs-empty-title { font-size: var(--mcs-fs); line-height: 22px; font-weight: 500; }
+.mcs-empty-body { max-width: 34em; margin-top: 6px; color: var(--ink3); font-size: calc(var(--mcs-fs) - 1.5px); line-height: 20px; }
 .mcs-empty-actions { margin-top: 14px; }
 
 /* 设置里的路径输入：单行、等宽字体，长路径自己截断，不撑破卡片。 */
-.mcs-field-label { display: block; color: var(--ink2); font-size: 12.5px; line-height: 20px; }
+.mcs-field-label { display: block; color: var(--ink2); font-size: calc(var(--mcs-fs) - 1.5px); line-height: 20px; }
 .mcs-field-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 .mcs-input {
   flex: 1 1 200px;
@@ -1865,13 +1890,13 @@ a.mcs-hot-title:hover { color: var(--accent); text-decoration: underline; text-u
   box-shadow: inset 0 0 0 .5px var(--line-strong);
   color: var(--ink);
   font-family: var(--mono);
-  font-size: 12.5px;
+  font-size: calc(var(--mcs-fs) - 1.5px);
 }
 .mcs-field-foot { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 12px; }
-.mcs-field-status { margin-top: 10px; color: var(--ink2); font-size: 12.5px; line-height: 20px; }
+.mcs-field-status { margin-top: 10px; color: var(--ink2); font-size: calc(var(--mcs-fs) - 1.5px); line-height: 20px; }
 .mcs-field-status[data-tone="error"] { color: var(--danger); }
 /* 设置里的保存按钮：和 36px 的输入框同高，比开始页的主按钮小一档。 */
-.mcs-cta-inline { height: 36px; padding: 0 16px; font-size: 12.5px; }
+.mcs-cta-inline { height: 36px; padding: 0 16px; font-size: calc(var(--mcs-fs) - 1.5px); }
 /* 顶部一行提示（例如「没能在文件夹里打开」）：只占一行，不打断页面结构。 */
 .mcs-notice {
   flex: none;
@@ -1879,7 +1904,7 @@ a.mcs-hot-title:hover { color: var(--accent); text-decoration: underline; text-u
   border-bottom: .5px solid var(--line);
   background: color-mix(in srgb, var(--ink) 5%, transparent);
   color: var(--ink2);
-  font-size: 12.5px;
+  font-size: calc(var(--mcs-fs) - 1.5px);
   line-height: 19px;
 }
 
@@ -1947,6 +1972,31 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-rail {
   padding-top: calc(9px + var(--dsh-frame-top-clearance, 0px));
 }
 html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top: 24px; }
+
+/* 高对比 / forced-colors：系统会把背景色与 box-shadow 强制成 Canvas，靠底色和阴影表达的
+   选中态、控件边界会整体消失（Windows 高对比模式、强制色模式）。这里用系统色把它们画回来：
+   选中态给 Highlight 描边，控件边界从 box-shadow 换成真 border（DESIGN §3.4 / §7）。 */
+@media (forced-colors: active) {
+  .mcs-nav-item[aria-current="page"],
+  .mcs-preset[aria-checked="true"],
+  .mcs-theme[aria-checked="true"],
+  .mcs-style[aria-checked="true"] {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+  .mcs-preset[aria-checked="true"] .mcs-preset-dot { background: Highlight; border: 1px solid CanvasText; }
+  .mcs-preset,
+  .mcs-input,
+  .mcs-card,
+  .mcs-style,
+  .mcs-theme,
+  .mcs-switch,
+  .mcs-cta,
+  .mcs-viewer {
+    border: 1px solid CanvasText;
+    box-shadow: none;
+  }
+}
 `
 
     // ---------------------------------------------------------------- 偏好存储
@@ -2578,7 +2628,10 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
               type: 'button',
               className: 'mcs-cta',
               onClick: onStart,
-              disabled: busy,
+              // 忙碌时用 aria-disabled 而不是 disabled：disabled 会让 Chromium 把焦点从按钮上摘掉，
+              // 键盘与读屏用户既丢焦点、也听不到「已开始」。重复点击仍被 start() 里的 busy 判断挡住。
+              'aria-disabled': busy ? 'true' : undefined,
+              'aria-busy': busy ? 'true' : undefined,
               // 可见文字只有「开始」，读屏名补上当前档位、风格与（含视频时）画幅音色，
               // 免得按下去不知道会用哪一档。
               'aria-label': busy ? t(COPY.ctaBusy) : `${t(COPY.start)}：${t(current.title)} · ${styleName}${paletteName}${videoName}`,
@@ -2594,8 +2647,10 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
               disabled: busy,
             }, t(COPY.retry))),
           // 常驻节点：live region 要先在树里，再把文字填进去，读屏才会播报。
+          // 常驻节点：live region 要先在树里，再把文字填进去，读屏才会播报。忙碌态也在这里播报，
+          // 否则按下「开始」之后对读屏用户是完全静默的。
           h('p', { className: 'mcs-status', role: 'status', 'aria-live': 'polite' },
-            status === 'done' ? t(COPY.ctaDone) : null)))
+            status === 'done' ? t(COPY.ctaDone) : busy ? t(COPY.ctaBusy) : null)))
     }
 
     // ---------------------------------------------------------------- 作品页
@@ -2823,6 +2878,60 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
           // 全屏不可用：按钮保持原样，窗口本身仍可以放大
         }
       }
+
+      // 浮层打开期间，Esc 与 Tab 还要在 document 上兜一层：网页预览是跨文档 sandbox iframe，
+      // 用户点一下页面内部，焦点就进了 iframe，浮层自己的 onKeyDown 再也收不到 keydown，
+      // Esc 会「失效」、Tab 也能一路走到宿主侧栏。这里做两件事：
+      //   1. document 捕获阶段的 Esc / Tab（焦点在浮层外时照样生效）；
+      //   2. focusin 守卫：焦点跑到浮层外（例如从 iframe 里 Tab 出来）就拉回「关闭」，
+      //      于是用户总能靠 Tab 回到浮层、再按 Esc 退出。
+      // 已知边界：焦点停留在 iframe 内容里时，父文档收不到键盘事件（跨文档隔离的固有限制），
+      // 这时要靠浮层顶栏的关闭按钮或先 Tab 出来——不假装 Esc 在任何时刻都灵。
+      useEffect(() => {
+        if (typeof document === 'undefined' || typeof document.addEventListener !== 'function') return undefined
+        const dialog = dialogRef.current
+        const focusablesOf = () => (dialog === null || dialog === undefined || typeof dialog.querySelectorAll !== 'function'
+          ? []
+          : [...dialog.querySelectorAll('summary, button:not([disabled]), [href], iframe, video, [tabindex]:not([tabindex="-1"])')])
+        const inside = (node) => dialog !== null && dialog !== undefined
+          && typeof dialog.contains === 'function' && node !== null && node !== undefined && dialog.contains(node)
+        const onKey = (event) => {
+          if (event.key === 'Escape') {
+            // 全屏时 Esc 先交给浏览器退出全屏，浮层留着；再按一次才关。
+            if (document.fullscreenElement) return
+            onClose()
+            return
+          }
+          if (event.key !== 'Tab') return
+          const focusables = focusablesOf()
+          if (focusables.length === 0) return
+          const first = focusables[0]
+          const last = focusables[focusables.length - 1]
+          const active = document.activeElement
+          const current = inside(active)
+          if (event.shiftKey && (active === first || !current)) {
+            event.preventDefault()
+            last.focus()
+          } else if (!event.shiftKey && (active === last || !current)) {
+            event.preventDefault()
+            first.focus()
+          }
+        }
+        const onFocusIn = (event) => {
+          if (dialog === null || dialog === undefined) return
+          const active = document.activeElement
+          // 焦点在 iframe 元素本身上（内容还没接收焦点）算「在里面」；此时不要抢焦点。
+          if (active !== null && active !== undefined && active.tagName === 'IFRAME' && inside(active)) return
+          if (inside(event.target) || inside(active)) return
+          closeRef.current?.focus?.()
+        }
+        document.addEventListener('keydown', onKey, true)
+        document.addEventListener('focusin', onFocusIn, true)
+        return () => {
+          document.removeEventListener('keydown', onKey, true)
+          document.removeEventListener('focusin', onFocusIn, true)
+        }
+      }, [onClose])
 
       const preview = kind === 'page' || kind === 'pdf'
         ? h('iframe', {
@@ -3137,9 +3246,13 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
       const lastRoot = useRef(works.root)
       const inputRef = useRef(null)
       const canPick = typeof pickDirectory === 'function' && !pickerUnavailable
-      // 宿主没提供作品接口时，这一组不能假装能改：说明原因并停用保存/恢复默认。
+      // 宿主没提供作品接口、或准入把请求拦下时，这一组不能假装能改：说明原因并停用保存/恢复默认。
+      // 一次瞬时 5xx / 断网不锁：设置页自己没有任何重试入口，锁住就等于把人堵死
+      // （解锁目前只能靠切到作品页点刷新）。
       const problem = works.status === 'error' ? worksProblem(works, t) : ''
-      const locked = problem !== ''
+      const lockedCode = String(works?.error ?? '')
+      const locked = works.status === 'error'
+        && ['', 'read-failed', 'http-404', 'unauthorized', 'http-401', 'http-403', 'forbidden'].includes(lockedCode)
       // 作品列表先到 / 保存后回到新位置时同步输入框；用户正在改的草稿不被覆盖。
       useEffect(() => {
         if (works.root !== '' && works.root !== lastRoot.current) {
@@ -3607,7 +3720,7 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
          * Workspace：已有包含它的 Workspace 就直接用；没有就登记一个（`create` 对同一路径幂等）。
          * 宿主没有工作区服务、或登记失败时返回 null，退回当前工作区（草稿里另有「写不进就停下」的兜底）。
          */
-        const resolveWorkspace = (path) => {
+        const resolveWorkspace = (path, createPath = path) => {
           if (typeof path !== 'string' || path === '') return null
           try {
             // 工作区是可选服务：优先用面板注入时拿到的实例，再退回 ctx 上的同名服务。
@@ -3626,7 +3739,7 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
             }
             const create = service?.create
             if (typeof create !== 'function') return null
-            return { pending: create({ path }) }
+            return { pending: create({ path: createPath }) }
           } catch {
             return null
           }
@@ -3637,8 +3750,13 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
          * 都是开新会话、把指令追加进草稿、成功后回一句「去会话里补什么」；
          * 有存放位置时先落到对应的 Workspace 里，会话才写得进作品目录。
          */
-        const openWorkDraft = (prompt, doneText, workspacePath = '') => {
+        const openWorkDraft = (prompt, doneText, workspacePath = '', workspaceCreatePath = workspacePath) => {
           setNotice('')
+          // 顺手把开始页的旧错误 / 旧状态清掉：两个动作共用一份 busy 与 live region，
+          // 不清的话「开始」失败过一次之后，开始页会一直挂着旧错误和「重试」，
+          // 点它等于再开一个会话、把同一段指令又追加一遍。
+          setError('')
+          setStatus('idle')
           setBusy(true)
           const start = (workspaceId) => {
             openDraft(prompt, () => {
@@ -3651,7 +3769,7 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
               setNotice(`${t(COPY.startFailed)}${String((cause && cause.message) || cause)}`)
             }, workspaceId)
           }
-          const resolved = resolveWorkspace(workspacePath)
+          const resolved = resolveWorkspace(workspacePath, workspaceCreatePath)
           if (resolved === null) {
             start(undefined)
             return
@@ -3685,9 +3803,12 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
         const editWork = (work) => {
           if (busy) return
           const root = workRoot()
-          // 作品目录在存放位置下；列表接口没给目录时退回存放位置（草稿里的兜底句会指过去）。
-          const target = root !== '' ? root : (typeof work?.folder === 'string' ? work.folder : '')
-          openWorkDraft(editPrompt(work, t, { root }), t(COPY.editStarted), target)
+          // 作品自己的目录优先：这样「只把作品目录登记成 Workspace」的用户也能复用那个工作区；
+          // 列表接口没给目录时退回存放位置（草稿里的兜底句会指过去）。
+          const target = typeof work?.folder === 'string' && work.folder !== ''
+            ? work.folder
+            : root
+          openWorkDraft(editPrompt(work, t, { root }), t(COPY.editStarted), target, root !== '' ? root : target)
         }
 
         /**
@@ -4063,9 +4184,11 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
 
       // 本机若装了 better-sidebar（DSH 右侧栏），顺带注册一个同名标签页；没装就跳过。
       try {
-        const registerTab = (service) => {
+        // 用注入作用域自己的 effect：betterSidebar 若在插件生命周期内重建，旧注册随作用域回收，
+        // 不会在右侧栏留下两个同名标签（插件 ctx 的 effect 不会因为服务重建而被回收）。
+        const registerTab = (service, effect) => {
           if (service === undefined || typeof service.registerTab !== 'function') return
-          ctx.effect(() => service.registerTab({
+          effect(() => service.registerTab({
             id: `${PACKAGE_NAME}:panel`,
             title: () => i18n.text(COPY.sidebar),
             description: () => i18n.text(COPY.tabDescription),
@@ -4076,7 +4199,10 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
           }), 'dsh-multichannel-story: better-sidebar tab')
         }
         if (typeof ctx.inject === 'function') {
-          ctx.inject(['betterSidebar'], (scope) => registerTab(scope?.betterSidebar ?? scope?.get?.('betterSidebar')))
+          ctx.inject(['betterSidebar'], (scope) => {
+            const effect = typeof scope?.effect === 'function' ? (fn, label) => scope.effect(fn, label) : (fn, label) => ctx.effect(fn, label)
+            registerTab(scope?.betterSidebar ?? scope?.get?.('betterSidebar'), effect)
+          })
         }
       } catch (cause) {
         console.warn('[dsh-multichannel-story] better-sidebar tab skipped:', cause)

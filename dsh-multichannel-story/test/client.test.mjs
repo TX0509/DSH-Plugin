@@ -616,14 +616,18 @@ test('开始页：打开会话期间按钮禁用并显示进行中，成功后�
 
   const busyTree = internals.StartPage({ ...base, busy: true, status: 'idle' })
   const busyCta = byClass(busyTree, 'mcs-cta')
-  assert.equal(busyCta.props.disabled, true, '忙碌时要禁用，避免连点开两个会话')
+  // 忙碌态用 aria-disabled 保住焦点（disabled 会让 Chromium 把焦点摘掉，读屏用户就丢了位置）；
+  // 重复点击由 start() 里的 busy 判断挡住，所以这里同时断言真的没有设 disabled。
+  assert.equal(busyCta.props['aria-disabled'], 'true', '忙碌时要标成 aria-disabled，避免连点开两个会话')
+  assert.equal(busyCta.props.disabled, undefined, '不要用 disabled：焦点会被摘掉')
   assert.ok(texts(busyTree).includes(internals.COPY.ctaBusy.zh), '忙碌时按钮文案要变')
+  assert.ok(texts(busyTree).includes(internals.COPY.ctaBusy.zh), '忙碌态也要进 live region，读屏才听得到')
 
   const doneTree = internals.StartPage({ ...base, busy: false, status: 'done' })
   const status = byClass(doneTree, 'mcs-status')
   assert.equal(status.props.role, 'status')
   assert.ok(texts(doneTree).includes(internals.COPY.ctaDone.zh))
-  assert.equal(byClass(doneTree, 'mcs-cta').props.disabled, false)
+  assert.equal(byClass(doneTree, 'mcs-cta').props['aria-disabled'], undefined)
 })
 
 test('开始页：出错时给出可重试的提示', () => {
@@ -1328,15 +1332,33 @@ test('设置页：两个分组（入口与偏好 / 存放位置），用分组�
 
 test('分组标题的字号小于页面大标题（设置页会继续加分组）', () => {
   const source = readFileSync(CLIENT_FILE, 'utf8')
+  // 正文与小字现在都由 --mcs-fs 派生（跟随宿主「正文字号」设置，DESIGN §3.2），
+  // 这里按默认 14px 折算成像素再比较，顺便守住「字号必须来自 --mcs-fs」这条。
+  const BASE = 14
   const size = (selector) => {
-    const match = source.match(new RegExp(`\\${selector} \\{[^}]*font-size: ([\\d.]+)px`, 'u'))
+    const match = source.match(new RegExp(`\\${selector} \\{[^}]*font-size: ([^;]+);`, 'u'))
     assert.ok(match !== null, `${selector} 应有 font-size`)
-    return Number(match[1])
+    const value = match[1].trim()
+    const plain = /^([\d.]+)px$/u.exec(value)
+    if (plain !== null) return Number(plain[1])
+    const scaled = /^calc\(var\(--mcs-fs\) ([+-]) ([\d.]+)px\)$/u.exec(value)
+    assert.ok(scaled !== null, `${selector} 的 font-size 要么是固定 px，要么由 --mcs-fs 派生，实际是 ${value}`)
+    return scaled[1] === '-' ? BASE - Number(scaled[2]) : BASE + Number(scaled[2])
   }
   assert.ok(size('.mcs-section-title') <= 16, '分组标题不该用大字号')
   assert.ok(size('.mcs-section-title') < size('.mcs-title'), '分组标题要比页面大标题小一档')
   // 页面第一个元素就是分组时不留 24px 顶部间距，否则标题会掉到内容中间。
   assert.match(source, /\.mcs-page > \.mcs-section:first-child \{ margin-top: 0; \}/u)
+})
+
+test('字号跟随宿主正文设置：--mcs-fs 取自 --dsh-content-font-size，且没有自建的固定小字阶梯', () => {
+  const source = readFileSync(CLIENT_FILE, 'utf8')
+  // DESIGN §3.2：正文跟随 --dsh-content-font-size；插件不自建一套字号阶梯。
+  assert.match(source, /\.mcs-root \{[^}]*--mcs-fs: var\(--dsh-content-font-size, 14px\)/u)
+  const styleBlock = source.slice(source.indexOf('const STYLE = `'), source.indexOf('/* 桌面窗口 chrome'))
+  const fixed = [...styleBlock.matchAll(/font-size: ([\d.]+)px/gu)].map((match) => Number(match[1]))
+  // 只剩两个页面大标题固定（30 / 26）：把正文调到 22px 时不让标题把版式撑破。
+  assert.deepEqual([...new Set(fixed)].sort((left, right) => left - right), [26, 30])
 })
 
 test('插件详情页的配置卡片包含开关与说明', () => {
@@ -1598,13 +1620,14 @@ test('打开期间按钮禁用并显示进行中；完成后给出状态', async
   const mounted = mountPanel(fake)
   byClass(mounted.tree, 'mcs-cta').props.onClick()
 
-  assert.equal(byClass(mounted.tree, 'mcs-cta').props.disabled, true, '忙碌时要禁用，避免连点')
+  assert.equal(byClass(mounted.tree, 'mcs-cta').props['aria-disabled'], 'true', '忙碌时要标成 aria-disabled，避免连点')
+  assert.equal(byClass(mounted.tree, 'mcs-cta').props.disabled, undefined, '保留焦点')
   assert.ok(texts(mounted.tree).includes(internals.COPY.ctaBusy.zh))
 
   resolveStart()
   await Promise.resolve()
   await Promise.resolve()
-  assert.equal(byClass(mounted.tree, 'mcs-cta').props.disabled, false)
+  assert.equal(byClass(mounted.tree, 'mcs-cta').props['aria-disabled'], undefined)
   assert.ok(texts(mounted.tree).includes(internals.COPY.ctaDone.zh), '完成后要给出状态')
 })
 
@@ -1621,7 +1644,7 @@ test('打开失败：解除忙碌、给出错误与可点的重试', async () =>
   await Promise.resolve()
   await Promise.resolve()
 
-  assert.equal(byClass(mounted.tree, 'mcs-cta').props.disabled, false, '失败后要能再点')
+  assert.equal(byClass(mounted.tree, 'mcs-cta').props['aria-disabled'], undefined, '失败后要能再点')
   assert.match(texts(mounted.tree).join(' '), /nope/u)
   const retry = byClass(mounted.tree, 'mcs-retry')
   assert.ok(retry !== undefined)
@@ -3324,6 +3347,49 @@ test('面板：热点加载中切走再切回，不会重复发请求', async ()
     releaseHot()
     await settle()
     assert.ok(byClass(mounted.tree, 'mcs-hot-list') !== undefined)
+  } finally {
+    delete globalThis.fetch
+  }
+})
+
+// ---------------------------------------------------------------- 硬化回归
+
+test('设置页：只有「没有接口 / 准入拦下」才锁死，瞬时 5xx 仍然能保存', () => {
+  const withWorks = (error) => ({ ...internals.EMPTY_WORKS, status: 'error', error, root: '/tmp/works', displayRoot: '/tmp/works', exists: true })
+  const saveButton = (error) => byClass(internals.SettingsPage(settingsProps({ works: withWorks(error) })), 'mcs-cta mcs-cta-inline')
+  // 接口不存在 / 被准入拦下：这一组确实没法改，停用保存并要求先解决。
+  for (const error of ['read-failed', 'http-404', 'unauthorized', 'http-403']) {
+    assert.equal(saveButton(error).props.disabled, true, `${error} 应锁死保存`)
+  }
+  // 瞬时故障（5xx / 断网）：设置页自己没有重试入口，锁住就等于把人堵死。
+  for (const error of ['http-500', 'http-502', 'Failed to fetch']) {
+    assert.equal(saveButton(error).props.disabled, false, `${error} 不该锁死保存`)
+  }
+})
+
+test('作品页：「继续编辑」按作品目录匹配工作区，新建时仍登记在存放位置', async () => {
+  stubWorksFetch([editableWork()])
+  const created = []
+  try {
+    const fake = fakeContext({
+      workspaces: {
+        // 只登记了这份作品自己的目录：匹配要看作品目录，不能因为是存放位置的子目录就漏掉。
+        list: { getSnapshot: () => ({ items: [{ workspaceId: 'ws-w1', path: '/tmp/works/w1' }] }) },
+        create: (input) => {
+          created.push(input)
+          return Promise.resolve({ workspaceId: 'ws-new', path: input.path })
+        },
+      },
+    })
+    const mounted = mountPanel(fake)
+    await settle()
+    navTo(mounted.tree, 'works').props.onClick()
+    await settle()
+    const edit = flatten(mounted.tree).find((button) => hasClass(button, 'mcs-work-act') && texts(button).includes(internals.COPY.workEdit.zh))
+    edit.props.onClick()
+    await settle()
+    assert.equal(fake.started.at(-1)[0], 'ws-w1', '复用包含作品目录的工作区')
+    assert.deepEqual(created, [], '已经有包含它的工作区，就不要再登记一个')
   } finally {
     delete globalThis.fetch
   }

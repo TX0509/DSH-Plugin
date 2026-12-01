@@ -133,6 +133,29 @@ test('存放位置不能是盘根、家目录或家目录上级，也不能是�
   assert.equal(checkRootShape(child, home), 'ok', '家目录里的子目录照常可用')
 })
 
+test('存放位置：指向家目录 / 盘根的符号链接也不认（按真实路径判断）', (t) => {
+  const home = tempDir(t, 'mcs-home-')
+  const linkRoot = tempDir(t, 'mcs-link-')
+  const toHome = join(linkRoot, 'homelink')
+  const toRoot = join(linkRoot, 'rootlink')
+  try {
+    symlinkSync(home, toHome, 'dir')
+    symlinkSync(resolve('/'), toRoot, 'dir')
+  } catch {
+    t.skip('这个平台/权限不允许建符号链接')
+    return
+  }
+  // 字符串比较看不出问题（/tmp/xxx/homelink 既不是家目录也不是它的上级），
+  // 只有按真实路径判断才挡得住：否则存进配置后扫描与「删除」会作用在真实的家目录上。
+  assert.equal(checkRootShape(toHome, home), 'is-home', '链到家目录要按家目录拒绝')
+  assert.equal(checkRootShape(toRoot, home), 'is-root', '链到盘根要按盘根拒绝')
+  const okChild = join(home, 'Documents', WORKS_DIR_NAME)
+  mkdirSync(okChild, { recursive: true })
+  const toChild = join(linkRoot, 'childlink')
+  symlinkSync(okChild, toChild, 'dir')
+  assert.equal(checkRootShape(toChild, home), 'ok', '家目录里子目录的链接仍然是可用的存放位置')
+})
+
 // ---------------------------------------------------------------- 配置
 
 test('配置：默认值、保存、重启后读回、恢复默认', (t) => {
@@ -194,6 +217,23 @@ test('配置坏了不影响启动：按默认位置处理', (t) => {
   assert.equal(store.info().root, defaultWorksRoot(home))
 })
 
+test('配置：root 被手改成家目录 / 盘根时按默认位置处理，不让坏值直达扫描与删除', (t) => {
+  const home = tempDir(t, 'mcs-home-')
+  const dshHome = tempDir(t, 'mcs-dsh-')
+  const file = join(dshHome, 'multichannel-story', CONFIG_FILE)
+  // 写路径（saveRoot）有形状校验，读路径必须重新校验一遍：配置可能被手改、或来自旧版本。
+  // 不校验的话，scanWorks 会把整片真实目录列成作品，trashWork 还会把它们挪进 .trash。
+  put(file, JSON.stringify({ root: home }))
+  const store = createWorksStore({ dshHome, home })
+  assert.equal(store.info().root, defaultWorksRoot(home), '家目录不认')
+  assert.equal(store.info().custom, false, '无效配置不算自定义位置')
+  put(file, JSON.stringify({ root: resolve('/') }))
+  assert.equal(store.info().root, defaultWorksRoot(home), '盘根不认')
+  const valid = join(home, 'Documents', WORKS_DIR_NAME)
+  put(file, JSON.stringify({ root: `  ${valid}  ` }))
+  assert.equal(store.info().root, resolve(valid), '合法配置照常读回（去掉两侧空白）')
+})
+
 // ---------------------------------------------------------------- 扫描
 
 test('扫描：识别网页 / 卡片 / 视频，标题取 article.md，按时间倒序', (t) => {
@@ -238,7 +278,14 @@ test('扫描：识别网页 / 卡片 / 视频，标题取 article.md，按时间
   assert.equal(cardWork.cover, 'cards/output/xhs-01-cover.png', '首图优先 xhs-01')
   assert.equal(cardWork.entry, 'cards/output/xhs-01-cover.png', '没有 HTML 时用封面当入口')
   assert.deepEqual(cardWork.counts, { pages: 0, cards: 2, covers: 1, videos: 0 })
-  assert.equal(cardWork.files.length, 3)
+  // 3 张卡片 + article.md：底稿这类「不预览但属于作品」的文件也要进清单，
+  // 作品浮层底部的「其他文件 N 个」靠它们才有内容。
+  assert.deepEqual(cardWork.files.map((file) => file.path).sort(), [
+    'article.md',
+    'cards/output/wechat-21x9.png',
+    'cards/output/xhs-01-cover.png',
+    'cards/output/xhs-02.png',
+  ])
 
   assert.equal(pageWork.kind, 'page')
   assert.equal(pageWork.entry, '一篇很长的文章.html')
@@ -256,6 +303,15 @@ test('扫描：没有 article.md / 没有产物 / 位置不存在时的表现', 
 
   const missing = join(root, '不存在')
   assert.deepEqual(scanWorks(missing), { items: [], total: 0, truncated: false })
+})
+
+test('扫描：只有 markdown / json 的目录不算作品', (t) => {
+  const root = tempDir(t, 'mcs-root-')
+  // 底稿类文件会进作品清单（浮层的「其他文件」要用），但它们本身不构成「一份作品」，
+  // 否则「随便一个放了几份 markdown 的文件夹」都会被列成作品、还能被删除。
+  put(join(root, '草稿箱', 'article.md'), '# 还没做\n')
+  put(join(root, '草稿箱', 'annotations.json'), '{}')
+  assert.deepEqual(scanWorks(root).items, [])
 })
 
 test('扫描：多个 HTML 按实际页数统计，入口仍是第一个', (t) => {
@@ -442,6 +498,29 @@ test('删除：普通目录（没有产物、不在作品页）不动，只删�
   put(join(root, '随便一个目录', 'notes.txt'), 'x')
   assert.deepEqual(trashWork(root, '随便一个目录'), { error: 'not-found' })
   assert.equal(existsSync(join(root, '随便一个目录', 'notes.txt')), true, '普通目录必须原样保留')
+})
+
+test('删除：只有图片、没有技能产物的目录不动（存放位置被指到已有文件夹时的保险）', (t) => {
+  // 用户完全可以把存放位置指到 ~/Desktop 这类已有目录：那里每个带截图的普通文件夹都会被
+  // 列成「作品」（describeWork 只要求有一个图片文件）。删除必须再查一层「是不是技能写的项目」，
+  // 否则点一下就把真实文件夹 rename 进 .trash —— .trash 没有任何界面入口，用户会当成丢了。
+  const root = tempDir(t, 'mcs-root-')
+  put(join(root, '税单', 'scan.jpg'), 'jpg')
+  put(join(root, '截图', 'shot.png'), 'png')
+  put(join(root, '素材', '成片.mp4'), 'mp4')
+  assert.deepEqual(trashWork(root, '税单'), { error: 'not-found' }, '只有图片不算作品')
+  assert.deepEqual(trashWork(root, '截图'), { error: 'not-found' })
+  assert.deepEqual(trashWork(root, '素材'), { error: 'not-found' }, '只有视频也不算')
+  assert.equal(existsSync(join(root, '税单', 'scan.jpg')), true)
+
+  // 技能写过的项目目录照常可删：三种标记任一即可（作品页本来就要求至少有产物）。
+  put(join(root, '一份长文', 'article.md'), '# 标题\n')
+  put(join(root, '一份长文', '长图.png'), 'png')
+  assert.equal(trashWork(root, '一份长文').trashed !== undefined, true, '有底稿就是作品')
+  put(join(root, '一份卡片', 'cards', 'output', 'xhs-01.png'), 'png')
+  assert.equal(trashWork(root, '一份卡片').trashed !== undefined, true, '有卡片输出就是作品')
+  put(join(root, '一份网页', 'index.html'), '<html></html>')
+  assert.equal(trashWork(root, '一份网页').trashed !== undefined, true, '有入口 HTML 就是作品')
 })
 
 test('删除：存放位置里的 .trash 是符号链接时拒绝，不把作品移出存放位置', (t) => {

@@ -39,7 +39,7 @@
  * @module dsh-multichannel-story
  */
 
-import { createReadStream, readFileSync, statSync } from 'node:fs'
+import { closeSync, createReadStream, fstatSync, openSync, readFileSync, statSync } from 'node:fs'
 import { extname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -224,7 +224,13 @@ export function readJson(req, max = 16 * 1024) {
     }
     let size = 0
     let tooLarge = false
+    let settled = false
     const chunks = []
+    const fail = (code, status) => {
+      if (settled) return
+      settled = true
+      reject(Object.assign(new Error(code), { status }))
+    }
     req.on('data', (chunk) => {
       if (tooLarge) return
       size += chunk.length
@@ -238,17 +244,25 @@ export function readJson(req, max = 16 * 1024) {
       chunks.push(chunk)
     })
     req.on('end', () => {
-      if (tooLarge) {
-        reject(Object.assign(new Error('too-large'), { status: 413 }))
-        return
-      }
+      if (settled) return
+      if (tooLarge) return fail('too-large', 413)
       try {
-        resolve(JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}'))
+        const body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}')
+        settled = true
+        resolve(body)
       } catch {
-        reject(Object.assign(new Error('bad-json'), { status: 400 }))
+        fail('bad-json', 400)
       }
     })
-    req.on('error', reject)
+    // 客户端半途断开时 'end' 不一定会来：不补这两个分支，Promise 会永远挂在这里，
+    // 闭包与监听器都留在 IncomingMessage 上（反复半开 POST 就是一条慢速资源耗尽面）。
+    req.on('aborted', () => fail('aborted', 400))
+    req.on('close', () => fail('aborted', 400))
+    req.on('error', (error) => {
+      if (settled) return
+      settled = true
+      reject(error)
+    })
   })
 }
 
@@ -279,6 +293,27 @@ function snapshot(store) {
 
 function serveFile(req, res, file, size) {
   const extension = extname(file).toLowerCase()
+  // 打开一次、按 fd 取真实大小：`size` 是 resolveWorkFile 那一刻的快照，而作品正在被技能
+  // 反复重写（重出网页、重渲视频），中间变大/变小时 content-length 会与流不符，客户端截断或等到超时。
+  let handle
+  try {
+    handle = openSync(file, 'r')
+    size = fstatSync(handle).size
+  } catch {
+    try {
+      if (handle !== undefined) closeSync(handle)
+    } catch {
+      // 关不掉也不影响结论
+    }
+    return notFound(res)
+  }
+  const closeHandle = () => {
+    try {
+      closeSync(handle)
+    } catch {
+      // 已经关过
+    }
+  }
   const headers = {
     'content-type': MIME[extension] ?? 'application/octet-stream',
     'x-content-type-options': 'nosniff',
@@ -290,19 +325,21 @@ function serveFile(req, res, file, size) {
   // 能带着用户会话调宿主接口。这里补一层文档级 sandbox（顶层文档同样生效），
   // 与 iframe 上的 sandbox 属性一致——两条打开路径都被隔离。
   if (extension === '.html' || extension === '.htm') {
-    headers['content-security-policy'] = 'sandbox allow-scripts allow-popups allow-forms'
+    headers['content-security-policy'] = "sandbox allow-scripts allow-popups allow-forms; frame-ancestors 'self'"
   } else if (extension === '.svg') {
-    headers['content-security-policy'] = "script-src 'none'"
+    // SVG 没有 sandbox 这条通道，但同样不许跑脚本；顺便禁止被第三方站点嵌入。
+    headers['content-security-policy'] = "script-src 'none'; frame-ancestors 'self'"
   }
 
   const range = req.method === 'GET' ? parseRange(req.headers?.range, size) : null
   if (range === null) {
     res.writeHead(200, { ...headers, 'content-length': String(size) })
     if (req.method === 'HEAD') {
+      closeHandle()
       res.end()
       return
     }
-    createReadStream(file)
+    createReadStream(file, { fd: handle, autoClose: true })
       .on('error', () => {
         try {
           res.destroy()
@@ -319,7 +356,7 @@ function serveFile(req, res, file, size) {
     'content-length': String(range.end - range.start + 1),
     'content-range': `bytes ${range.start}-${range.end}/${size}`,
   })
-  createReadStream(file, { start: range.start, end: range.end })
+  createReadStream(file, { fd: handle, start: range.start, end: range.end, autoClose: true })
     .on('error', () => {
       try {
         res.destroy()
@@ -368,12 +405,20 @@ export function parseRange(header, size) {
  * @returns {(req: object, res: object) => Promise<void>}
  */
 export function createWorksRouter({ store, requestRejection, hot = createHotService() }) {
-  return async function handle(req, res) {
+  const route = async (req, res) => {
     // 宿主自己的 Host/Origin 围栏 + 浏览器认证。这一步同时挡住 DNS rebinding
     // （那种场景下 Origin 与 Host 会一起变成攻击者的域名，只比这两者没用）。
-    const rejection = typeof requestRejection === 'function' ? requestRejection(req) : undefined
+    let rejection
+    try {
+      rejection = typeof requestRejection === 'function' ? requestRejection(req) : undefined
+    } catch {
+      // 围栏自己出错一律按拒绝处理：绝不能让「围栏坏了」等价于「没有围栏」。
+      return sendJson(res, 403, { error: 'forbidden' })
+    }
     if (rejection !== undefined) {
-      return sendJson(res, rejection, { error: rejection === 401 ? 'unauthorized' : 'forbidden' })
+      // 准入结果来自外部服务：状态码不合法时按 403 拒绝，而不是让 writeHead 抛出去。
+      const status = Number.isInteger(rejection) && rejection >= 400 && rejection <= 599 ? rejection : 403
+      return sendJson(res, status, { error: status === 401 ? 'unauthorized' : 'forbidden' })
     }
     if (!originAllowed(req.headers)) {
       return sendJson(res, 403, { error: 'origin' })
@@ -442,6 +487,21 @@ export function createWorksRouter({ store, requestRejection, hot = createHotServ
     const resolved = resolveWorkFile(store.resolveRoot(), match[1], match[2])
     return resolved === null ? notFound(res) : serveFile(req, res, resolved.file, resolved.size)
   }
+
+  // 兜底：路由里任何未预期异常都要回一个稳定的 500，而不是把 rejected promise 交给宿主
+  // （宿主若没有 await/catch，就变成进程级的 unhandledRejection）。已经发出去的响应只断开连接。
+  return async function handle(req, res) {
+    try {
+      await route(req, res)
+    } catch {
+      try {
+        if (res.headersSent) res.destroy()
+        else sendJson(res, 500, { error: 'internal' })
+      } catch {
+        // 连接已经断了：没有可做的事
+      }
+    }
+  }
 }
 
 /**
@@ -502,15 +562,32 @@ export function apply(ctx) {
     const store = createWorksStore()
     // 每次请求现取 connection：它承载宿主的 Host/Origin 围栏与浏览器认证
     // （`requestRejection()` 同步返回 401/403/undefined，与 open-in-app 同一套）。
-    // 没有这个服务（极少见）时退回插件自己的同源围栏，文件照样只读。
+    //
+    // 三条纪律（以前这里是「取不到就放行」）：
+    //   - 服务在、返回 401/403 → 照旧拦下；
+    //   - 服务在、但 `requestRejection()` 自己抛错 → 按拒绝处理（403），不放行；
+    //   - 服务整个不在（headless / 老宿主 / 正在销毁）→ 降级成只剩同源围栏，并 warn 一次。
+    //     这一档是「宿主没有这道门」时的兼容路径，不能假装它等于有门。
+    let warnedNoFence = false
     const requestRejection = (req) => {
+      let connection
       try {
-        const connection = scope?.get?.('connection') ?? ctx.get?.('connection')
-        return typeof connection?.requestRejection === 'function' ? connection.requestRejection(req) : undefined
+        connection = scope?.get?.('connection') ?? ctx.get?.('connection')
       } catch {
-        // 取不到服务就按「没有围栏」处理：这跟装在有 connection 的宿主上的行为一致，
-        // 不会因为一次内部异常把整页锁死。
+        connection = undefined
+      }
+      if (typeof connection?.requestRejection !== 'function') {
+        if (!warnedNoFence) {
+          warnedNoFence = true
+          ctx.logger?.warn?.('dsh-multichannel-story: no connection service; works routes fall back to a same-origin fence only')
+        }
         return undefined
+      }
+      try {
+        return connection.requestRejection(req)
+      } catch {
+        // 围栏自身出错不能变成「没有围栏」：那是这个插件唯一的准入判断。
+        return 403
       }
     }
     const router = createWorksRouter({ store, requestRejection })

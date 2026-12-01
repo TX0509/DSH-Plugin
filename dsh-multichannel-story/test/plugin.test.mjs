@@ -21,6 +21,7 @@ import {
   loadBundledSkill,
   originAllowed,
   parseRange,
+  readJson,
   withWorksRoot,
 } from '../index.js'
 import { createWorksStore, defaultWorksRoot } from '../works.js'
@@ -547,13 +548,17 @@ test('作品路由：HTML 带 sandbox CSP，SVG 禁脚本（同源新标签页�
   await router(fakeReq({ url: `${WORKS_BASE}/works/proj/index.html`, headers: { host: '127.0.0.1:1' } }), html)
   await htmlDone
   assert.equal(html.status, 200)
-  assert.equal(html.headers['content-security-policy'], 'sandbox allow-scripts allow-popups allow-forms')
+  assert.equal(
+    html.headers['content-security-policy'],
+    "sandbox allow-scripts allow-popups allow-forms; frame-ancestors 'self'",
+    'sandbox 无 allow-same-origin → 作品页是 opaque origin；frame-ancestors 挡住第三方站点嵌入',
+  )
 
   const svg = fakeRes()
   const svgDone = finished(svg)
   await router(fakeReq({ url: `${WORKS_BASE}/works/proj/logo.svg`, headers: { host: '127.0.0.1:1' } }), svg)
   await svgDone
-  assert.equal(svg.headers['content-security-policy'], "script-src 'none'")
+  assert.equal(svg.headers['content-security-policy'], "script-src 'none'; frame-ancestors 'self'", 'SVG 同样禁脚本、禁被第三方嵌入')
   assert.equal(html.headers['accept-ranges'], 'bytes')
 })
 
@@ -743,4 +748,70 @@ test('热点路由：和作品路由同一套围栏（跨站与未登录一律�
   await gated(fakeReq({ url: `${WORKS_BASE}/api/hot`, headers: { host: '127.0.0.1:1' } }), unauthorized)
   assert.equal(unauthorized.status, 401)
   assert.equal(hot.calls.length, 0)
+})
+
+// ---------------------------------------------------------------- 硬化：准入、兜底、解析
+
+test('作品路由：围栏抛错或给出非法状态码时一律拒绝，绝不放行', async (t) => {
+  const { store, root } = routerFixture(t)
+  put(join(root, 'proj', 'index.html'), '<html></html>')
+
+  // 围栏自己炸了：不能等价于「没有围栏」。
+  const broken = createWorksRouter({ store, requestRejection: () => { throw new Error('boom') } })
+  const denied = fakeRes()
+  await broken(fakeReq({ url: `${WORKS_BASE}/api/works`, headers: { host: '127.0.0.1:1' } }), denied)
+  assert.equal(denied.status, 403)
+  assert.equal(denied.json().error, 'forbidden')
+
+  // 返回值不是合法状态码（宿主服务换实现、返回 true/字符串时）：按 403，而不是让 writeHead 抛出去。
+  for (const bogus of [true, 'no', 200, 999]) {
+    const router = createWorksRouter({ store, requestRejection: () => bogus })
+    const res = fakeRes()
+    await router(fakeReq({ url: `${WORKS_BASE}/api/works`, headers: { host: '127.0.0.1:1' } }), res)
+    assert.equal(res.status, 403, `非法状态码 ${String(bogus)} 要收敛成 403`)
+  }
+})
+
+test('作品路由：内部异常回 500，不把 rejected promise 抛给宿主', async (t) => {
+  const { home, dshHome } = routerFixture(t)
+  const store = createWorksStore({ dshHome, home })
+  // 让列表接口里的扫描抛错（模拟磁盘/权限故障），路由必须自己收住。
+  const broken = {
+    ...store,
+    info: () => { throw new Error('disk gone') },
+  }
+  const router = createWorksRouter({ store: broken })
+  const res = fakeRes()
+  await router(fakeReq({ url: `${WORKS_BASE}/api/works`, headers: { host: '127.0.0.1:1' } }), res)
+  assert.equal(res.status, 500)
+  assert.equal(res.json().error, 'internal')
+})
+
+test('readJson：客户端半途断开时 reject（不让 Promise 永远挂着）', async () => {
+  const handlers = {}
+  const req = {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    on(event, handler) {
+      handlers[event] = [...(handlers[event] ?? []), handler]
+      return req
+    },
+    destroy() {},
+  }
+  const pending = readJson(req)
+  // 一个字节都不发就断开：真实 IncomingMessage 这时未必会发 'end'。
+  for (const listener of handlers.aborted ?? []) listener()
+  await assert.rejects(pending, (error) => error.status === 400 && error.message === 'aborted')
+})
+
+test('serveFile：content-length 按打开时的真实大小，不吃旧快照', async (t) => {
+  const { router, root } = routerFixture(t)
+  const file = join(root, 'proj', 'clip.mp4')
+  put(file, '0123456789')
+  const res = fakeRes()
+  const done = finished(res)
+  await router(fakeReq({ url: `${WORKS_BASE}/works/proj/clip.mp4`, headers: { host: '127.0.0.1:1' } }), res)
+  await done
+  assert.equal(res.headers['content-length'], '10')
+  assert.equal(res.text(), '0123456789')
 })

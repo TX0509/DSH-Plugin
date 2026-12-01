@@ -13,9 +13,9 @@
  * mkdir 存放位置、写配置文件、把作品目录 rename 进 `.trash`。
  */
 
-import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, realpathSync, renameSync, statSync, writeFileSync } from 'node:fs'
+import { closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, realpathSync, renameSync, statSync, writeSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { join, normalize, resolve, sep } from 'node:path'
+import { basename, dirname, join, normalize, resolve, sep } from 'node:path'
 
 /** 存放位置里的目录名。中文名跟着产品名走，不随界面语言变。 */
 export const WORKS_DIR_NAME = '内容工作台'
@@ -39,6 +39,12 @@ const IMAGE_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif'])
 const VIDEO_EXTENSIONS = new Set(['.mp4', '.webm', '.mov'])
 const PAGE_EXTENSIONS = new Set(['.html', '.htm'])
 const DOC_EXTENSIONS = new Set(['.pdf'])
+/**
+ * 面板里不预览、但属于作品的文件：底稿、标注、字幕、清单。
+ * 它们要进 `files`，浮层底部的「其他文件 N 个」才有东西可列（否则那一栏永远为空）；
+ * 但不算「产物」——只有它们的目录仍然不是作品（见 describeWork 的 files.length 判据）。
+ */
+const EXTRA_EXTENSIONS = new Set(['.md', '.json', '.txt', '.srt', '.vtt'])
 
 /** 目录读取失败不是致命错误：作品目录可能刚被删掉，或权限不足。 */
 const listDir = (directory) => {
@@ -103,24 +109,53 @@ export function normalizeRootInput(input) {
 }
 
 /**
+ * 尽可能解析成真实路径：目标还不存在时，先对最近的已存在祖先做 realpath，再把剩下的段接回去。
+ *
+ * 为什么需要：`checkRootShape()` 只按字符串比较路径，`ln -s ~ /tmp/homelink` 之后
+ * `/tmp/homelink` 既不是家目录也不是家目录的上级，于是能绕过「不许用家目录当存放位置」；
+ * 一旦存进配置，扫描与「删除」就作用在真实的 `~/…` 上。比较前解析真实路径即可挡住。
+ * @param {string} target 绝对路径
+ * @returns {string} 真实路径（解析不到时退回规范化后的输入）
+ */
+export function realpathLoose(target) {
+  let current = resolve(target)
+  const tail = []
+  for (;;) {
+    try {
+      return join(realpathSync(current), ...tail)
+    } catch {
+      const parent = dirname(current)
+      // 到根了还解析不到（盘符不存在、权限全无）：退回输入，让上层按原样判断。
+      if (parent === current) return resolve(target)
+      tail.unshift(basename(current))
+      current = parent
+    }
+  }
+}
+
+/**
  * 存放位置不能是文件系统根、某个盘的根、家目录，或家目录的上级（例如 `/Users`）：
  * 这些值既不是「作品存放位置」，又会让扫描把整片真实目录当成作品；「删除」又会把
  * 其中的目录改名进 `.trash`。只拒绝盘根不够。
+ *
+ * 比较的是 **真实路径**（见 `realpathLoose`）：符号链接、`~` 展开后的别名、
+ * macOS 上 `/private/var` 与 `/var` 这类差异都按真实位置判断，避免用链接绕过去。
  * @param {string} path 用户输入解析后的绝对路径
  * @param {string} [home] 家目录（测试注入；默认当前用户家目录）
  * @returns {'ok' | 'is-root' | 'is-home' | 'is-file'}
  */
 export function checkRootShape(path, home = homedir()) {
   const parsed = normalize(path)
-  if (resolve(parsed, '..') === parsed) return 'is-root'
+  const real = realpathLoose(parsed)
+  if (resolve(real, '..') === real) return 'is-root'
   // 家目录本身与它的上级都拒绝；家目录里的子目录（如 ~/Documents/DSH/内容工作台）照常可用。
   // Windows 的盘符/目录名大小写不敏感：比较前折成小写，避免 c:\users\x 绕过 C:\Users\x。
   const fold = (value) => (process.platform === 'win32' ? value.toLowerCase() : value)
-  const homePath = fold(resolve(home))
-  const parsedHome = fold(parsed)
+  const homePath = fold(realpathLoose(resolve(home)))
+  const parsedHome = fold(real)
   const parsedPrefix = parsedHome.endsWith(sep) ? parsedHome : parsedHome + sep
   if (parsedHome === homePath || homePath.startsWith(parsedPrefix)) return 'is-home'
-  const stats = statOrNull(parsed)
+  const stats = statOrNull(real)
   if (stats !== null && !stats.isDirectory()) return 'is-file'
   return 'ok'
 }
@@ -134,7 +169,12 @@ export function createWorksStore({ dshHome = defaultDshHome(), home = homedir() 
     try {
       const data = JSON.parse(readFileSync(file, 'utf8'))
       const root = typeof data?.root === 'string' ? data.root.trim() : ''
-      return root === '' ? {} : { root }
+      if (root === '') return {}
+      // 读侧也要过形状校验：写路径（saveRoot）校验过，但配置文件可以被手改、也可能来自旧版本。
+      // 一个指向家目录 / 盘根 / 文件的 root 会让扫描列出整片真实目录、「删除」把它们挪进 .trash，
+      // 所以这里按「配置无效」处理，回退到默认位置，而不是让坏值直达扫描与删除。
+      if (checkRootShape(root, home) !== 'ok') return {}
+      return { root: resolve(root) }
     } catch {
       // 没有配置文件、或内容坏了：按默认位置处理，不让作品页整块挂掉。
       return {}
@@ -143,8 +183,16 @@ export function createWorksStore({ dshHome = defaultDshHome(), home = homedir() 
 
   const writeConfig = (root) => {
     mkdirSync(directory, { recursive: true })
-    const tmp = `${file}.${process.pid}`
-    writeFileSync(tmp, `${JSON.stringify({ root }, null, 2)}\n`, 'utf8')
+    // 临时名带 pid + 随机后缀：预先放一个同名符号链接也替换不到（writeFileSync 会跟随链接）。
+    const tmp = `${file}.${process.pid}-${Math.random().toString(36).slice(2, 10)}`
+    const handle = openSync(tmp, 'w', 0o600)
+    try {
+      writeSync(handle, `${JSON.stringify({ root }, null, 2)}\n`)
+      // 先落盘再 rename：断电时不会留下一个空配置文件把用户的存放位置悄悄换回默认值。
+      fsyncSync(handle)
+    } finally {
+      closeSync(handle)
+    }
     renameSync(tmp, file)
   }
 
@@ -319,6 +367,8 @@ export function describeWork(directory, name) {
   let video = null
   let doc = null
   let image = null
+  /** 非预览类文件：先收集，等确认「这确实是作品」之后再并进清单（见下面的解释）。 */
+  const extras = []
 
   for (const entry of entries) {
     if (entry.name.startsWith('.') || !entry.isFile()) continue
@@ -339,6 +389,8 @@ export function describeWork(directory, name) {
     } else if (IMAGE_EXTENSIONS.has(extension)) {
       image ??= entry.name
       add(entry.name, stats)
+    } else if (EXTRA_EXTENSIONS.has(extension)) {
+      extras.push({ path: entry.name, stats })
     }
   }
 
@@ -350,6 +402,12 @@ export function describeWork(directory, name) {
   for (const cardName of cardNames) add(`cards/output/${cardName}`, statOrNull(join(cardDir, cardName)))
 
   if (files.length === 0) return null
+
+  // 到这儿才确认「确实有产物」，再把底稿 / 标注 / 字幕这类文件并进清单。
+  // 为什么放到最后：只有 `article.md` 或只有 `notes.md` 的目录不该被当成作品
+  // （那会把「随便一个放了 markdown 的文件夹」列进作品页）。
+  // 它们排在媒体之后，不计入 counts，也不参与入口与封面的选择。
+  for (const extra of extras) add(extra.path, extra.stats)
 
   const covers = cardNames.filter((cardName) => /^wechat-/u.test(cardName))
   const cards = cardNames.filter((cardName) => !/^wechat-/u.test(cardName))
@@ -376,6 +434,35 @@ export function describeWork(directory, name) {
     counts: { pages, cards: cards.length, covers: covers.length, videos: video === null ? 0 : 1 },
     updatedAt: new Date(newest || statOrNull(directory)?.mtimeMs || Date.now()).toISOString(),
   }
+}
+
+/**
+ * 「这是技能产出的一份作品」的强判据：删除只认它，不认「目录里有一张图片」。
+ *
+ * 为什么需要：`describeWork() !== null` 只说明「顶层有一个图片/视频/HTML/PDF 文件」。
+ * 用户完全可以把存放位置指到一个已有目录（`~/Desktop`、`~/Documents` 都通过形状校验），
+ * 于是里面任意一个带截图或视频的普通文件夹都会被列成「作品」，点删除就整块 rename 进
+ * `.trash`——文件没丢，但 `.trash` 没有任何界面入口，用户会当成丢了。
+ *
+ * 技能每个项目目录都会写 `article.md`；网页作品有入口 HTML；纯卡片作品有
+ * `cards/output/*.png`。三者有一个才允许删除，其余目录一律不动。
+ * @param {string} directory 作品目录
+ */
+export function isWorkLike(directory) {
+  for (const entry of listDir(directory)) {
+    if (entry.name.startsWith('.')) continue
+    if (entry.isDirectory()) {
+      if (entry.name === 'cards') {
+        const outputs = listDir(join(directory, 'cards', 'output'))
+        if (outputs.some((card) => card.isFile() && IMAGE_EXTENSIONS.has(extensionOf(card.name)))) return true
+      }
+      continue
+    }
+    if (!entry.isFile()) continue
+    if (entry.name === 'article.md') return true
+    if (PAGE_EXTENSIONS.has(extensionOf(entry.name))) return true
+  }
+  return false
 }
 
 /**
@@ -469,8 +556,11 @@ export function trashWork(root, id, now = new Date()) {
   if (realWork === null) return { error: 'not-found' }
   // 作品目录本身必须在存放位置内：root 里放一个指向外部的链接不算一份可删的作品。
   if (realWork === realRoot || !realWork.startsWith(realRoot + sep)) return { error: 'not-found' }
-  // 只肯删「作品」（有产物、会出现在作品页的目录）；不在列表里的普通目录一律不动。
+  // 只肯删「作品」：必须出现在作品页（有产物），并且能确认是技能写的项目目录
+  // （`article.md` / 入口 HTML / `cards/output` 图片三者之一，见 isWorkLike）。
+  // 只是「这个目录里有一张图片」的普通文件夹一律不动。
   if (describeWork(directory, id) === null) return { error: 'not-found' }
+  if (!isWorkLike(directory)) return { error: 'not-found' }
 
   const trash = join(realRoot, TRASH_DIR_NAME)
   let existing = null

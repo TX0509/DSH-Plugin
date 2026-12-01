@@ -48,9 +48,14 @@ const react = {
       ctx.rerender()
     }]
   },
-  useEffect(fn) {
-    // 只在首次挂载时收集（等价于 deps: []）。
-    if (renderCtx !== null && renderCtx.mountEffects !== null) renderCtx.mountEffects.push(fn)
+  useEffect(fn, deps) {
+    // 与真实 React 一样按 deps 决定要不要重跑：没有 deps 数组 = 每次渲染都跑，
+    // 空数组 = 只在挂载/卸载，其余 = 逐项浅比较。
+    // （以前这里是「只在挂载时跑一次」，导致 [xxx] 这类 effect 的更新路径其实没被覆盖。）
+    const ctx = renderCtx
+    if (ctx === null) return
+    const index = ctx.cursor++
+    ctx.pendingEffects.push({ index, fn, deps })
   },
   useRef(value) {
     const ctx = renderCtx
@@ -67,30 +72,71 @@ const react = {
  * 挂载一个组件：首次渲染 + 运行动效。返回的 ctx 每次 setState 都会同步重渲染，
  * 这样「点一下 → 看更新后的树」在测试里成立。
  */
+/** 依赖浅比较（与 React 的 deps 语义一致：长度相同、逐项 Object.is）。 */
+const sameDeps = (left, right) => {
+  if (left === undefined || right === undefined) return false
+  if (left.length !== right.length) return false
+  return left.every((value, index) => Object.is(value, right[index]))
+}
+
 function mount(component, props, options = {}) {
+  /** 待冲刷的 effect 队列：effect 里同步 setState 会重入 rerender，必须串行处理（同真实调度器）。 */
+  const queue = []
+  let flushing = false
+  const flushOne = (item) => {
+    const previous = ctx.slots[item.index]
+    if (previous !== undefined && sameDeps(previous.deps, item.deps)) return
+    if (previous !== undefined && typeof previous.cleanup === 'function') previous.cleanup()
+    // 先登记再执行：effect 里同步 setState 引起的重渲染不会再跑同一个 effect
+    // （否则 deps: [] 且会 setState 的 effect 会无限递归——真实 React 也不会）。
+    const slot = { deps: item.deps, cleanup: undefined }
+    ctx.slots[item.index] = slot
+    const cleanup = item.fn()
+    slot.cleanup = typeof cleanup === 'function' ? cleanup : undefined
+  }
   const ctx = {
     id: options.id ?? 'test',
     slots: [],
     cursor: 0,
-    mountEffects: [],
+    pendingEffects: [],
+    // 与调用方同一个引用：老用例在 onChange 里就地改 props.xxx 来模拟受控父组件，复制会断掉。
+    props,
     tree: null,
+    /** 换 props 再渲染一次：让「组件收到新 props」的路径（含 effect 依赖变化）在测试里成立。 */
+    setProps(next) {
+      Object.assign(ctx.props, next)
+      ctx.rerender()
+    },
     rerender() {
       ctx.cursor = 0
       renderCtx = ctx
       try {
-        ctx.tree = component(props)
+        ctx.tree = component(ctx.props)
       } finally {
         renderCtx = null
       }
+      // 渲染结束后按 deps 冲刷：依赖没变的 effect 不重跑（这就是真实 React 的行为）。
+      queue.push(...ctx.pendingEffects)
+      ctx.pendingEffects = []
+      if (flushing) return
+      flushing = true
+      try {
+        while (queue.length > 0) flushOne(queue.shift())
+      } finally {
+        flushing = false
+      }
+    },
+    /** 卸载：把所有 effect 的 cleanup 都跑掉（测试里模拟 unmount）。 */
+    unmount() {
+      for (const slot of ctx.slots) {
+        if (slot !== undefined && typeof slot.cleanup === 'function') slot.cleanup()
+      }
+      ctx.slots = []
     },
   }
   ctx.rerender()
-  const effects = ctx.mountEffects
-  ctx.mountEffects = null
-  for (const effect of effects) {
-    const cleanup = effect()
-    if (typeof cleanup === 'function') ctx.cleanup = cleanup
-  }
+  // 老用例用 ctx.cleanup() 模拟卸载：保持可用，但现在是「跑掉所有 cleanup」。
+  ctx.cleanup = () => ctx.unmount()
   return ctx
 }
 
@@ -3638,7 +3684,7 @@ test('音色试听：旧音频的迟到事件不会覆盖当前状态（切音�
   )
 })
 
-test('音色试听：换音色时停掉正在响的那一段', async (t) => {
+test('音色试听：换音色时按依赖真的停掉上一段（props 变化触发 effect 重跑）', async (t) => {
   const instances = installFakeAudio(t)
   const ctx = mount(internals.VideoPicker, voicePickerProps(fakeVoiceApi()))
   await settle()
@@ -3647,7 +3693,22 @@ test('音色试听：换音色时停掉正在响的那一段', async (t) => {
   await settle()
   assert.equal(byClass(ctx.tree, 'mcs-voice-play').props['aria-pressed'], 'true')
 
-  // 卸载清理（真实 React 里换音色也会走到同一条 stopAudio 路径）。
-  ctx.cleanup?.()
+  // 选另一个音色：useEffect 的 [normalized.voice] 变了 → 重跑 → 上一段必须停。
+  // （以前假 React 不认 deps，这条路径只能靠卸载间接覆盖。）
+  ctx.setProps({ video: { ...internals.DEFAULT_VIDEO, voice: internals.VOICES[1].id } })
+  await settle()
+  assert.equal(instances[0].paused, 1, '换音色要停掉上一段，不能继续响')
+  assert.equal(byClass(ctx.tree, 'mcs-voice-play').props['aria-pressed'], 'false', '状态也要回到未播放')
+})
+
+test('音色试听：离开面板（卸载）时同样停掉音频', async (t) => {
+  const instances = installFakeAudio(t)
+  const ctx = mount(internals.VideoPicker, voicePickerProps(fakeVoiceApi()))
+  await settle()
+  byClass(ctx.tree, 'mcs-voice-play').props.onClick()
+  instances[0].emit('playing')
+  await settle()
+
+  ctx.unmount()
   assert.equal(instances[0].paused, 1, '卸载时要停掉音频，不能继续响')
 })

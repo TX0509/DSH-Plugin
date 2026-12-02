@@ -115,6 +115,37 @@ Windows 上额外看这几项（本轮没有 Windows 真机，这部分是给你
 - 数据由 Host 半区代取：`https://aihot.news/api/v1/agent/hot`（匿名只读 GET），进程内缓存 5 分钟；点「刷新」绕开缓存，但同一来源 20 秒内只放行一次强刷（冷却期内直接回缓存）。**这是插件唯一的出网请求**，来源固定、没有可配地址，不跟随重定向、响应体超过 512 KiB 中止；断网 / 限流 / AIHOT 改版时这一页显示错误 +「重试」，其它页照常可用。
 - 纯 CLI / headless 宿主（没有 Web 服务）这一页会写「这个宿主没提供热点接口」，技能与开始页不受影响。
 
+## 3.4 技能清单与自持技能池
+
+- 设置页的「技能」分组是**只读**总览：数据来自 DSH 的技能注册表（`ctx.skills.list()`），不是扫别人的安装目录。读不到时这一组写「读不到技能目录」，其它功能照常。
+- 开始页的「写作方式」只列**这台机器真的有**的写作技能（注册表里注册过，或已拷进自持技能池）；一个都没有时这一组整块不渲染。
+- 自持技能池（可选）：
+
+```sh
+node scripts/pool.mjs add khazix-writer --license MIT --source KKKKhazix/khazix-skills \
+  --license-file ~/Downloads/LICENSE
+node scripts/pool.mjs list
+node scripts/pool.mjs enable khazix-writer   # 接进技能目录；disable 撤出
+node scripts/pool.mjs check
+node scripts/pool.mjs remove khazix-writer
+```
+
+  池子在 `$DSH_HOME/multichannel-story/skills/`，**不在 DSH 的扫描目录里**（`$DSH_HOME/skills`、`~/.agents/skills`），所以默认不占系统提示；池子非空时技能正文末尾会附一节「本机自持技能池」，列出每个副本的 `SKILL.md` 路径。
+  设置页里每条池内技能有一个开关：开 = 通过插件注册的 provider 接进技能目录（即时生效、不移动文件），关（默认）= 只在工作台可见。rank 550 排在所有用户根之后，同名时全局那份优先。`add` 默认从 `$DSH_HOME/skills/<名字>` 或 `~/.agents/skills/<名字>` 拷贝，也可以用 `--from <目录>` 指定任意来源；拷进来的是副本，删掉上游或原来装它的插件都不影响池子。
+- 池子里的技能如果也在注册表里，指令里只写技能名（模型能直接 `/name` 调）；只有池子里有的话，指令里写池内 `SKILL.md` 的绝对路径。
+
+## 3.5 技能目录裁剪（可选）
+
+全局技能目录塞得多，每个会话的技能目录都会变长。裁剪工具只移动、不删除，默认只打印：
+
+```sh
+node scripts/prune-skills.mjs            # 预览
+node scripts/prune-skills.mjs --apply    # 移到 $DSH_HOME/skills-disabled/
+node scripts/prune-skills.mjs --restore  # 全部搬回
+```
+
+名单与理由在 `scripts/skills-prune.json`。`skills-disabled` 不在 DSH 的扫描路径里，重启后技能目录会少掉这些条目；确认没问题再关掉 DSH 进程清理也行，`--restore` 随时能搬回来。墨鱼工作台升级后可能把技能重新装上，不带参数重跑一次（预览）看结果即可。
+
 ## 4. 卸载
 
 ```sh
@@ -131,6 +162,7 @@ node scripts/install.mjs --uninstall
 1. 把整个插件目录（含 `assets/`、`scripts/`）拷到新机器同一个位置，或任意位置后用新路径重新安装。
 2. 若路径变了：先 `node scripts/install.mjs --check` 看是否指向旧路径，再用 `node scripts/install.mjs --force` 重建链接。
 3. `$DSH_HOME` 不是默认的 `~/.dsh` 时，设置环境变量 `DSH_HOME` 后再执行安装/检查脚本。
+4. 自持技能池与存放位置都在 `$DSH_HOME/multichannel-story/` 下（`skills/` 与 `config.json`）：换机器时把这个目录一起带走，池子里的副本与设置都不用重做。
 
 ## 6. 常见问题
 

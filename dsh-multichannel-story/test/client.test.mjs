@@ -1340,13 +1340,16 @@ test('设置页：两个分组（入口与偏好 / 存放位置），用分组�
   // 分组标题用 h2.mcs-section-title（15px），不是开始页那种 30px 的页面大标题。
   assert.equal(byClass(view, 'mcs-title'), undefined, '设置页不该再用 .mcs-title 大标题')
   const headings = byClassAll(view, 'mcs-section-title')
-  assert.equal(headings.length, 2, '两个分组各有一个标题')
+  // 三个分组：入口与偏好 / 存放位置 / 技能（只读总览）。
+  assert.equal(headings.length, 3, '三个分组各有一个标题')
   for (const heading of headings) assert.equal(heading.type, 'h2')
   assert.equal(headings[0].props.id, 'test-entry-title')
   assert.equal(headings[1].props.id, 'test-location-title')
+  assert.equal(headings[2].props.id, 'test-skills-title')
   const sections = byClassAll(view, 'mcs-section')
   assert.equal(sections[0].props['aria-labelledby'], 'test-entry-title', '分组要用自己的标题做名字')
   assert.equal(sections[1].props['aria-labelledby'], 'test-location-title')
+  assert.equal(sections[2].props['aria-labelledby'], 'test-skills-title')
   // 回归：「入口与偏好」分组仍然只有开关，没有导语/说明；说明放到存放位置这一组。
   assert.ok(!flatten(sections[0]).some((element) => element.props.className === 'mcs-note'), '入口分组不该再渲染说明')
   for (const removed of [internals.COPY.settingsLede, internals.COPY.toggleNote, internals.COPY.storageNote]) {
@@ -3711,4 +3714,272 @@ test('音色试听：离开面板（卸载）时同样停掉音频', async (t) =
 
   ctx.unmount()
   assert.equal(instances[0].paused, 1, '卸载时要停掉音频，不能继续响')
+})
+
+// ---------------------------------------------------------------- 写作方式
+
+test('写作方式：没装写作技能时只有「自动」，整组不渲染', () => {
+  const tree = internals.StartPage(startPageProps({ writerOptions: internals.writerOptions([], []) }))
+  assert.equal(texts(tree).includes(internals.COPY.writerTitle.zh), false, '一个都没装时不该出现「写作方式」小节')
+  assert.equal(byClass(tree, 'mcs-writer-title'), undefined)
+  // 读屏名里也不该出现写作一项。
+  const cta = byClass(tree, 'mcs-cta')
+  assert.equal(cta.props['aria-label'].includes(internals.COPY.writerTitle.zh), false)
+})
+
+test('写作方式：装了的技能才出现，选项来自清单', () => {
+  const tree = internals.StartPage(startPageProps({ writerOptions: internals.writerOptions(['khazix-writer'], []) }))
+  const all = texts(tree)
+  assert.ok(all.includes(internals.COPY.writerTitle.zh), '装了写作技能就应该出现这一组')
+  assert.ok(all.includes(internals.WRITERS[1].title.zh), '装了的技能要列出来')
+  assert.ok(!all.includes(internals.WRITERS[2].title.zh), '没装的不该出现')
+  // 默认停在「自动」，说明文字解释默认档做了什么。
+  assert.ok(all.includes(internals.COPY.writerAutoNote.zh))
+})
+
+test('写作方式：选了具体技能，读屏名与指令都要带上', () => {
+  const writer = internals.WRITERS[1]
+  const tree = internals.StartPage(startPageProps({ writerOptions: internals.writerOptions([writer.id], []), writer: writer.id }))
+  const cta = byClass(tree, 'mcs-cta')
+  assert.ok(cta.props['aria-label'].includes(writer.title.zh), '按下去之前要听得出正文按哪一套写')
+
+  const text = (leaf) => leaf.zh
+  const withWriter = internals.promptFor('deck', text, internals.DEFAULT_CHOICE, { writer })
+  assert.ok(withWriter.includes(writer.id), '指令里要点名技能名')
+  assert.ok(withWriter.includes(writer.title.zh), '指令里也要有能读的标题')
+  assert.ok(withWriter.includes('多平台'), '点完名要说清写完继续做成品，否则模型会交完正文就停')
+})
+
+test('写作方式：自动档不往指令里加任何话', () => {
+  const text = (leaf) => leaf.zh
+  const plain = internals.promptFor('deck', text)
+  for (const preset of internals.PRESETS) {
+    assert.equal(
+      internals.promptFor(preset.id, text, internals.DEFAULT_CHOICE, { writer: internals.WRITERS[0] }),
+      internals.promptFor(preset.id, text),
+      `${preset.id}：自动档不该改变指令`,
+    )
+  }
+  assert.equal(plain, internals.promptFor('deck', text))
+})
+
+test('写作方式：选过的技能被卸载后回落到自动，不留点不动的选项', () => {
+  const options = internals.writerOptions(new Set(['khazix-writer']), [])
+  assert.equal(internals.writerEntry('aws-wechat-article-writing', options).id, internals.DEFAULT_WRITER)
+  assert.equal(internals.writerEntry('khazix-writer', options).id, 'khazix-writer')
+  // 清单还没读到（空）时同样回自动：没读到的不能当「已装」。
+  assert.equal(internals.writerEntry('khazix-writer', []).id, internals.DEFAULT_WRITER)
+  assert.deepEqual(
+    internals.writerOptions([], []).map((item) => item.id),
+    [internals.DEFAULT_WRITER],
+    '只剩自动一项',
+  )
+})
+
+test('写作方式：只有技能池里有时也出现，指令改成给路径', () => {
+  const pool = [{ name: 'khazix-writer', path: '/tmp/pool/khazix-writer/SKILL.md' }]
+  const options = internals.writerOptions([], pool)
+  assert.deepEqual(options.map((item) => item.id), [internals.DEFAULT_WRITER, 'khazix-writer'])
+  const entry = internals.writerEntry('khazix-writer', options)
+  assert.equal(entry.poolPath, '/tmp/pool/khazix-writer/SKILL.md')
+  const prompt = internals.promptFor('deck', (leaf) => leaf.zh, internals.DEFAULT_CHOICE, { writer: entry })
+  assert.ok(prompt.includes('/tmp/pool/khazix-writer/SKILL.md'), '池内技能要给出 SKILL.md 路径')
+  assert.ok(prompt.includes('自持技能池'), '要说清这份副本从哪来')
+  // 注册过的不带路径：模型能直接 `/name` 调用。
+  assert.equal(internals.writerEntry('khazix-writer', internals.writerOptions(['khazix-writer'], pool)).poolPath, '')
+})
+
+test('写作方式：坏值不落盘，存了什么都能读回来', () => {
+  assert.equal(internals.normalizeWriter('not-a-skill'), internals.DEFAULT_WRITER)
+  assert.equal(internals.normalizeWriter(undefined), internals.DEFAULT_WRITER)
+  assert.equal(internals.normalizeWriter('khazix-writer'), 'khazix-writer')
+  internals.writeWriter('khazix-writer')
+  assert.equal(internals.readWriter(), 'khazix-writer')
+  internals.writeWriter('nope')
+  assert.equal(internals.readWriter(), internals.DEFAULT_WRITER, '坏值写进去也要回落成自动')
+})
+
+// ---------------------------------------------------------------- 设置页的技能总览
+
+const skillPayload = (overrides = {}) => ({
+  status: 'ready',
+  total: 4,
+  curated: [
+    { name: 'khazix-writer', stage: 'writing', present: true, description: '长文口气' },
+    { name: 'humanizer-zh', stage: 'tone', present: true, description: '去 AI 味' },
+    { name: 'guizang-page-skill', stage: 'page', present: false, description: '' },
+  ],
+  others: [{ name: 'multichannel-story', description: '技能本体', source: 'bundled' }],
+  othersTotal: 1,
+  error: '',
+  ...overrides,
+})
+
+test('技能总览：读不到时说清原因，不给按钮，但池子照常显示', () => {
+  const { ctx } = fakeContext()
+  const i18n = internals.createI18n(ctx)
+  const view = internals.SkillInventory({ skills: { ...internals.EMPTY_SKILLS, status: 'unavailable' }, text: i18n.text, baseId: 'test' })
+  const all = texts(view)
+  assert.equal(all[0], internals.COPY.skillsEmpty.zh, '先说明为什么读不到')
+  assert.ok(all.includes(internals.COPY.poolTitle.zh), '注册表读不到时，自持技能池仍要显示')
+  assert.equal(flatten(view).some((element) => element.type === 'button'), false, '读不到时不该出现按钮')
+
+  // review 抓到的 bug 回归：注册表是空的（不是读不到）+ 池子里有技能，池子不能被一起藏掉。
+  const emptyRegistry = internals.SkillInventory({
+    skills: { ...internals.EMPTY_SKILLS, status: 'ready', total: 0, pool: { root: '/tmp/pool', entries: [{ name: 'p', description: '', license: '', files: 1 }] } },
+    text: i18n.text,
+    baseId: 'test',
+  })
+  const emptyAll = texts(emptyRegistry)
+  assert.ok(emptyAll.includes(internals.COPY.skillsNone.zh), '注册表空和读不到要分开说')
+  assert.ok(emptyAll.includes('p'), '池子里的技能仍要列出来')
+})
+
+test('技能总览：认领的列名字与环节，缺的只写名字，其余收在 details 里', () => {
+  const { ctx } = fakeContext()
+  const i18n = internals.createI18n(ctx)
+  const view = internals.SkillInventory({ skills: skillPayload(), text: i18n.text, baseId: 'test' })
+  const all = texts(view)
+  // 文案收敛：只留分组标题与条目本身，不再有整段说明。
+  assert.ok(all.includes(internals.COPY.skillsCurated.zh))
+  assert.equal(internals.COPY.skillsNote, undefined, '顶部说明已删除')
+  // 分组标题升级成 h3 + 加重样式：视觉层级要能和条目名字分开。
+  const titles = byClassAll(view, 'mcs-skill-group-title')
+  assert.deepEqual(titles.map((item) => item.type), ['h3', 'h3'], '会用到 / 自持技能池 各一个 h3 标题')
+  assert.ok(texts(titles[0]).includes(internals.COPY.skillsCurated.zh))
+  assert.ok(texts(titles[1]).includes(internals.COPY.poolTitle.zh))
+  assert.ok(all.includes('khazix-writer'), '装了的有名字')
+  assert.ok(all.includes(internals.COPY.skillStages.writing.zh), '带环节标签')
+  assert.ok(all.includes('长文口气'), '带说明')
+  // 没装的不该出现在认领列表里，只在「还没装」那行点名。
+  const curatedList = byClass(view, 'mcs-skill-list')
+  assert.equal(flatten(curatedList).some((element) => element.children?.includes?.('guizang-page-skill')), false)
+  assert.ok(all.some((line) => line.includes('guizang-page-skill')), '缺的要在一行里点名，装了就会用上')
+  // 其余已装收进折叠区：默认不展开，但数量要看得见。
+  const more = byClass(view, 'mcs-skill-more')
+  assert.ok(more !== undefined, '其余已装应有折叠区')
+  assert.equal(more.type, 'details')
+  assert.ok(texts(more).some((line) => line.includes('1')), '折叠区标题要带数量')
+})
+
+test('技能总览：被截断时说明只列了多少条', () => {
+  const { ctx } = fakeContext()
+  const i18n = internals.createI18n(ctx)
+  const view = internals.SkillInventory({
+    skills: skillPayload({ others: [{ name: 'a', description: '' }], othersTotal: 9 }),
+    text: i18n.text,
+    baseId: 'test',
+  })
+  assert.ok(texts(view).some((line) => line.includes('1')), '要说明只列了 1 条')
+})
+
+test('技能总览：自持技能池单独一组，只留许可证徽章（不再列文件数）', () => {
+  const { ctx } = fakeContext()
+  const i18n = internals.createI18n(ctx)
+  const view = internals.SkillInventory({
+    skills: skillPayload({
+      pool: {
+        root: '/tmp/pool',
+        entries: [{ name: 'khazix-writer', description: '长文口气', license: 'MIT', files: 3, path: '/tmp/pool/khazix-writer/SKILL.md' }],
+      },
+    }),
+    text: i18n.text,
+    baseId: 'test',
+  })
+  const all = texts(view)
+  assert.ok(all.includes(internals.COPY.poolTitle.zh), '池子自成一组')
+  assert.ok(all.includes(internals.COPY.poolHint.zh), '只留一行开关含义')
+  assert.equal(internals.COPY.poolNote, undefined, '长段说明已删除')
+  assert.ok(all.includes('khazix-writer'))
+  assert.ok(all.includes('MIT'), '带许可证')
+  assert.equal(all.some((line) => line.includes('3 个文件')), false, '文件数这类细节不进界面')
+  // 池子为空时给命令，而不是空白一块。
+  const empty = internals.SkillInventory({
+    skills: skillPayload({ pool: { root: '/tmp/pool', entries: [] } }),
+    text: i18n.text,
+    baseId: 'test',
+  })
+  assert.ok(texts(empty).includes(internals.COPY.poolEmpty.zh))
+})
+
+test('技能总览：池内技能带开关，状态分「已启用 / 未启用 / 被全局覆盖」', () => {
+  const { ctx } = fakeContext()
+  const i18n = internals.createI18n(ctx)
+  const entryA = { name: 'a', description: '', license: 'MIT', files: 3, enabled: true, path: '/p/a/SKILL.md' }
+  const entryB = { name: 'b', description: '', license: '', files: 1, enabled: false, path: '/p/b/SKILL.md' }
+  const entryC = { name: 'c', description: '', license: '', files: 1, enabled: true, path: '/p/c/SKILL.md' }
+  const toggles = []
+  const view = internals.SkillInventory({
+    skills: skillPayload({ pool: { root: '/p', entries: [entryA, entryB, entryC] } }),
+    text: i18n.text,
+    baseId: 'test',
+    // c 在注册表里也有：开关开着，但实际生效的是全局那份。
+    registeredNames: ['c'],
+    onPoolToggle: (name, next) => toggles.push([name, next]),
+  })
+  const switches = byRole(view, 'switch')
+  assert.equal(switches.length, 3, '每条池内技能一个开关')
+  assert.equal(switches[0].props['aria-checked'], 'true')
+  assert.equal(switches[1].props['aria-checked'], 'false')
+
+  const all = texts(view)
+  assert.ok(all.includes(internals.COPY.poolStateOn.zh), '已启用')
+  assert.ok(all.includes(internals.COPY.poolStateOff.zh), '未启用')
+  assert.ok(all.includes(internals.COPY.poolStateShadowed.zh), '被全局同名技能盖住要写出来')
+
+  // 点一下 → 回调带上名字与目标状态（不是当前状态）。
+  switches[1].props.onClick()
+  assert.deepEqual(toggles, [['b', true]])
+  // 描述关系：开关指向它自己的状态说明，读屏能听到开/关意味着什么。
+  assert.equal(switches[0].props['aria-describedby'], 'test-pool-a-state')
+})
+
+test('技能总览：切换进行中其余开关禁用，点了也不触发', () => {
+  const { ctx } = fakeContext()
+  const i18n = internals.createI18n(ctx)
+  const toggles = []
+  const view = internals.SkillInventory({
+    skills: skillPayload({
+      pool: { root: '/p', entries: [{ name: 'a', description: '', license: '', files: 1, enabled: false, path: '/p/a/SKILL.md' }] },
+    }),
+    text: i18n.text,
+    baseId: 'test',
+    poolBusy: 'a',
+    onPoolToggle: (name, next) => toggles.push([name, next]),
+  })
+  const [only] = byRole(view, 'switch')
+  assert.equal(only.props['aria-disabled'], 'true', '忙碌时用 aria-disabled，保住焦点')
+  only.props.onClick()
+  assert.deepEqual(toggles, [], '忙碌时点不动，避免并发写同一条记录')
+})
+
+test('写作方式：池内技能启用后按名字写指令，未启用才给路径', () => {
+  const poolEnabled = internals.writerOptions([], [{ name: 'khazix-writer', path: '/p/k/SKILL.md', enabled: true }])
+  const entryEnabled = internals.writerEntry('khazix-writer', poolEnabled)
+  assert.equal(entryEnabled.poolPath, '', '已启用 = 进技能目录，模型能直接 /名字 调')
+  const promptEnabled = internals.promptFor('deck', (leaf) => leaf.zh, internals.DEFAULT_CHOICE, { writer: entryEnabled })
+  assert.ok(promptEnabled.includes('khazix-writer'), '指令里写技能名')
+  assert.equal(promptEnabled.includes('/p/k/SKILL.md'), false, '已启用就不该再塞路径')
+
+  const poolDisabled = internals.writerOptions([], [{ name: 'khazix-writer', path: '/p/k/SKILL.md', enabled: false }])
+  const entryDisabled = internals.writerEntry('khazix-writer', poolDisabled)
+  assert.equal(entryDisabled.poolPath, '/p/k/SKILL.md')
+  const promptDisabled = internals.promptFor('deck', (leaf) => leaf.zh, internals.DEFAULT_CHOICE, { writer: entryDisabled })
+  assert.ok(promptDisabled.includes('/p/k/SKILL.md'), '未启用时只能给路径')
+})
+
+test('写作方式：选中具体技能时显示它自己的说明，不只是一句通用提示', () => {
+  const { ctx } = fakeContext()
+  const i18n = internals.createI18n(ctx)
+  const writer = internals.WRITERS[1]
+  const view = internals.WriterPicker({
+    writer: writer.id,
+    options: internals.writerOptions([writer.id], []),
+    onWriter: () => {},
+    text: i18n.text,
+    baseId: 'test',
+  })
+  const all = texts(view)
+  assert.ok(all.includes(writer.desc.zh), '两个写作技能的区别要写在界面上')
+  assert.ok(all.includes(internals.COPY.writerPinnedNote.zh), '仍然保留「会写进指令」的说明')
 })

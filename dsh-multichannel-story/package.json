@@ -16,6 +16,9 @@
     "index.js",
     "client.js",
     "works.js",
+    "skills.js",
+    "pool.js",
+    "pool-provider.js",
     "hot.js",
     "voice.js",
     "cordis.patch.yml",
@@ -52,7 +55,8 @@
     "check-themes": "node scripts/sync-themes.mjs --check --require-source",
     "install-plugin": "node scripts/install.mjs",
     "uninstall-plugin": "node scripts/install.mjs --uninstall",
-    "check-install": "node scripts/install.mjs --check"
+    "check-install": "node scripts/install.mjs --check",
+    "pool": "node scripts/pool.mjs"
   },
   "license": "MIT",
   "dsh": {

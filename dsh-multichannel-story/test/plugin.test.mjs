@@ -12,6 +12,7 @@ import test from 'node:test'
 
 import {
   ASSET_DIR,
+  withPoolNotes,
   BUNDLED_RANK,
   SKILL_NAME,
   WORKS_BASE,
@@ -24,6 +25,7 @@ import {
   readJson,
   withWorksRoot,
 } from '../index.js'
+import { POOL_PROVIDER_NAME } from '../pool-provider.js'
 import { createWorksStore, defaultWorksRoot } from '../works.js'
 
 const { frontmatterField, splitFrontmatter } = __internals
@@ -170,11 +172,24 @@ test('loadBundledSkill 在资源缺失时给出可读错误', (t) => {
   assert.throws(() => loadBundledSkill(empty), /missing .*SKILL\.md/u)
 })
 
-test('apply 只注册一个 skill provider', async () => {
+test('apply 注册两个 skill provider：随包技能 + 自持技能池', async (t) => {
+  // 池子按 DSH_HOME 定位：指到临时目录，测试不依赖这台机器池子里真的有什么。
+  const dshHome = tempDir(t, 'mcs-dsh-')
+  const previous = process.env.DSH_HOME
+  process.env.DSH_HOME = dshHome
+  t.after(() => {
+    if (previous === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = previous
+  })
   const { ctx, providers, effects } = fakeContext()
   apply(ctx)
-  assert.equal(providers.length, 1)
-  assert.deepEqual(effects, ['dsh-multichannel-story: skill provider'])
+  assert.equal(providers.length, 2, '随包技能一个，自持技能池一个')
+  assert.deepEqual(effects, [
+    'dsh-multichannel-story: skill provider',
+    'dsh-multichannel-story: pool skill provider',
+  ])
+  assert.equal(providers[1].name, POOL_PROVIDER_NAME)
+  assert.deepEqual(await providers[1].list(), [], '空池子不交出任何候选')
   const provider = providers[0]
   assert.equal(provider.name, SKILL_NAME)
   const candidates = await provider.list()
@@ -273,16 +288,20 @@ test('webServer 可用时注册作品前缀路由；不可用时只提供技能'
   assert.equal(typeof withServer.routes[0].handler, 'function')
   assert.deepEqual(withServer.effects, [
     'dsh-multichannel-story: skill provider',
+    'dsh-multichannel-story: pool skill provider',
     'dsh-multichannel-story: works routes',
     'dsh-multichannel-story: voice samples',
   ], '路由与试听清理都注册在子作用域里（随 webServer 一起回收）')
-  assert.equal(withServer.providers.length, 1, '技能照旧注册')
+  assert.equal(withServer.providers.length, 2, '两个 provider 照旧注册')
 
   const without = fakeContext()
   apply(without.ctx)
-  assert.deepEqual(without.effects, ['dsh-multichannel-story: skill provider'], '没有 webServer 时不注册路由')
+  assert.deepEqual(without.effects, [
+    'dsh-multichannel-story: skill provider',
+    'dsh-multichannel-story: pool skill provider',
+  ], '没有 webServer 时不注册路由')
   assert.deepEqual(without.injected, ['webServer'])
-  assert.equal(without.providers.length, 1)
+  assert.equal(without.providers.length, 2)
 })
 
 test('技能正文带上当前存放位置：手动 /multichannel-story 也知道产物放哪', async (t) => {
@@ -313,6 +332,28 @@ test('技能正文带上当前存放位置：手动 /multichannel-story 也知�
     if (previous === undefined) delete process.env.DSH_HOME
     else process.env.DSH_HOME = previous
   }
+})
+
+test('自持技能池的备注：空池子不注入，有副本就把路径告诉模型', () => {
+  // 空池子（或没读到）：正文原样返回，不多出一节。
+  for (const pool of [undefined, {}, { entries: [] }]) {
+    assert.equal(withPoolNotes({ content: 'x' }, pool).content, 'x')
+  }
+  // 只认形状完整的条目：缺 path 的条目没法照做，不列。
+  const junk = withPoolNotes({ content: 'x' }, { entries: [{ name: 'a' }, { path: '/p/SKILL.md' }] })
+  assert.equal(junk.content, 'x')
+
+  const withPool = withPoolNotes({ content: 'x' }, {
+    entries: [
+      { name: 'humanizer-zh', path: '/p/humanizer-zh/SKILL.md', description: '去 AI 味' },
+      { name: 'khazix-writer', path: '/p/khazix-writer/SKILL.md', description: '' },
+    ],
+  })
+  assert.ok(withPool.content.startsWith('x'), '原有正文不动')
+  assert.ok(withPool.content.includes('本机自持技能池'))
+  assert.ok(withPool.content.includes('/p/humanizer-zh/SKILL.md'), '要给出能直接读的路径')
+  assert.ok(withPool.content.includes('/p/khazix-writer/SKILL.md'))
+  assert.ok(withPool.content.includes('调不到'), '要说清为什么不能 /名字 调用')
 })
 
 test('apply 把宿主 connection 的准入接到作品路由上', async (t) => {

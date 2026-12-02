@@ -93,6 +93,77 @@ window.__ModuleLoader__.load({
         en: 'The page, cards, covers and video all share it; the choice is written into the prompt, so the skill will not ask again.',
       },
 
+      // ---- 写作方式（只列本机真的装了的写作技能）----
+      // 技能目录可能有几十条，这里只给链路里真正会分叉的那一处：正文用哪种口吻写。
+      // 装了的才出现；一个都没装就整组不渲染（不画死按钮）。
+      writerTitle: { zh: '写作方式', en: 'Writing' },
+      writerLabel: { zh: '正文怎么写', en: 'Draft voice' },
+      writerAuto: { zh: '按内容自动', en: 'Automatic' },
+      writerAutoNote: {
+        zh: '不指定写作技能：由 multichannel-story 按素材自己定口吻，再进多平台成品环节。',
+        en: 'No writing skill pinned: multichannel-story picks the voice from the material, then continues to the multi-platform deliverables.',
+      },
+      writerPinnedNote: {
+        zh: '只列这台机器已经装好的写作技能（或已拷进自持技能池的那份）；选完写进指令，正文按它写，技能不再另外问你。',
+        en: 'Only writing skills installed on this machine — or copied into the local pool — are listed; the choice goes into the prompt so the body follows it without asking again.',
+      },
+      writerClause: {
+        zh: '写作已定：正文按「{title}」技能（{name}）写，写完再进多平台成品环节。',
+        en: 'Writing is set: draft the body with the {name} skill, then continue to the multi-platform deliverables.',
+      },
+      // 池子里的技能没有注册到技能目录，`/name` 调不到，只能把文件位置写进指令。
+      writerPoolClause: {
+        zh: '写作已定：正文按「{title}」写——这份技能在本机 `{path}`（自持技能池的本地副本），先读它再写，写完再进多平台成品环节。',
+        en: 'Writing is set: draft the body with the “{title}” skill — it lives at `{path}` in this machine’s local skill pool; read it first, then continue to the multi-platform deliverables.',
+      },
+
+      // ---- 设置页里的「自持技能池」----
+      // 这一页只留必要文案：分组标题 + 名字 + 一行说明 + 开关状态。
+      poolTitle: { zh: '自持技能池', en: 'Local skill pool' },
+      poolHint: {
+        zh: '打开 = 进技能目录，模型可直接 /名字 调用。',
+        en: 'On = joins the skill catalog and can be called as /name.',
+      },
+      poolEmpty: {
+        zh: '池子是空的：`node scripts/pool.mjs add <技能名>`',
+        en: 'Empty. Add one with `node scripts/pool.mjs add <name>`',
+      },
+      poolToggleLabel: { zh: '启用「{name}」', en: 'Enable “{name}”' },
+      // 开关状态只写结果，不写解释：三五个字，一眼能扫完。
+      poolStateOn: { zh: '已启用', en: 'Enabled' },
+      poolStateOff: { zh: '未启用', en: 'Off' },
+      poolStateShadowed: { zh: '被全局同名技能覆盖', en: 'Shadowed by a global copy' },
+      poolToggleFailed: { zh: '切换失败', en: 'Toggle failed' },
+
+      // ---- 设置页的「技能」总览（只读）----
+      // 它回答的是「这台机器上到底有什么」，而不是「再给一份清单」：认领的几条会真的用上，
+      // 其余只是让用户知道自己装了哪些，读不到时说清原因，不留一个像坏了的状态。
+      skillsTitle: { zh: '技能', en: 'Skills' },
+      skillsCurated: { zh: '会用到', en: 'In use' },
+      skillsOthers: { zh: '其余已装（{n}）', en: 'Everything else installed ({n})' },
+      skillsTruncated: { zh: '只列了前 {n} 条，其余没展开。', en: 'Only the first {n} are listed; the rest are not expanded.' },
+      skillsMissing: { zh: '未安装：{names}', en: 'Not installed: {names}' },
+      skillsEmpty: {
+        zh: '读不到技能目录：宿主没有这个接口，或宿主版本不支持技能清单。工作台照常可用。',
+        en: 'Could not read the skill catalog: the host has no such route, or its version has no skill inventory. The workbench still works.',
+      },
+      // 注册表是好的、但里面真的一个技能都没有：和「读不到」是两件事，别用同一句话说。
+      skillsNone: {
+        zh: '技能目录里还没有技能：装一个，或在下面的自持技能池里放一份。',
+        en: 'The skill catalog is empty: install one, or put a copy into the local pool below.',
+      },
+      skillsLoading: { zh: '正在读取技能…', en: 'Reading the skill catalog…' },
+      // 认领技能落在哪个环节。名字是我们自己的分法，不跟着别人的技能包走。
+      skillStages: {
+        writing: { zh: '写作', en: 'Writing' },
+        tone: { zh: '去 AI 味', en: 'Copy clean-up' },
+        page: { zh: '网页长文', en: 'Long-form page' },
+        cards: { zh: '图文卡片', en: 'Social cards' },
+        images: { zh: '配图', en: 'Illustration' },
+        topic: { zh: '选题', en: 'Topic' },
+        pipeline: { zh: '主流程', en: 'Pipeline' },
+      },
+
       // ---- 视频规格（只在「含视频」档位出现）----
       // 成片尺寸按平台给档位：分辨率好写，难写的是「这个平台要留多少安全区」。
       // 抖音底部 590px 是文案与按钮，横屏和方形根本没有这一条，所以先问平台再谈像素。
@@ -370,6 +441,96 @@ window.__ModuleLoader__.load({
         },
       },
     ]
+
+    /**
+     * 写作方式：整条链路里唯一真正会分叉的一处（正文用哪种口吻写）。
+     *
+     * 技能目录动辄几十条，全列出来等于没列——这里只认领两三个「换一个有意义的」，
+     * 而且只写技能名与说明：名字对得上的才渲染（清单来自 Host 的 `/api/skills`），
+     * 对不上就当没装。不写路径、不读别人的安装目录，别人卸载了这里自然少一项。
+     */
+    const WRITERS = [
+      {
+        id: 'auto',
+        title: { zh: '按内容自动', en: 'Automatic' },
+        desc: {
+          zh: '由技能按素材自己定口吻（默认）。',
+          en: 'The skill picks the voice from the material (default).',
+        },
+      },
+      {
+        id: 'khazix-writer',
+        title: { zh: '卡兹克长文', en: 'Khazix long-form' },
+        desc: {
+          zh: '个人号长文口气：第一人称、观点先行、段落偏长。',
+          en: 'First-person long-form with the point up front and longer paragraphs.',
+        },
+      },
+      {
+        id: 'aws-wechat-article-writing',
+        title: { zh: '公众号写稿', en: 'WeChat article' },
+        desc: {
+          zh: '公众号长文：短段、小标题多，开头先说清看点。',
+          en: 'WeChat long-form: short paragraphs, many subheads, the hook stated early.',
+        },
+      },
+    ]
+
+    /** 写作方式的浏览器偏好。和风格 / 成片规格一样是纯界面偏好，不进 Host 配置。 */
+    const WRITER_KEY = 'dsh-multichannel-story:writer'
+    const DEFAULT_WRITER = 'auto'
+
+    /** 存过的值收敛成一个已知 id；认不出来就回自动。 */
+    function normalizeWriter(value) {
+      return WRITERS.some((item) => item.id === value) ? value : DEFAULT_WRITER
+    }
+
+    function readWriter() {
+      try {
+        const raw = getStorage()?.getItem(WRITER_KEY)
+        return normalizeWriter(raw ?? DEFAULT_WRITER)
+      } catch {
+        return DEFAULT_WRITER
+      }
+    }
+
+    function writeWriter(writer) {
+      try {
+        getStorage()?.setItem(WRITER_KEY, normalizeWriter(writer))
+      } catch {
+        // 隐私模式 / 配额满：选择仍对本次挂载生效
+      }
+    }
+
+    /**
+     * 这台机器上真的可用的写作方式：自动永远在，具体技能要么注册在 DSH 技能目录里，
+     * 要么躺在我们自己的技能池里（池子不进系统提示，只能由工作台点名）。
+     *
+     * 两条来源都要认：装了全局技能就用全局那份（模型能直接 `/name` 调用）；
+     * 只有池子里有的话，选项仍然出现，但写进指令的是池内路径（见 writerClause）。
+     * 清单还没读到时只给「自动」——宁少一项，不画一个点不动的选项。
+     * @param {Set<string>|string[]} registered 注册表里 present 的技能名
+     * @param {{ name: string, path: string }[]} poolEntries 池子里的技能
+     */
+    function writerOptions(registered, poolEntries) {
+      const have = registered instanceof Set ? registered : new Set(Array.isArray(registered) ? registered : [])
+      const pool = new Map((Array.isArray(poolEntries) ? poolEntries : []).map((entry) => [entry.name, entry]))
+      return WRITERS
+        .filter((item) => item.id === DEFAULT_WRITER || have.has(item.id) || pool.has(item.id))
+        .map((item) => {
+          const entry = pool.get(item.id)
+          // 注册目录里有（全局装了，或池子里已启用）→ 模型能直接 /名字 调，指令里不必塞路径。
+          // 只有「在池子里但没启用」才给路径：那时模型看不到它，只能照路径去读。
+          const viaCatalog = have.has(item.id) || entry?.enabled === true
+          return { ...item, poolPath: viaCatalog ? '' : (entry?.path ?? '') }
+        })
+    }
+
+    /** 选中的那条；选过但技能已经不在（卸载且没拷进池子）时回自动。 */
+    function writerEntry(writer, options) {
+      const list = Array.isArray(options) && options.length > 0 ? options : [WRITERS[0]]
+      return list.find((item) => item.id === normalizeWriter(writer)) ?? list[0]
+    }
 
     /**
      * 产物缩略图：手绘的线性小图（viewBox 112×72），只用矩形与折线路径，元素少、线宽 1.2，
@@ -828,6 +989,22 @@ window.__ModuleLoader__.load({
     const fill = (template, values) => template.replace(/\{(\w+)\}/gu, (whole, key) => (values[key] === undefined ? whole : String(values[key])))
 
     /**
+     * 写作方式写进指令的那一句。
+     *
+     * 「自动」不写任何话：技能本来就会按素材定口吻，多一句只会变成噪音。
+     * 指定了具体技能时点名它，同时说清「写完再回来做多平台」——否则模型可能把它当成
+     * 一份独立的写作任务，交完正文就停下。
+     */
+    function writerClause(text, entry) {
+      if (entry === undefined || entry.id === DEFAULT_WRITER) return ''
+      // 池子里的技能不在技能目录里，`/name` 调不到，只能把 SKILL.md 的位置告诉模型。
+      if (typeof entry.poolPath === 'string' && entry.poolPath !== '') {
+        return fill(text(COPY.writerPoolClause), { title: text(entry.title), path: entry.poolPath })
+      }
+      return fill(text(COPY.writerClause), { title: text(entry.title), name: entry.id })
+    }
+
+    /**
      * 存放位置写进指令的那一句。
      * 有位置时才写（宿主没提供作品接口、或列表还没读到就为空），不硬塞一个假路径。
      */
@@ -874,9 +1051,11 @@ window.__ModuleLoader__.load({
       // 内容占位另起一段：指令段和「贴内容」的位置分开，用户不会把文章粘进句子里。
       const block = text({ zh: '\n\n', en: '\n\n' })
       const stored = rootClause(text, context?.root)
+      // 写作方式：自动档不写任何话（技能自己会按素材定口吻），指定了才点名技能。
+      const writer = writerClause(text, context?.writer)
       // 只有含视频的档位才写这两句：不带视频却要求 1080×1920 会让技能去建空工程。
       const video = preset.video === true ? videoClause(text, context?.video).map((line) => gap + line).join('') : ''
-      return `${text(START_PREFIX)}${text(preset.prompt)}${gap}${styleClause(text, choice)}${video}${stored === '' ? '' : gap + stored}${block}${text(COPY.contentHint)}`
+      return `${text(START_PREFIX)}${text(preset.prompt)}${gap}${styleClause(text, choice)}${writer === '' ? '' : gap + writer}${video}${stored === '' ? '' : gap + stored}${block}${text(COPY.contentHint)}`
     }
 
     /**
@@ -967,6 +1146,15 @@ window.__ModuleLoader__.load({
         load: () => request(apiUrl('api/works')),
         // 热点页：默认走 Host 的 5 分钟缓存；用户点「刷新」时 force=1 直接问上游。
         loadHot: ({ force = false } = {}) => request(apiUrl(`api/hot${force ? '?force=1' : ''}`), { signal: hotTimeout() }),
+        // 技能清单：Host 只回名字、一句说明与来源类别（不发路径），见 Host 的 skills.js。
+        skills: () => request(apiUrl('api/skills'), { signal: hotTimeout() }),
+        // 池内技能开关：POST 一个 {name, enabled}，成功时直接回一份最新的技能清单。
+        togglePool: (name, enabled) => request(apiUrl('api/pool/toggle'), {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ name, enabled }),
+          signal: hotTimeout(),
+        }),
         // 能力探测也要超时：Host 侧最多要试 5–7 个 python 候选，卡住时不该让按钮一直悬着。
         voiceCapability: () => request(apiUrl('api/voice/capability'), { signal: hotTimeout() }),
         setRoot: (path) => request(apiUrl('api/root'), {
@@ -1918,6 +2106,29 @@ a.mcs-hot-title:hover { color: var(--accent); text-decoration: underline; text-u
 
 /* 设置里的路径输入：单行、等宽字体，长路径自己截断，不撑破卡片。 */
 .mcs-field-label { display: block; color: var(--ink2); font-size: calc(var(--mcs-fs) - 1.5px); line-height: 20px; }
+/* 技能总览：名字用等宽（就是技能 id，可复制），环节与说明用小字。
+   只用语义 token：暗色主题下靠 --ink* / --hover / --line 自动跟随。 */
+/* 三个分组（会用到 / 自持技能池 / 其余已装）靠分隔线 + 加重的标题拉开层级，
+   标题比条目名字更重，扫页面时先看到分组再看内容。 */
+.mcs-skill-group { margin-top: 20px; padding-top: 16px; border-top: .5px solid var(--line); }
+.mcs-skill-group:first-of-type { margin-top: 4px; padding-top: 0; border-top: 0; }
+.mcs-skill-group-title { margin: 0 0 8px; color: var(--ink); font-size: calc(var(--mcs-fs) + 1px); line-height: 22px; font-weight: 600; letter-spacing: .01em; }
+.mcs-skill-list { display: grid; gap: 12px; margin: 0; padding: 0; list-style: none; }
+.mcs-skill-item { display: grid; gap: 3px; min-width: 0; }
+.mcs-skill-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
+.mcs-skill-name { color: var(--ink); font-family: var(--mono); font-size: calc(var(--mcs-fs) - 1.5px); line-height: 20px; overflow-wrap: anywhere; }
+.mcs-skill-stage { padding: 1px 6px; border-radius: var(--r-sm); background: var(--hover); color: var(--ink2); font-size: max(11px, calc(var(--mcs-fs) - 4px)); line-height: 16px; white-space: nowrap; }
+.mcs-skill-state { color: var(--ink2); font-size: calc(var(--mcs-fs) - 2px); line-height: 18px; white-space: nowrap; }
+.mcs-skill-state-warn { color: var(--danger); }
+/* 开关是这一条唯一的操作，固定靠右；窄栏换行时也不会跟名字挤在一起。 */
+.mcs-skill-toggle { margin-left: auto; display: inline-flex; align-items: center; }
+/* 说明最多两行：技能 frontmatter 里的描述很长，整段铺开会把一页撑成清单。 */
+.mcs-skill-desc { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; color: var(--ink3); font-size: calc(var(--mcs-fs) - 2px); line-height: 19px; }
+.mcs-skill-hint { margin: 0 0 10px; color: var(--ink3); font-size: calc(var(--mcs-fs) - 2px); line-height: 19px; }
+.mcs-skill-missing { margin: 14px 0 0; color: var(--ink3); font-size: calc(var(--mcs-fs) - 2px); line-height: 19px; }
+.mcs-skill-more { margin-top: 20px; padding-top: 16px; border-top: .5px solid var(--line); }
+.mcs-skill-more > summary { color: var(--ink); font-size: calc(var(--mcs-fs) + 1px); line-height: 22px; font-weight: 600; cursor: pointer; }
+.mcs-skill-more > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .mcs-field-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 .mcs-input {
   flex: 1 1 200px;
@@ -2196,17 +2407,22 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
 
     // ---------------------------------------------------------------- 基础控件
 
-    function Switch({ checked, onChange, label, labelledBy, describedBy }) {
+    function Switch({ checked, onChange, label, labelledBy, describedBy, disabled = false }) {
       return h('button', {
         type: 'button',
         role: 'switch',
         'aria-checked': checked ? 'true' : 'false',
+        // 忙碌时用 aria-disabled 而不是 disabled：disabled 会让 Chromium 把焦点摘掉，
+        // 键盘用户按一下开关就丢了位置（与主按钮同一套约定）。
+        'aria-disabled': disabled ? 'true' : undefined,
         'aria-label': labelledBy === undefined ? label : undefined,
         'aria-labelledby': labelledBy,
         'aria-describedby': describedBy,
         title: label,
         className: 'mcs-switch',
-        onClick: () => onChange(!checked),
+        onClick: () => {
+          if (!disabled) onChange(!checked)
+        },
       })
     }
 
@@ -2805,7 +3021,31 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
         h('p', { className: 'mcs-note' }, text(COPY.videoNote)))
     }
 
-    function StartPage({ preset, onPreset, choice = DEFAULT_CHOICE, onStyle, onTheme, onBrand, onStart, error, onRetry, busy, status, baseId, i18n, video = DEFAULT_VIDEO, onSize, onVoice, onCustomSize, api }) {
+    /**
+     * 写作方式：只有一个单选组，选项来自「本机真的装了的写作技能」。
+     * 只剩「自动」一项时整组不渲染——那时的选择没有意义，画出来只是噪音。
+     */
+    function WriterPicker({ writer, options = [], onWriter, text, baseId }) {
+      const items = Array.isArray(options) ? options : []
+      if (items.length < 2) return null
+      const entry = writerEntry(writer, items)
+      return h('section', { className: 'mcs-section', 'aria-labelledby': `${baseId}-writer-title` },
+        h('h2', { className: 'mcs-section-title', id: `${baseId}-writer-title` }, text(COPY.writerTitle)),
+        h(ChipGroup, {
+          items: items.map((item) => ({ id: item.id, label: text(item.title) })),
+          value: entry.id,
+          onChange: onWriter ?? (() => {}),
+          label: text(COPY.writerLabel),
+          className: 'mcs-styles',
+          chip: 'mcs-style',
+          baseId,
+          idPrefix: 'writer',
+        }),
+        h('p', { className: 'mcs-note' }, entry.id === DEFAULT_WRITER ? text(COPY.writerAutoNote) : text(entry.desc)),
+        entry.id === DEFAULT_WRITER ? null : h('p', { className: 'mcs-note' }, text(COPY.writerPinnedNote)))
+    }
+
+    function StartPage({ preset, onPreset, choice = DEFAULT_CHOICE, onStyle, onTheme, onBrand, onStart, error, onRetry, busy, status, baseId, i18n, video = DEFAULT_VIDEO, onSize, onVoice, onCustomSize, api, writer = DEFAULT_WRITER, writerOptions: options = [], onWriter }) {
       const t = i18n.text
       const current = PRESETS.find((item) => item.id === preset) ?? PRESETS[0]
       const style = findStyle(choice.style)
@@ -2820,6 +3060,9 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
       const videoName = current.video === true
         ? ` · ${frame.width}×${frame.height} · ${t(voice.name)}`
         : ''
+      // 选了具体写作技能时也进读屏名：按下去之前该听得出正文会按哪一套写。
+      const writerCurrent = writerEntry(writer, options)
+      const writerName = writerCurrent.id === DEFAULT_WRITER ? '' : ` · ${t(COPY.writerTitle)}：${t(writerCurrent.title)}`
       return h('div', { className: 'mcs-page' },
         h('header', { className: 'mcs-head' },
           h('h1', { className: 'mcs-title' }, t(COPY.startTitle))),
@@ -2835,6 +3078,9 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
               label: t(COPY.pickTitle),
               baseId,
             }))),
+
+        // 写作方式：装了的写作技能才会出现在这里；只有一个选项时整组不渲染。
+        h(WriterPicker, { writer, options, onWriter, text: t, baseId }),
 
         // 只有含视频的档位问成片规格与音色：不带视频的人多答两题是白问。
         current.video === true
@@ -2863,7 +3109,7 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
               'aria-busy': busy ? 'true' : undefined,
               // 可见文字只有「开始」，读屏名补上当前档位、风格与（含视频时）画幅音色，
               // 免得按下去不知道会用哪一档。
-              'aria-label': busy ? t(COPY.ctaBusy) : `${t(COPY.start)}：${t(current.title)} · ${styleName}${paletteName}${videoName}`,
+              'aria-label': busy ? t(COPY.ctaBusy) : `${t(COPY.start)}：${t(current.title)} · ${styleName}${paletteName}${videoName}${writerName}`,
             },
             h(Icon, { name: 'spark', size: 16 }),
             busy ? t(COPY.ctaBusy) : t(COPY.start))),
@@ -3464,7 +3710,96 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
 
     // ---------------------------------------------------------------- 设置页
 
-    function SettingsPage({ store, i18n, onEntryChange, baseId, works, api, reveal, pickDirectory, onRootSaved, onReveal }) {
+    /**
+     * 设置页的「技能」总览（只读）。
+     *
+     * 三种状态分开说：还在读 / 读不到（宿主没有这个接口）/ 有清单。
+     * 「还没装的」只写名字，不给按钮——装了它自己会出现在上面（开始页同理，不画死按钮）。
+     * 其余已装收进 <details>：这一页是说明，不是清单页，默认不该占版面。
+     */
+    function SkillInventory({ skills, text, baseId, onPoolToggle, poolBusy = '', registeredNames = [] }) {
+      // 老宿主的响应里没有 pool 字段：按空池子渲染，不报错。
+      const pool = skills.pool ?? { root: '', entries: [] }
+      const poolEntries = Array.isArray(pool.entries) ? pool.entries : []
+      const unavailable = skills.status === 'unavailable'
+      const ready = skills.status === 'ready'
+      // 还在读：只给一句状态。
+      if (!unavailable && !ready) return h('p', { className: 'mcs-note' }, text(COPY.skillsLoading))
+      // review 修掉的 bug：以前「注册表是空的」会整体提前 return，把池子一起藏掉。
+      // 两者本来互不相干——注册表空着，池子里的技能照样能用。
+      const present = ready ? skills.curated.filter((item) => item.present === true) : []
+      const missing = ready ? skills.curated.filter((item) => item.present !== true).map((item) => item.name) : []
+      const join = text({ zh: '、', en: ', ' })
+      // 池内技能是否被全局同名技能遮挡：判定用「注册表里所有名字」，不只是我们认领的那几条。
+      const registered = new Set(Array.isArray(registeredNames) ? registeredNames : [])
+      const registryNote = unavailable
+        ? h('p', { key: 'unavailable', className: 'mcs-note' }, text(COPY.skillsEmpty))
+        : ready && skills.total === 0
+          ? h('p', { key: 'none', className: 'mcs-note' }, text(COPY.skillsNone))
+          : null
+      // 分组标题用独立的样式（比小字标签更重）：三组之间靠分隔线和字号拉开层级。
+      const groupTitle = (key, copy) => h('h3', { key, id: `${baseId}-${key}`, className: 'mcs-skill-group-title' }, text(copy))
+      return [
+        registryNote,
+        present.length === 0 ? null : h('div', { key: 'curated', className: 'mcs-skill-group' },
+          groupTitle('curated-title', COPY.skillsCurated),
+          h('ul', { className: 'mcs-skill-list', 'aria-labelledby': `${baseId}-curated-title` },
+            present.map((item) => h('li', { key: item.name, className: 'mcs-skill-item' },
+              h('span', { className: 'mcs-skill-head' },
+                h('code', { className: 'mcs-skill-name' }, item.name),
+                h('span', { className: 'mcs-skill-stage' },
+                  text(COPY.skillStages[item.stage] ?? COPY.skillStages.pipeline))),
+              item.description === '' ? null : h('span', { className: 'mcs-skill-desc' }, item.description))))),
+        missing.length === 0 ? null : h('p', { key: 'missing', className: 'mcs-skill-missing' },
+          fill(text(COPY.skillsMissing), { names: missing.join(join) })),
+        // 自持技能池：和上面的「已装」分开说——它们不在技能目录里，只由工作台点名调用。
+        h('div', { key: 'pool', className: 'mcs-skill-group' },
+          groupTitle('pool-title', COPY.poolTitle),
+          h('p', { className: 'mcs-skill-hint' }, text(COPY.poolHint)),
+          poolEntries.length === 0
+            ? h('p', { className: 'mcs-skill-missing' }, text(COPY.poolEmpty))
+            : h('ul', { className: 'mcs-skill-list', 'aria-labelledby': `${baseId}-pool-title` },
+              poolEntries.map((item) => {
+                const enabled = item.enabled === true
+                const shadowed = enabled && registered.has(item.name)
+                const state = shadowed
+                  ? COPY.poolStateShadowed
+                  : enabled ? COPY.poolStateOn : COPY.poolStateOff
+                return h('li', { key: item.name, className: 'mcs-skill-item' },
+                  h('span', { className: 'mcs-skill-head' },
+                    h('code', { className: 'mcs-skill-name' }, item.name),
+                    // 许可证只留一个短徽章（副本的出处）；文件数这类细节不进界面。
+                    item.license === '' ? null : h('span', { className: 'mcs-skill-stage' }, item.license),
+                    // 状态是几个字的结果，不是一句话：跟在名字后面，扫一眼就知道开没开。
+                    h('span', {
+                      className: shadowed ? 'mcs-skill-state mcs-skill-state-warn' : 'mcs-skill-state',
+                      id: `${baseId}-pool-${item.name}-state`,
+                      role: 'status',
+                    }, text(state)),
+                    // 开关放右端：它是这一条唯一的操作，不该埋进说明里。
+                    h('span', { className: 'mcs-skill-toggle' },
+                      h(Switch, {
+                        checked: enabled,
+                        label: fill(text(COPY.poolToggleLabel), { name: item.name }),
+                        describedBy: `${baseId}-pool-${item.name}-state`,
+                        disabled: poolBusy !== '',
+                        onChange: (next) => onPoolToggle?.(item.name, next),
+                      }))),
+                  item.description === '' ? null : h('span', { className: 'mcs-skill-desc' }, item.description))
+              }))),
+        skills.others.length === 0 ? null : h('details', { key: 'others', className: 'mcs-skill-more' },
+          h('summary', null, fill(text(COPY.skillsOthers), { n: skills.othersTotal })),
+          h('ul', { className: 'mcs-skill-list' },
+            skills.others.map((item) => h('li', { key: item.name, className: 'mcs-skill-item' },
+              h('span', { className: 'mcs-skill-head' }, h('code', { className: 'mcs-skill-name' }, item.name)),
+              item.description === '' ? null : h('span', { className: 'mcs-skill-desc' }, item.description)))),
+          skills.othersTotal > skills.others.length
+            ? h('p', { className: 'mcs-note' }, fill(text(COPY.skillsTruncated), { n: skills.others.length }))
+            : null),
+      ]
+    }
+
+    function SettingsPage({ store, i18n, onEntryChange, baseId, works, api, reveal, pickDirectory, onRootSaved, onReveal, skills = EMPTY_SKILLS, poolBusy = '', onPoolToggle }) {
       const t = i18n.text
       const enabled = useSyncExternalStore(store.subscribe, store.get)
       const [draft, setDraft] = useState(works.root === '' ? works.defaultRoot : works.root)
@@ -3640,7 +3975,23 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
                 id: status.kind === 'error' ? statusId : status.kind === 'info' ? noteId : undefined,
                 'data-tone': status.kind === 'error' ? 'error' : undefined,
                 role: status.kind === 'error' ? 'alert' : 'status',
-              }, status.message))))
+              }, status.message))),
+        // 技能总览放在最后：它是「知道有什么」，不是「改什么」，不该抢在可操作的两组前面。
+        h('section', { className: 'mcs-section', 'aria-labelledby': `${baseId}-skills-title` },
+          h('h2', { className: 'mcs-section-title', id: `${baseId}-skills-title` }, t(COPY.skillsTitle)),
+          h('div', { className: 'mcs-card' },
+            h(SkillInventory, {
+              skills,
+              text: t,
+              baseId,
+              poolBusy,
+              onPoolToggle,
+              // 池内技能是否被全局同名技能遮挡：判定要看注册表里所有名字。
+              registeredNames: [
+                ...skills.curated.filter((item) => item.present === true).map((item) => item.name),
+                ...skills.others.map((item) => item.name),
+              ],
+            }))))
     }
 
     // ---------------------------------------------------------------- 工作台外壳
@@ -3671,6 +4022,21 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
       note: '',
       items: [],
       fetchedAt: '',
+      error: '',
+    }
+
+    /**
+     * 技能清单的初始状态：还没读到时按「空清单」渲染，读失败也停在这里。
+     * 这一份同时喂两处：开始页的「写作方式」（只看 curated 里 present 的名字）
+     * 与设置页的「技能」总览（看全部）。只读一份，两个页面的说法不会打架。
+     */
+    const EMPTY_SKILLS = {
+      status: 'loading',
+      total: 0,
+      curated: [],
+      others: [],
+      othersTotal: 0,
+      pool: { root: '', entries: [] },
       error: '',
     }
 
@@ -3734,6 +4100,22 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
         const [choice, setChoice] = useState(readChoice)
         // 成片规格与音色同理：换平台是常事，记着上次那套比每次重新点五下强。
         const [video, setVideo] = useState(readVideo)
+        // 写作方式：同样记在本机。存的是技能名，真不真装由下面的清单决定——
+        // 技能被卸载后这里不会留着一条点不动的选项，渲染时按清单回落成「自动」。
+        const [writer, setWriter] = useState(readWriter)
+        // 本机已装技能：开始页的「写作方式」与设置页的「技能」总览共用这一份。
+        // 读不到就是空清单（只剩「自动」），不报错、不挡住面板。
+        const [skills, setSkills] = useState(EMPTY_SKILLS)
+        // 正在切换的那一条（名字）；空串表示空闲。忙碌时其余开关不可点，避免并发写同一条记录。
+        const [poolBusy, setPoolBusy] = useState('')
+        // 写作方式的选项：注册表里真的装了的 + 自持技能池里拷进来的。
+        // 只认领 WRITERS 里那几个名字，池子再大也不会把选项撑开（取舍写在这里）。
+        const writerChoices = writerOptions(
+          skills.curated
+            .filter((item) => item !== null && typeof item === 'object' && item.present === true && typeof item.name === 'string')
+            .map((item) => item.name),
+          skills.pool.entries,
+        )
         // 上一次真正用过的品牌色：只在内存里，不进 choice（切到预设主题时 choice.brand 会被清掉，
         // 免得留下一个用不上的字段），也不落盘。用途只有一个——再点「自定义」时起点还是它。
         const lastBrand = useRef(choice.brand)
@@ -3849,9 +4231,76 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
 
         const refreshHot = () => loadHot({ force: true })
 
+        /** 把一次 `/api/skills` 的响应落成界面状态（读取与开关共用同一份，避免两处各归一化一遍）。 */
+        const applySkills = (data) => {
+          if (data === null || typeof data !== 'object') return
+          const curated = Array.isArray(data.curated) ? data.curated : []
+          const others = Array.isArray(data.others) ? data.others : []
+          // 自持技能池：只留形状合法的条目，路径只用于写进指令（不渲染成链接）。
+          const pool = data.pool !== null && typeof data.pool === 'object' ? data.pool : {}
+          const entries = Array.isArray(pool.entries) ? pool.entries : []
+          setSkills({
+            status: data.error === 'unavailable' ? 'unavailable' : 'ready',
+            total: typeof data.total === 'number' ? data.total : curated.length + others.length,
+            curated: curated.filter((item) => item !== null && typeof item === 'object' && typeof item.name === 'string'),
+            others: others.filter((item) => item !== null && typeof item === 'object' && typeof item.name === 'string'),
+            othersTotal: typeof data.othersTotal === 'number' ? data.othersTotal : others.length,
+            pool: {
+              root: typeof pool.root === 'string' ? pool.root : '',
+              entries: entries.filter((item) => item !== null && typeof item === 'object' && typeof item.name === 'string'),
+            },
+            error: '',
+          })
+        }
+
+        /**
+         * 读本机已装技能与自持技能池。
+         *
+         * 只为一件事服务：开始页的「写作方式」有哪几项可选、设置页「技能」列什么。
+         * 读不到（老宿主没有这个路由、宿主没提供技能注册表）就当清单为空——那时只剩
+         * 「自动」，面板照常可用。失败不写进 error：技能是增强项，不该让整页变红。
+         */
+        const loadSkills = () => {
+          Promise.resolve()
+            .then(() => api.skills())
+            .then((data) => {
+              if (!alive.current) return
+              applySkills(data)
+            })
+            .catch(() => {
+              if (!alive.current) return
+              setSkills({ ...EMPTY_SKILLS, status: 'unavailable' })
+            })
+        }
+
+        /**
+         * 池内技能开关：只改登记表里的一个布尔值，Host 随后让技能目录失效（即时生效）。
+         * 失败时用顶部那条 notice 说一句——开关本身没有错误位，别让它静默失败。
+         */
+        const togglePoolSkill = (name, enabled) => {
+          // 一次只处理一个：并发的两次写会互相覆盖登记表里同一条记录。
+          if (poolBusy !== '') return
+          setPoolBusy(name)
+          setNotice('')
+          Promise.resolve()
+            .then(() => api.togglePool(name, enabled))
+            .then((data) => {
+              if (!alive.current) return
+              applySkills(data)
+            })
+            .catch(() => {
+              if (!alive.current) return
+              setNotice(t(COPY.poolToggleFailed))
+            })
+            .finally(() => {
+              if (alive.current) setPoolBusy('')
+            })
+        }
+
         useEffect(() => {
           alive.current = true
           loadWorks()
+          loadSkills()
           // 「在文件夹中打开」是宿主能力：探测不到（纯浏览器宿主、未登录）就不画这个按钮。
           probeFileManager()
             .then((app) => {
@@ -3936,7 +4385,13 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
           setError('')
           setStatus('idle')
           setBusy(true)
-          openDraft(promptFor(preset, t, choice, { root: rootRef.current, video }), () => {
+          openDraft(promptFor(preset, t, choice, {
+            root: rootRef.current,
+            video,
+            // 只传「这台机器上真的可用」的那一条：清单还没读到时 writerEntry 会回自动，
+            // 指令里就不会点名一个本机没装的技能。
+            writer: writerEntry(writer, writerChoices),
+          }), () => {
             if (!alive.current) return
             setBusy(false)
             setStatus('done')
@@ -4161,6 +4616,11 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
 
         const chooseVoice = (next) => applyVideo({ ...normalizeVideo(video), voice: next })
         const chooseCustomSize = (size) => applyVideo({ ...normalizeVideo(video), ...size })
+        const chooseWriter = (next) => {
+          const value = normalizeWriter(next)
+          setWriter(value)
+          writeWriter(value)
+        }
 
         const changeEntry = (next) => {
           store.set(next)
@@ -4249,6 +4709,9 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
           onSize: chooseSize,
           onVoice: chooseVoice,
           onCustomSize: chooseCustomSize,
+          writer,
+          writerOptions: writerChoices,
+          onWriter: chooseWriter,
           onStart: start,
           error,
           onRetry: error === '' ? undefined : start,
@@ -4293,6 +4756,9 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
           pickDirectory,
           onRootSaved: applySnapshot,
           onReveal: revealTarget,
+          skills,
+          poolBusy,
+          onPoolToggle: togglePoolSkill,
         })
 
         return h('div', {
@@ -4482,6 +4948,16 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
         normalizeChoice,
         readChoice,
         writeChoice,
+        WRITERS,
+        WRITER_KEY,
+        DEFAULT_WRITER,
+        normalizeWriter,
+        readWriter,
+        writeWriter,
+        writerOptions,
+        writerEntry,
+        writerClause,
+        WriterPicker,
         findStyle,
         BRAND_THEME,
         BRAND_PRESETS,
@@ -4514,6 +4990,8 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
         hotProblem,
         EMPTY_WORKS,
         EMPTY_HOT,
+        EMPTY_SKILLS,
+        SkillInventory,
         Icon,
         Switch,
         WorkbenchNav,

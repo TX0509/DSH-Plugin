@@ -44,6 +44,9 @@ import { extname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { DEFAULT_HOT_SOURCE, HOT_SOURCES, createHotService } from './hot.js'
+import { readPool, setPoolEnabled } from './pool.js'
+import { createPoolSkillProvider } from './pool-provider.js'
+import { EMPTY_INVENTORY, createSkillInventory } from './skills.js'
 import { createVoiceService } from './voice.js'
 import { createWorksStore, resolveWorkFile, scanWorks, trashWork } from './works.js'
 
@@ -399,13 +402,15 @@ export function parseRange(header, size) {
 
 /**
  * 生成 `/multichannel-story` 前缀路由。与 webServer 解耦，测试可以直接调用。
- * @param {{ store: object, hot?: object, requestRejection?: (req: object) => number | undefined }} options
+ * @param {{ store: object, hot?: object, skills?: () => Promise<object>, requestRejection?: (req: object) => number | undefined }} options
  *   `store` 是作品配置存取口；`requestRejection` 是宿主 connection 服务的准入结果
  *   （401/403/undefined），没有它时退回本插件自己的同源围栏（见 `originAllowed`）；
- *   `hot` 是热点服务（见 hot.js），测试可以换成不发网络请求的假实现。
+ *   `hot` 是热点服务（见 hot.js），测试可以换成不发网络请求的假实现；
+ *   `skills` 是技能清单读取口（见 skills.js），默认回空清单——没有注册表时界面只是少一组选项；
+ *   `togglePool` 是池内技能的开关（见 pool.js / pool-provider.js），默认回 unsupported。
  * @returns {(req: object, res: object) => Promise<void>}
  */
-export function createWorksRouter({ store, requestRejection, hot = createHotService(), voice = createVoiceService() }) {
+export function createWorksRouter({ store, requestRejection, hot = createHotService(), voice = createVoiceService(), skills = async () => ({ ...EMPTY_INVENTORY }), togglePool = async () => ({ error: 'unsupported' }) }) {
   const route = async (req, res) => {
     // 宿主自己的 Host/Origin 围栏 + 浏览器认证。这一步同时挡住 DNS rebinding
     // （那种场景下 Origin 与 Host 会一起变成攻击者的域名，只比这两者没用）。
@@ -489,6 +494,47 @@ export function createWorksRouter({ store, requestRejection, hot = createHotServ
       }
     }
 
+    // 技能清单（只读）：开始页据此决定「写作方式」有哪几项可选，设置页用它列总览。
+    // 读不到时回结构稳定的空清单 + error，界面只是少一组选项，不变成 500。
+    // 这里只发名字、一句说明与来源类别：注册表里的路径与其它字段一律不出这个函数（见 skills.js）。
+    if (rest === '/api/skills') {
+      if (req.method !== 'GET') return sendJson(res, 405, { error: 'method' })
+      try {
+        return sendJson(res, 200, await skills())
+      } catch {
+        // 注入进来的读取口自己出错也按「读不到」处理：这是增强项，不是主链路。
+        return sendJson(res, 200, { ...EMPTY_INVENTORY })
+      }
+    }
+
+    // 池内技能的开关：只写登记表里的一个布尔值，随后由插件让技能目录失效（见 apply）。
+    // 不移动任何文件——「打开」只是让 provider 下次 list() 时把它算进候选。
+    if (rest === '/api/pool/toggle') {
+      if (req.method !== 'POST') return sendJson(res, 405, { error: 'method' })
+      let body
+      try {
+        body = await readJson(req)
+      } catch (error) {
+        const status = typeof error?.status === 'number' ? error.status : 400
+        return sendJson(res, status, { error: String(error?.code ?? error?.message ?? 'bad-json') })
+      }
+      const name = typeof body?.name === 'string' ? body.name : ''
+      if (name === '' || typeof body?.enabled !== 'boolean') return sendJson(res, 400, { error: 'bad-request' })
+      try {
+        const result = await togglePool(name, body.enabled)
+        if (result?.error !== undefined) {
+          const status = result.error === 'bad-name' || result.error === 'bad-request'
+            ? 400
+            : result.error === 'not-found' ? 404 : 500
+          return sendJson(res, status, { error: result.error })
+        }
+        // 回一份最新的整体清单：客户端不用再发一次 GET，界面也不会出现「开了但还显示关」。
+        return sendJson(res, 200, await skills())
+      } catch {
+        return sendJson(res, 500, { error: 'failed' })
+      }
+    }
+
     if (rest === '/api/works/remove') {
       if (req.method !== 'POST') return sendJson(res, 405, { error: 'method' })
       let body
@@ -563,6 +609,15 @@ export function withWorksRoot(definition, root) {
   return { ...definition, content: `${definition.content}${note}` }
 }
 
+/** 当前技能池：读不出来就当空池子，不注入一节假清单。 */
+function currentPool() {
+  try {
+    return readPool()
+  } catch {
+    return { entries: [] }
+  }
+}
+
 /** 当前存放位置：配置读不出来就不注入，绝不编一个路径。 */
 function currentWorksRoot() {
   try {
@@ -570,6 +625,39 @@ function currentWorksRoot() {
   } catch {
     return undefined
   }
+}
+
+/**
+ * 把自持技能池的清单附在技能正文末尾。
+ *
+ * 池子里的技能**没有注册进 DSH 技能目录**，`/名字` 调不到。技能正文里本来就有
+ * 「按 humanizer-zh 过一遍文案」这类句子：用户一旦把全局那份删掉，只靠这句话跑不起来。
+ * 不注入这一段，池子里的副本就只是「存在感」，不是「可用性」。
+ *
+ * 空池子不注入：没有这回事的时候不该多出一节。
+ * @param {object} definition 技能定义
+ * @param {{ entries?: { name?: string, path?: string, description?: string }[] }} pool 池子清单
+ */
+export function withPoolNotes(definition, pool) {
+  const entries = Array.isArray(pool?.entries)
+    ? pool.entries.filter((entry) => typeof entry?.name === 'string' && entry.name !== '' && typeof entry?.path === 'string' && entry.path !== '')
+    : []
+  if (entries.length === 0) return definition
+  const lines = [
+    '',
+    '## 本机自持技能池（插件的本地副本）',
+    '',
+    '下面这些技能是内容工作台从上游拷到本机的副本，**没有注册进 DSH 技能目录**，所以用 `/名字` 调不到。本文里提到要用它们时，直接读它的 `SKILL.md` 再照做，不要因为调不到就跳过：',
+    '',
+  ]
+  for (const entry of entries) {
+    const brief = typeof entry.description === 'string' && entry.description !== ''
+      ? `——${entry.description.length > 60 ? `${entry.description.slice(0, 59)}…` : entry.description}`
+      : ''
+    lines.push(`- ${entry.name}：\`${entry.path}\`${brief}`)
+  }
+  lines.push('')
+  return { ...definition, content: `${definition.content}${lines.join('\n')}` }
 }
 
 /**
@@ -590,10 +678,25 @@ export function apply(ctx) {
     () => ctx.skills.registerProvider(() => ({
       name: SKILL_NAME,
       list: () => Promise.resolve([candidate]),
-      get: () => Promise.resolve(withWorksRoot(definition, currentWorksRoot())),
+      get: () => Promise.resolve(withPoolNotes(withWorksRoot(definition, currentWorksRoot()), currentPool())),
     })),
     'dsh-multichannel-story: skill provider',
   )
+
+  // 自持技能池接成第二个 provider：它只把「已启用」的池内技能交给注册表，
+  // 所以「插拔」= 改登记表里的一个布尔值 + 让目录失效，不移动任何文件。
+  // `control` 是宿主在注册时给的，拿住它才能在开关之后立即刷新（不用重启）。
+  const poolControl = { invalidate: () => {} }
+  ctx.effect(() => {
+    const dispose = ctx.skills.registerProvider((control) => {
+      poolControl.invalidate = typeof control?.invalidate === 'function' ? control.invalidate : () => {}
+      return createPoolSkillProvider({ read: () => readPool() })
+    })
+    return () => {
+      poolControl.invalidate = () => {}
+      dispose()
+    }
+  }, 'dsh-multichannel-story: pool skill provider')
 
   // 作品接口是可选能力：没有 webServer（headless、纯 CLI）时技能照常可用，
   // 只是工作台里没有作品页，所以放在子注入里，缺席也不影响插件加载。
@@ -632,7 +735,31 @@ export function apply(ctx) {
       }
     }
     const voice = createVoiceService()
-    const router = createWorksRouter({ store, requestRejection, voice })
+    // 技能清单每次请求现读注册表（不缓存）：用户装/卸技能后刷新面板就该看到变化，
+    // 而 list() 本身只是把已注册的名字摆出来，没有扫描磁盘的开销。
+    const registryInventory = createSkillInventory(ctx.skills, { logger: ctx.logger })
+    // 一次响应里同时给出「注册表」与「自持技能池」：面板只发一个请求，
+    // 两处说法也不会打架（池子里的技能不进系统提示，只有工作台会点名）。
+    const router = createWorksRouter({
+      store,
+      requestRejection,
+      voice,
+      skills: async () => {
+        const inventory = await registryInventory()
+        try {
+          return { ...inventory, pool: readPool() }
+        } catch {
+          // 池子读挂了不影响注册表那一份：界面少一组「自持技能」而已。
+          return { ...inventory, pool: { root: '', entries: [] } }
+        }
+      },
+      togglePool: async (name, enabled) => {
+        const result = setPoolEnabled({ name, enabled })
+        // 写成功才刷新目录：失败时保持原样，别让界面和实际状态打架。
+        if (result.error === undefined) poolControl.invalidate()
+        return result
+      },
+    })
     const register = () => server.register({ kind: 'prefix', path: WORKS_BASE, handler: router })
     // 子注入作用域自己有 effect 时优先用它：路由与试听用的 python 都随作用域销毁，
     // 而不是随整个插件（插件停用 / 升级时把还在跑的 python 收掉，别留最长 20 秒的后台任务）。

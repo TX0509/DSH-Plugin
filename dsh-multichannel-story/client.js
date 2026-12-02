@@ -132,7 +132,12 @@ window.__ModuleLoader__.load({
       // 开关状态只写结果，不写解释：三五个字，一眼能扫完。
       poolStateOn: { zh: '已启用', en: 'Enabled' },
       poolStateOff: { zh: '未启用', en: 'Off' },
-      poolStateShadowed: { zh: '被全局同名技能覆盖', en: 'Shadowed by a global copy' },
+      poolStateShadowed: { zh: '已启用 · 被全局覆盖', en: 'On · shadowed' },
+      // 有同名全局技能时的原因说明：开关直接禁用，这句话解释为什么点不动。
+      poolShadowReason: {
+        zh: '全局已装同名技能，这份不会生效；要用这份，先移走全局那份。',
+        en: 'A global skill of the same name exists, so this copy never takes effect. Move the global one away to use this copy.',
+      },
       poolToggleFailed: { zh: '切换失败', en: 'Toggle failed' },
 
       // ---- 设置页的「技能」总览（只读）----
@@ -2124,6 +2129,7 @@ a.mcs-hot-title:hover { color: var(--accent); text-decoration: underline; text-u
 .mcs-skill-toggle { margin-left: auto; display: inline-flex; align-items: center; }
 /* 说明最多两行：技能 frontmatter 里的描述很长，整段铺开会把一页撑成清单。 */
 .mcs-skill-desc { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; color: var(--ink3); font-size: calc(var(--mcs-fs) - 2px); line-height: 19px; }
+.mcs-skill-reason { color: var(--ink2); font-size: calc(var(--mcs-fs) - 2px); line-height: 19px; }
 .mcs-skill-hint { margin: 0 0 10px; color: var(--ink3); font-size: calc(var(--mcs-fs) - 2px); line-height: 19px; }
 .mcs-skill-missing { margin: 14px 0 0; color: var(--ink3); font-size: calc(var(--mcs-fs) - 2px); line-height: 19px; }
 .mcs-skill-more { margin-top: 20px; padding-top: 16px; border-top: .5px solid var(--line); }
@@ -3761,10 +3767,19 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
             : h('ul', { className: 'mcs-skill-list', 'aria-labelledby': `${baseId}-pool-title` },
               poolEntries.map((item) => {
                 const enabled = item.enabled === true
-                const shadowed = enabled && registered.has(item.name)
+                // 同名全局技能存在时，池子这份永远不会生效（rank 550 排在用户根之后）。
+                // 所以直接禁掉「打开」这个动作，而不是让人开了再看到一条「被覆盖」的警告。
+                const shadowedByGlobal = registered.has(item.name)
+                const shadowed = shadowedByGlobal && enabled
+                // 已经开着的（旧状态）仍允许关掉：否则用户会被卡在一个不生效的开态里。
+                const blocked = shadowedByGlobal && !enabled
                 const state = shadowed
                   ? COPY.poolStateShadowed
                   : enabled ? COPY.poolStateOn : COPY.poolStateOff
+                const reasonId = `${baseId}-pool-${item.name}-reason`
+                const describedBy = shadowedByGlobal
+                  ? `${baseId}-pool-${item.name}-state ${reasonId}`
+                  : `${baseId}-pool-${item.name}-state`
                 return h('li', { key: item.name, className: 'mcs-skill-item' },
                   h('span', { className: 'mcs-skill-head' },
                     h('code', { className: 'mcs-skill-name' }, item.name),
@@ -3781,11 +3796,12 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
                       h(Switch, {
                         checked: enabled,
                         label: fill(text(COPY.poolToggleLabel), { name: item.name }),
-                        describedBy: `${baseId}-pool-${item.name}-state`,
-                        disabled: poolBusy !== '',
+                        describedBy,
+                        disabled: poolBusy !== '' || blocked,
                         onChange: (next) => onPoolToggle?.(item.name, next),
                       }))),
-                  item.description === '' ? null : h('span', { className: 'mcs-skill-desc' }, item.description))
+                  item.description === '' ? null : h('span', { className: 'mcs-skill-desc' }, item.description),
+                  shadowedByGlobal ? h('span', { className: 'mcs-skill-reason', id: reasonId }, text(COPY.poolShadowReason)) : null)
               }))),
         skills.others.length === 0 ? null : h('details', { key: 'others', className: 'mcs-skill-more' },
           h('summary', null, fill(text(COPY.skillsOthers), { n: skills.othersTotal })),

@@ -3921,6 +3921,8 @@ test('技能总览：池内技能带开关，状态分「已启用 / 未启用 /
   assert.equal(switches.length, 3, '每条池内技能一个开关')
   assert.equal(switches[0].props['aria-checked'], 'true')
   assert.equal(switches[1].props['aria-checked'], 'false')
+  // c 被全局同名技能盖住，但它是「已启用」的旧状态：仍要允许关掉，否则会卡在无用的开态。
+  assert.equal(switches[2].props['aria-disabled'], undefined, '已启用且被覆盖时仍可关闭')
 
   const all = texts(view)
   assert.ok(all.includes(internals.COPY.poolStateOn.zh), '已启用')
@@ -3982,4 +3984,50 @@ test('写作方式：选中具体技能时显示它自己的说明，不只是�
   const all = texts(view)
   assert.ok(all.includes(writer.desc.zh), '两个写作技能的区别要写在界面上')
   assert.ok(all.includes(internals.COPY.writerPinnedNote.zh), '仍然保留「会写进指令」的说明')
+})
+
+
+test('技能总览：同名全局技能存在时直接禁用开关，并说明原因', () => {
+  const { ctx } = fakeContext()
+  const i18n = internals.createI18n(ctx)
+  const toggles = []
+  const view = internals.SkillInventory({
+    skills: skillPayload({
+      pool: {
+        root: '/p',
+        entries: [{ name: 'dup', description: '', license: 'MIT', enabled: false, path: '/p/dup/SKILL.md' }],
+      },
+    }),
+    text: i18n.text,
+    baseId: 'test',
+    registeredNames: ['dup'],
+    onPoolToggle: (name, next) => toggles.push([name, next]),
+  })
+  const all = texts(view)
+  assert.ok(all.includes(internals.COPY.poolShadowReason.zh), '要说明为什么这份不生效')
+  assert.equal(all.includes(internals.COPY.poolStateOn.zh), false, '不该显示成已启用')
+
+  const [only] = byRole(view, 'switch')
+  assert.equal(only.props['aria-checked'], 'false')
+  assert.equal(only.props['aria-disabled'], 'true', '同名全局技能存在时开关不可用')
+  // 读屏能同时听到状态与原因。
+  assert.ok(only.props['aria-describedby'].includes('test-pool-dup-reason'))
+  only.props.onClick()
+  assert.deepEqual(toggles, [], '禁用态点不动，不会造出「开了却不生效」的状态')
+})
+
+test('技能总览：没有同名全局技能时开关照常可用', () => {
+  const { ctx } = fakeContext()
+  const i18n = internals.createI18n(ctx)
+  const view = internals.SkillInventory({
+    skills: skillPayload({
+      pool: { root: '/p', entries: [{ name: 'free', description: '', license: '', enabled: false, path: '/p/free/SKILL.md' }] },
+    }),
+    text: i18n.text,
+    baseId: 'test',
+    registeredNames: ['something-else'],
+  })
+  const [only] = byRole(view, 'switch')
+  assert.equal(only.props['aria-disabled'], undefined)
+  assert.equal(texts(view).includes(internals.COPY.poolShadowReason.zh), false, '没有同名技能时不该出现原因行')
 })

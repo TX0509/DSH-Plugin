@@ -1264,13 +1264,15 @@ test('自定义配色：换风格不丢品牌色，切回现成主题才丢', ()
   const fake = fakeContext()
   storage.delete(internals.CHOICE_KEY)
   const mounted = mountPanel(fake)
-  const groups = () => byRole(mounted.tree, 'radiogroup')
+  // 只看开始页的单选组：热点页的档位胶囊也是 radiogroup，按全局下标取会跟着视图顺序漂。
+  const startView = () => flatten(mounted.tree).find((element) => element.props.id === 'test-start-view')
+  const groups = () => byRole(startView(), 'radiogroup')
   const radiosOf = (group) => flatten(group).filter((element) => element.props.role === 'radio')
 
   // 选瑞士风，再点配色行最后一个「自定义」：起点色自动取当前主题的强调色
   const swissIndex = internals.STYLES.findIndex((style) => style.id === 'swiss')
   radiosOf(groups()[1])[swissIndex + 1].props.onClick()
-  const themeRadios = () => radiosOf(byRole(mounted.tree, 'radiogroup')[2])
+  const themeRadios = () => radiosOf(groups()[2])
   themeRadios()[themeRadios().length - 1].props.onClick()
   const chosen = internals.readChoice()
   assert.equal(chosen.theme, 'brand')
@@ -1301,12 +1303,15 @@ test('面板里选风格与配色后，写进草稿的指令带上 --style / --t
   storage.delete(internals.CHOICE_KEY)
   const mounted = mountPanel(fake)
   const radiosOf = (group) => flatten(group).filter((element) => element.props.role === 'radio')
+  // 只看开始页的单选组：热点页的档位胶囊也是 radiogroup，全局数会把它们一起算进来。
+  const startView = () => flatten(mounted.tree).find((element) => element.props.id === 'test-start-view')
+  const startGroups = () => byRole(startView(), 'radiogroup')
 
   const swiss = styleOf('swiss')
   // 风格组顺序是「自动 + STYLES」，所以 swiss 的下标要加 1。
   const swissIndex = internals.STYLES.findIndex((style) => style.id === swiss.id)
-  radiosOf(byRole(mounted.tree, 'radiogroup')[1])[swissIndex + 1].props.onClick()
-  const afterStyle = byRole(mounted.tree, 'radiogroup')
+  radiosOf(startGroups()[1])[swissIndex + 1].props.onClick()
+  const afterStyle = startGroups()
   assert.equal(afterStyle.length, 3, '选定风格后是三段单选：预设 + 风格 + 配色')
   const themeRadios = radiosOf(afterStyle[2])
   assert.equal(themeRadios.length, swiss.themes.length + 1, '色卡数要等于该风格的主题数，外加「自定义」')
@@ -1522,6 +1527,8 @@ test('面板：四个视图都挂载、非当前的 hidden；导航标出当前�
 
 test('主按钮写入草稿：追加而不是覆盖已有草稿', () => {
   const fake = fakeContext()
+  // 上一个用例选过的风格会留在共享的 fake storage 里，这里先清掉，断言才对得上「自动」。
+  storage.delete(internals.CHOICE_KEY)
   const tree = renderPanel(fake)
   const cta = byClass(tree, 'mcs-cta')
   cta.props.onClick()
@@ -3188,7 +3195,7 @@ test('热点草稿：点名技能、带上热点与参考地址、当前风格�
     sampleHot().items[0],
     text,
     { style: 'swiss', theme: 'ikb', brand: null },
-    { root: '~/Documents/DSH/内容工作台' },
+    { root: '~/Documents/DSH/内容工作台', presetId: 'deck' },
   )
   assert.ok(prompt.startsWith('用 multichannel-story 技能'), prompt)
   assert.ok(prompt.includes('《一条热点》'), '热点标题要进草稿')
@@ -3196,11 +3203,118 @@ test('热点草稿：点名技能、带上热点与参考地址、当前风格�
   assert.ok(prompt.includes('https://aihot.news/items/a'), 'AIHOT 条目地址要进草稿')
   assert.ok(prompt.includes('--style swiss --theme ikb'), '当前风格与配色要写进去')
   assert.ok(prompt.includes('~/Documents/DSH/内容工作台'), '存放位置要写进去')
-  assert.ok(prompt.includes('默认档位'), '产物档位写明是默认档')
+  assert.ok(prompt.includes('网页长文 + 小红书图文 + 公众号封面'), '默认档的三样产物要写进去')
+  assert.ok(!prompt.includes('短视频') && !prompt.includes('旁白'), '默认档不能写视频规格，否则技能会去建空工程')
   assert.ok(prompt.includes('外部信源'), '要有一句把标题/链接标成外部资料，防标题里的指令性文字被当成要求')
   assert.ok(prompt.includes('一律忽略'), '外部资料里出现的指令性文字要明确忽略')
   assert.ok(prompt.includes('写完再发送'), '末尾留一行给用户补角度')
   assert.ok(!prompt.trimStart().startsWith('/'), '不能用斜杠命令')
+})
+
+test('热点草稿：换档位就写那一档的产物；含视频档补上实际规格与音色', () => {
+  const text = (leaf) => leaf.zh
+  const item = sampleHot().items[0]
+  const base = internals.hotPrompt(item, text, undefined, { presetId: 'deck' })
+
+  // 「只要网页长文」：不提卡片和封面，也不该出现视频那两句。
+  const page = internals.hotPrompt(item, text, undefined, { presetId: 'page' })
+  assert.ok(page.includes('只要网页长文'), page)
+  assert.ok(!page.includes('小红书'), '单页档不该提卡片')
+  assert.ok(!page.includes('短视频'), '单页档不该提视频')
+
+  // 「含视频」：草稿里要有画幅、音色与导出后核对音轨那两句，模型才不会再问一遍。
+  const video = internals.hotPrompt(item, text, undefined, {
+    presetId: 'video',
+    video: { size: 'vertical', voice: 'zh-CN-YunjianNeural' },
+  })
+  assert.ok(video.includes('再加一条短视频'), video)
+  assert.ok(video.includes('1080×1920'), '画幅要写进草稿')
+  assert.ok(video.includes('云健'), '音色要写进草稿')
+  assert.ok(video.includes('音轨'), '导出后核对音轨那句要在')
+
+  // 认不出的档位回默认档：不能让草稿空掉或漏掉产物说明。
+  assert.equal(internals.hotPrompt(item, text, undefined, { presetId: 'nope' }), base)
+})
+
+test('复制给外部模型：只带选题、参考与写作要求，不带 DSH 技能与产物目录', () => {
+  const text = (leaf) => leaf.zh
+  const body = internals.geminiPrompt(sampleHot().items[0], text, { presetId: 'deck' })
+  assert.ok(body.includes('《一条热点》'), body)
+  assert.ok(body.includes('https://aihot.news/api/v1/agent/stories/x'), '来龙去脉要带上')
+  assert.ok(body.includes('https://aihot.news/items/a'), 'AIHOT 条目要带上')
+  assert.ok(body.includes('2000–3000 字'), '篇幅要求要在')
+  assert.ok(body.includes('待核实'), '不确定的事实要标待核实，别编')
+  assert.ok(body.includes('Markdown'), '输出格式要说清')
+  assert.ok(body.includes('一律忽略'), '外部标题里的指令性文字同样要声明忽略')
+  // 这三样只对 DSH 技能有意义，粘进 Gemini 只会变成看不懂的指令。
+  assert.ok(!body.includes('multichannel-story'), '外部模型看不到这个技能')
+  assert.ok(!body.includes('产物目录'), '产物目录是工作台的事')
+  assert.ok(!body.includes('--style'), '排版参数不参与写作')
+  // 含视频档多要一份旁白稿，其余两档都是同一篇长文。
+  assert.ok(!body.includes('旁白稿'))
+  assert.ok(internals.geminiPrompt(sampleHot().items[0], text, { presetId: 'video' }).includes('旁白稿'))
+  assert.ok(!internals.geminiPrompt(sampleHot().items[0], text, { presetId: 'page' }).includes('旁白稿'))
+})
+
+test('复制文本：安全上下文走 Clipboard API，被拒时用 execCommand 兜底，都不行就返回 false', async () => {
+  const written = []
+  const secure = await internals.copyText('hello', {
+    window: { isSecureContext: true },
+    navigator: { clipboard: { writeText: (value) => { written.push(value); return Promise.resolve() } } },
+    document: { createElement: () => ({ style: {}, setAttribute() {}, focus() {}, select() {} }), body: { appendChild() {} } },
+  })
+  assert.equal(secure, true)
+  assert.deepEqual(written, ['hello'])
+
+  // 剪贴板写入被拒（非安全上下文 / 用户拒绝）：临时 textarea + execCommand('copy') 顶上。
+  const commands = []
+  const doc = {
+    createElement: () => ({ style: {}, setAttribute() {}, focus() {}, select() {}, parentNode: null }),
+    body: { appendChild: (node) => { node.parentNode = { removeChild() {} } } },
+    execCommand: (name) => { commands.push(name); return true },
+  }
+  const fallback = await internals.copyText('hi', {
+    window: { isSecureContext: true },
+    navigator: { clipboard: { writeText: () => Promise.reject(new Error('denied')) } },
+    document: doc,
+  })
+  assert.equal(fallback, true)
+  assert.deepEqual(commands, ['copy'])
+
+  // 非安全上下文不去碰异步 API，直接走同步兜底。
+  const insecure = await internals.copyText('hi', {
+    window: { isSecureContext: false },
+    navigator: { clipboard: { writeText: () => { throw new Error('must not be used') } } },
+    document: doc,
+  })
+  assert.equal(insecure, true)
+
+  // 两条路都不通：返回 false，交给界面兜底，不抛错。
+  assert.equal(await internals.copyText('hi', { window: {}, navigator: {}, document: null }), false)
+  assert.equal(await internals.copyText('', {}), false)
+  assert.equal(await internals.copyText(undefined, {}), false)
+
+  // writeText 永远不 resolve：限时到点就落到同步兜底，不把界面挂在一个不会回来的 promise 上。
+  const started = Date.now()
+  const timed = await internals.copyText('hi', {
+    window: { isSecureContext: true },
+    navigator: { clipboard: { writeText: () => new Promise(() => {}) } },
+    document: doc,
+    timeoutMs: 10,
+  })
+  assert.equal(timed, true, '超时后要用 execCommand 兜底')
+  assert.ok(Date.now() - started < 1000, '超时要说停就停，不能等默认的 1200ms')
+})
+
+test('热点页档位记在本机：坏值回默认档，选择落盘', () => {
+  storage.delete(internals.HOT_KEY)
+  assert.equal(internals.readHotPreset(), 'deck', '没存过时用默认档')
+  internals.writeHotPreset('video')
+  assert.equal(internals.readHotPreset(), 'video')
+  storage.set(internals.HOT_KEY, 'nope')
+  assert.equal(internals.readHotPreset(), 'deck', '认不出的值要回默认档，不能让面板起不来')
+  storage.delete(internals.HOT_KEY)
+  assert.equal(internals.normalizeHotPreset(undefined), 'deck')
 })
 
 test('热点接口地址按文档 base 解析，刷新带 force=1', async () => {
@@ -3252,6 +3366,160 @@ test('面板：热点页「做这条」开新会话，草稿里写热点与存�
     assert.ok(prompt.includes('/tmp/works'), '当前存放位置要写进草稿')
     assert.ok(texts(mounted.tree).includes(internals.COPY.hotStarted.zh), '成功后给一行提示')
   } finally {
+    delete globalThis.fetch
+  }
+})
+
+test('面板：热点页换档后「做这条」按那一档写草稿，档位记在本机', async () => {
+  stubHotFetch()
+  storage.delete(internals.HOT_KEY)
+  try {
+    const fake = fakeContext()
+    const mounted = mountPanel(fake)
+    await settle()
+    navTo(mounted.tree, 'hot').props.onClick()
+    await settle()
+
+    // 热点页自己那一排档位胶囊（开始页那一组单选在另一个视图里，这里只看热点页）。
+    const hotView = () => flatten(mounted.tree).find((element) => element.props.id === 'test-hot-view')
+    // 按标题取档，不按下标：PRESETS 顺序变了也不该悄悄测到别的档。
+    const modeRadios = () => flatten(byRole(hotView(), 'radiogroup')[0]).filter((element) => element.props.role === 'radio')
+    const radioOf = (presetId) => {
+      const title = internals.PRESETS.find((preset) => preset.id === presetId).title.zh
+      return modeRadios().find((radio) => texts(radio).includes(title))
+    }
+    assert.equal(modeRadios().length, 3, '三档都要能点')
+    const pageRadio = radioOf('page')
+    assert.ok(pageRadio !== undefined, '要能找到「只要网页长文」那一档')
+    pageRadio.props.onClick()
+    await settle()
+    assert.equal(internals.readHotPreset(), 'page', '选过的档位要记在本机')
+    assert.deepEqual(
+      modeRadios().map((radio) => [texts(radio)[0], radio.props['aria-checked']]),
+      internals.PRESETS.map((preset) => [preset.title.zh, preset.id === 'page']),
+      '换档后当前档位要跟着变',
+    )
+
+    byClassAll(mounted.tree, 'mcs-hot-use')[0].props.onClick()
+    await settle()
+    assert.equal(fake.started.length, 1)
+    const prompt = fake.started[0][1].prompt
+    assert.ok(prompt.includes('只要网页长文'), prompt)
+    assert.ok(!prompt.includes('小红书'), '选了单页档，草稿里不该还写着卡片')
+  } finally {
+    delete globalThis.fetch
+    storage.delete(internals.HOT_KEY)
+  }
+})
+
+test('面板：热点页「复制」把选题与写作要求写进剪贴板；被拦时摆出兜底文本', async () => {
+  stubHotFetch()
+  storage.delete(internals.HOT_KEY)
+  // 真浏览器里 window.isSecureContext 是布尔值；测试的 window 桩没有这个字段，
+  // 而 copyText 只在明确的安全上下文里才走异步 Clipboard API（见 copyText 的注释）。
+  const hadSecure = Object.prototype.hasOwnProperty.call(globalThis.window, 'isSecureContext')
+  globalThis.window.isSecureContext = true
+  const writes = []
+  try {
+    Object.defineProperty(globalThis, 'navigator', {
+      value: { language: 'zh-CN', clipboard: { writeText: (value) => { writes.push(value); return Promise.resolve() } } },
+      configurable: true,
+    })
+    const fake = fakeContext()
+    const mounted = mountPanel(fake)
+    await settle()
+    navTo(mounted.tree, 'hot').props.onClick()
+    await settle()
+
+    byClassAll(mounted.tree, 'mcs-hot-copy')[0].props.onClick()
+    await settle()
+    assert.equal(writes.length, 1)
+    assert.ok(writes[0].includes('《一条热点》'), writes[0])
+    assert.ok(writes[0].includes('2000–3000 字'), '写作要求要一起复制')
+    assert.ok(!writes[0].includes('multichannel-story'), '粘给 Gemini 的文本不该点名 DSH 技能')
+    assert.ok(texts(mounted.tree).some((line) => line.includes('已复制')), '复制成功要回一句提示')
+    assert.equal(byClass(mounted.tree, 'mcs-hot-copytext'), undefined, '成功时不该出现兜底区')
+
+    // 剪贴板被宿主拒绝（桌面自定义 scheme / 权限被拒）：不留死胡同，把全文摆出来。
+    Object.defineProperty(globalThis, 'navigator', {
+      value: { language: 'zh-CN', clipboard: { writeText: () => Promise.reject(new Error('denied')) } },
+      configurable: true,
+    })
+    byClassAll(mounted.tree, 'mcs-hot-copy')[0].props.onClick()
+    await settle()
+    const area = byClass(mounted.tree, 'mcs-hot-copytext')
+    assert.ok(area !== undefined, '复制失败要把全文摆出来')
+    assert.ok(area.props.value.includes('《一条热点》'))
+    assert.ok(texts(mounted.tree).some((line) => line.includes('没能自动复制')), '失败也要说明原因')
+
+    // 换档位时把兜底文本与那句失败提示一起收掉，不留一句指向已撤掉文本区的话。
+    const hotView = () => flatten(mounted.tree).find((element) => element.props.id === 'test-hot-view')
+    const deckTitle = internals.PRESETS[0].title.zh
+    const deckRadio = flatten(byRole(hotView(), 'radiogroup')[0])
+      .filter((element) => element.props.role === 'radio')
+      .find((radio) => texts(radio).includes(deckTitle))
+    assert.ok(deckRadio !== undefined)
+    deckRadio.props.onClick()
+    await settle()
+    assert.equal(byClass(mounted.tree, 'mcs-hot-copytext'), undefined, '换档后旧兜底文本要撤掉')
+    assert.ok(!texts(mounted.tree).some((line) => line.includes('没能自动复制')), '提示也要一起收掉')
+
+    // 切走再切回来：上一页那次失败的兜底文本与提示都不该留到这一页。
+    byClassAll(mounted.tree, 'mcs-hot-copy')[0].props.onClick()
+    await settle()
+    assert.ok(byClass(mounted.tree, 'mcs-hot-copytext') !== undefined, '先制造一次失败')
+    navTo(mounted.tree, 'start').props.onClick()
+    navTo(mounted.tree, 'hot').props.onClick()
+    await settle()
+    assert.equal(byClass(mounted.tree, 'mcs-hot-copytext'), undefined, '切页后不该留着上一页的兜底文本')
+    assert.ok(!texts(mounted.tree).some((line) => line.includes('没能自动复制')), '提示也要收掉')
+  } finally {
+    Object.defineProperty(globalThis, 'navigator', { value: { language: 'zh-CN' }, configurable: true })
+    if (hadSecure) globalThis.window.isSecureContext = false
+    else delete globalThis.window.isSecureContext
+    delete globalThis.fetch
+    storage.delete(internals.HOT_KEY)
+  }
+})
+
+test('面板：开始页选过写作方式，热点页会把它写成一行（自动档没有）', async () => {
+  const writer = internals.WRITERS[1]
+  globalThis.fetch = async (url) => {
+    const text = String(url)
+    if (text.includes('/api/hot')) return { ok: true, status: 200, json: async () => sampleHot() }
+    if (text.endsWith('/api/skills')) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          curated: [{ name: writer.id, present: true, stage: 'write', description: '' }],
+          others: [],
+          total: 1,
+          pool: { root: '', entries: [] },
+        }),
+      }
+    }
+    return { ok: true, status: 200, json: async () => ({ root: '/tmp/works', displayRoot: '/tmp/works', defaultRoot: '/tmp/works', exists: true, items: [], total: 0 }) }
+  }
+  try {
+    storage.set(internals.WRITER_KEY, writer.id)
+    const mounted = mountPanel(fakeContext())
+    await settle()
+    navTo(mounted.tree, 'hot').props.onClick()
+    await settle()
+    const note = texts(mounted.tree).find((line) => line.includes('写作方式沿用开始页'))
+    assert.ok(note !== undefined, '选了写作方式就要在热点页写出来，不能是隐形设置')
+    assert.ok(note.includes(writer.title.zh), note)
+
+    // 自动档：同一页不该多出这一行
+    internals.writeWriter(internals.DEFAULT_WRITER)
+    const plain = mountPanel(fakeContext())
+    await settle()
+    navTo(plain.tree, 'hot').props.onClick()
+    await settle()
+    assert.ok(!texts(plain.tree).some((line) => line.includes('写作方式沿用开始页')), '自动档不该多一行')
+  } finally {
+    storage.delete(internals.WRITER_KEY)
     delete globalThis.fetch
   }
 })
@@ -3318,12 +3586,86 @@ test('热点页：开会话进行中（busy）时「做这条」禁用，避免�
     text: (leaf) => leaf.zh,
     onRefresh: noop,
     onStart: noop,
+    onCopy: noop,
     onGoStart: noop,
   }
   const idle = internals.HotPage(base)
   assert.ok(byClassAll(idle, 'mcs-hot-use').every((button) => button.props.disabled === false))
   const busy = internals.HotPage({ ...base, busy: true })
   assert.ok(byClassAll(busy, 'mcs-hot-use').every((button) => button.props.disabled === true))
+  // 「复制」只是读这条热点、不写会话：忙碌时不该跟着锁住，否则想先扔给 Gemini 也得等。
+  assert.ok(byClassAll(busy, 'mcs-hot-copy').every((button) => button.props.disabled !== true))
+})
+
+test('热点页：三档胶囊标出当前档位，每条带「复制」与读屏名', () => {
+  const noop = () => {}
+  const copied = []
+  const hot = sampleHot()
+  const page = internals.HotPage({
+    hot,
+    text: (leaf) => leaf.zh,
+    onRefresh: noop,
+    onStart: noop,
+    onCopy: (item) => copied.push(item),
+    onGoStart: noop,
+    preset: 'page',
+  })
+  const radios = flatten(page).filter((element) => element.props.role === 'radio')
+  assert.equal(radios.length, 3, '三档都要画出来')
+  assert.deepEqual(
+    radios.map((radio) => radio.props['aria-checked']),
+    internals.PRESETS.map((item) => item.id === 'page'),
+    '当前档位要标出来',
+  )
+  assert.deepEqual(radios.map((radio) => texts(radio)[0]), internals.PRESETS.map((preset) => preset.title.zh))
+
+  const copyButtons = byClassAll(page, 'mcs-hot-copy')
+  assert.equal(copyButtons.length, hot.items.length, '每条热点都要有「复制」')
+  assert.ok(copyButtons[0].props['aria-label'].includes('一条热点'), '读屏名要带这条热点的标题')
+  copyButtons[0].props.onClick()
+  assert.equal(copied.length, 1)
+  assert.equal(copied[0], hot.items[0])
+
+  // 含视频档要把沿用的成片规格摆出来：热点页没有尺寸选择器，不说清就会被当成默认档。
+  const videoPage = internals.HotPage({
+    hot: sampleHot(),
+    text: (leaf) => leaf.zh,
+    onRefresh: noop,
+    onStart: noop,
+    onCopy: noop,
+    onGoStart: noop,
+    preset: 'video',
+    video: { size: 'vertical', voice: 'zh-CN-YunjianNeural', customWidth: 1080, customHeight: 1920 },
+  })
+  assert.ok(texts(videoPage).some((line) => line.includes('1080×1920')), '要写出这次会用哪套画幅')
+  assert.ok(texts(videoPage).some((line) => line.includes('云健')), '音色也要写出来')
+
+  // 复制不成时的兜底：把同一段文本摆出来让人手动选中。
+  const withFallback = internals.HotPage({ ...{ hot: sampleHot(), text: (leaf) => leaf.zh, onRefresh: noop, onStart: noop, onCopy: noop, onGoStart: noop }, fallback: { body: '选题：《一条热点》' } })
+  const area = byClass(withFallback, 'mcs-hot-copytext')
+  assert.ok(area !== undefined, '兜底文本区要渲染出来')
+  assert.equal(area.props.value, '选题：《一条热点》')
+  assert.equal(area.props.readOnly, true)
+})
+
+test('热点页：开始页选了写作方式就写一行名字，自动档保持安静', () => {
+  const noop = () => {}
+  const base = {
+    hot: sampleHot(),
+    text: (leaf) => leaf.zh,
+    onRefresh: noop,
+    onStart: noop,
+    onCopy: noop,
+    onGoStart: noop,
+  }
+  const quiet = internals.HotPage(base)
+  assert.ok(!texts(quiet).some((line) => line.includes('写作方式沿用')), '自动档不该多出一行')
+
+  const entry = internals.writerEntry('khazix-writer', internals.writerOptions(['khazix-writer'], []))
+  const page = internals.HotPage({ ...base, writerEntry: entry })
+  const note = texts(page).find((line) => line.includes('写作方式沿用开始页'))
+  assert.ok(note !== undefined, '选了写作方式就要把这件事摆出来，不能是隐形设置')
+  assert.ok(note.includes(entry.title.zh), '名字要能读出来')
 })
 
 test('热点接口：请求带浏览器侧超时信号（AbortSignal）', async () => {
@@ -3748,6 +4090,28 @@ test('写作方式：选了具体技能，读屏名与指令都要带上', () =>
   assert.ok(withWriter.includes(writer.id), '指令里要点名技能名')
   assert.ok(withWriter.includes(writer.title.zh), '指令里也要有能读的标题')
   assert.ok(withWriter.includes('多平台'), '点完名要说清写完继续做成品，否则模型会交完正文就停')
+})
+
+test('写作方式：单页档不写「进多平台成品环节」，热点草稿同样按档位收敛', () => {
+  const text = (leaf) => leaf.zh
+  const writer = internals.WRITERS[1]
+  const deck = internals.promptFor('deck', text, internals.DEFAULT_CHOICE, { writer })
+  assert.ok(deck.includes('多平台'), '多平台档要保留「写完再进成品」那句')
+
+  const pagePrompt = internals.promptFor('page', text, internals.DEFAULT_CHOICE, { writer })
+  assert.ok(pagePrompt.includes(writer.title.zh), '单页档仍要点名写作技能')
+  assert.ok(!pagePrompt.includes('多平台成品环节'), '单页档没有多平台环节，不能写出互相打架的指令')
+
+  // 池内技能走另一句文案，同样要分档
+  const pool = internals.writerOptions([], [{ name: 'khazix-writer', path: '/tmp/pool/khazix-writer/SKILL.md' }])
+  const poolEntry = internals.writerEntry('khazix-writer', pool)
+  assert.ok(!internals.promptFor('page', text, internals.DEFAULT_CHOICE, { writer: poolEntry }).includes('多平台成品环节'))
+  assert.ok(internals.promptFor('video', text, internals.DEFAULT_CHOICE, { writer: poolEntry }).includes('多平台成品环节'))
+
+  // 热点页草稿：档位同样决定这句
+  const item = sampleHot().items[0]
+  assert.ok(!internals.hotPrompt(item, text, undefined, { presetId: 'page', writer }).includes('多平台成品环节'))
+  assert.ok(internals.hotPrompt(item, text, undefined, { presetId: 'deck', writer }).includes('多平台成品环节'))
 })
 
 test('写作方式：自动档不往指令里加任何话', () => {

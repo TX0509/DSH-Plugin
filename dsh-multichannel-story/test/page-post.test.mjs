@@ -97,3 +97,33 @@ test('防御性转义：即使绕过上面的校验，尖括号也会被转成 C
   assert.equal(escapeAttribute('<style>'), '\\3c style\\3e ')
   assert.equal(escapeAttribute('a\r\nb'), 'ab')
 })
+
+test('外链补 target=_blank：只有 http(s) 被改，锚点 / mailto / 相对链接不动', () => {
+  const raw = [
+    '<a href="https://example.com/a">a</a>',
+    '<a href="http://example.com/b">b</a>',
+    '<a href="#toc">toc</a>',
+    '<a href="mailto:hi@example.com">mail</a>',
+    '<a href="assets/figs/x.jpg">img</a>',
+  ].join('')
+  const result = postProcessPage(raw, [])
+  assert.equal(result.externalLinksDecorated, 2, '只改两条 http(s) 外链')
+  assert.match(result.html, /<a href="https:\/\/example\.com\/a" target="_blank" rel="noopener">/u)
+  assert.match(result.html, /<a href="http:\/\/example\.com\/b" target="_blank" rel="noopener">/u)
+  assert.ok(result.html.includes('<a href="#toc">toc</a>'), '同页锚点不改，否则 TOC 会在新标签页打开')
+  assert.ok(result.html.includes('<a href="mailto:hi@example.com">mail</a>'))
+  assert.ok(result.html.includes('<a href="assets/figs/x.jpg">img</a>'))
+})
+
+test('已有 target 的链接不重复改；已有 rel 时追加 noopener', () => {
+  const raw = [
+    '<a href="https://a.example/x" target="_self">self</a>',
+    '<a href="https://b.example/y" rel="nofollow">nofollow</a>',
+    '<a href="https://c.example/z" rel="noopener">has</a>',
+  ].join('')
+  const result = postProcessPage(raw, [])
+  assert.equal(result.externalLinksDecorated, 2, '_self 那条保持原样')
+  assert.ok(result.html.includes('<a href="https://a.example/x" target="_self">self</a>'))
+  assert.ok(result.html.includes('rel="nofollow noopener" target="_blank"'))
+  assert.ok(result.html.includes('<a href="https://c.example/z" rel="noopener" target="_blank">'))
+})

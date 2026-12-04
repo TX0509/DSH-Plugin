@@ -44,7 +44,7 @@ def find(sub, start=0):
 5. **升格组件**只从这些里选：`pullquote`（独立观点句）、`highlight`（核心判断/数字）、`def-card`（术语解释）、`checklist`（约束/风险清单）、`aside`（补充提示）、`summary-card`（并列案例/速查）、`embed`（内嵌 SVG 或 HTML 卡片）、`figure`（配图）、`drop`（文末 CTA/广告语）。
    - `figure`/`embed`/`aside`/`summary-card` 是**插入型**（`line` 指向插在哪一行之前，原文保留）；`pullquote`/`highlight`/`checklist`/`drop` 是**替换型**。
    - 行号打偏会渲染出重复段落——渲染后一定翻一遍。
-6. **渲染 + 两条后处理**（`scripts/build-page.sh` 已内置；有品牌色时加 `--brand "#76B900"`，由插件生成受约束主题）：
+6. **渲染 + 三条后处理**（`scripts/build-page.sh` 已内置；有品牌色时加 `--brand "#76B900"`，由插件生成受约束主题）：
 
 ```bash
 # Windows（DSH Desktop）：node "<base>/scripts/mcs.mjs" page …
@@ -57,6 +57,7 @@ node "<base>/scripts/mcs.mjs" page <项目目录> --brand "#76B900" --out brand-
 
    - 删除页脚品牌署名 `<footer><p>归藏 Page · Built with constrained HTML</p></footer>`（用户要求：成稿不出现工具品牌）。
    - 竖幅人像按栏宽收窄：`max-width:660px; height:840px; object-fit:cover`，否则竖图会占满整屏。
+   - http(s) 外链补 `target="_blank" rel="noopener"`：作品预览是沙箱 iframe，没有 target 的链接点击会被沙箱吞掉（同页锚点、mailto 不动）。
 
    `--out` 的安全规则（渲染器会直接写到这个路径，写错就毁输入）：
    - 必须在项目目录内；不能用符号链接（链接可能指到源稿或项目外）；

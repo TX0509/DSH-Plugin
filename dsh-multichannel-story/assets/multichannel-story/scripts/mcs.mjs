@@ -809,7 +809,7 @@ function page(args) {
     return 1
   }
   writeFileSync(outPath, post.html, 'utf8')
-  out(`[post] 页脚清理 ${post.footerRemoved} 处；人像收窄规则 ${post.figureRules} 条`)
+  out(`[post] 页脚清理 ${post.footerRemoved} 处；外链开新标签页 ${post.externalLinksDecorated} 条；人像收窄规则 ${post.figureRules} 条`)
   if (post.footerRemoved === 0) {
     out('  ! 这次没找到工具页脚（渲染器已改或页脚结构变了）：交付前自己确认页脚没有品牌字样')
   }

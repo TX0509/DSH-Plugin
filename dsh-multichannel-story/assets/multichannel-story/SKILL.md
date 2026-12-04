@@ -161,7 +161,7 @@ python 脚本（`tts.py`、`scaffold-video.py`）跨平台用：Windows 上写 `
 
 1. `article.md` 已是去 AI 味后的正文（原始稿 `article.orig.md` 在第二步留好，不要覆盖它）；落盘只做分段与图表块，不删内容。
 2. 用脚本按锚点文字算行号生成 `annotations.json`（不要手工数行号）。
-3. `mcs page <项目目录> --out <标题>.html [--style magazine|swiss] [--theme <主题 id>] [--brand "#76B900"] [--cap-fig "文件名:660:840"]` 渲染 + 注入两条必要后处理：竖幅人像按栏宽收窄、删除页脚 `归藏 Page · Built with constrained HTML`。两条都会核对是否真的生效（页脚还在、或没有 `</head>` 插不进 CSS 就直接失败）。
+3. `mcs page <项目目录> --out <标题>.html [--style magazine|swiss] [--theme <主题 id>] [--brand "#76B900"] [--cap-fig "文件名:660:840"]` 渲染 + 注入三条必要后处理：竖幅人像按栏宽收窄、删除页脚 `归藏 Page · Built with constrained HTML`、http(s) 外链补 `target="_blank" rel="noopener"`（作品预览是沙箱 iframe，没 target 的链接点了会被沙箱吞掉）。三条都会核对是否真的生效（页脚还在、或没有 `</head>` 插不进 CSS 就直接失败）。
    `--out` 的安全规则：必须是项目目录内的 `.html`、不能指向 `article.md` / `annotations.json`、不能是符号链接、已存在的文件默认拒绝（确认覆盖项目内普通文件才加 `--force`）；`--cap-fig` 的文件名不能含 `<`、`>`、控制字符或换行。
 4. 打开验证（图片加载、目录、移动端 390px），再导出 PDF 与长图。**导出用 `mcs page` 末尾打印的 argv（JSON 数组）按数组执行，不要把它拼成一行 shell 命令**（项目名/文件名里可能有 `$(...)`、反引号或空格）。
 
@@ -226,7 +226,7 @@ python 脚本（`tts.py`、`scaffold-video.py`）跨平台用：Windows 上写 `
 | 脚本 | 用途 |
 | --- | --- |
 | `scripts/mcs.mjs` | 跨平台命令行（`preflight` / `page` / `cards` / `brand` / `check` / `verify` / `video-fonts`），几个 `.sh` 都转发到这里；各子命令 `--help` 列全部参数 |
-| `scripts/page-post.mjs` | 网页后处理（删工具页脚、收窄竖图），由 `mcs page` 调用；纯函数，单独可测 |
+| `scripts/page-post.mjs` | 网页后处理（删工具页脚、外链开新标签页、收窄竖图），由 `mcs page` 调用；纯函数，单独可测 |
 | `scripts/preflight.sh` | 环境自检（按需检查） |
 | `scripts/list-recipes.mjs` | 读插件当前的工作流列表（运行时，不硬编码） |
 | `scripts/brand-theme.sh` | 生成品牌主题并注入 HTML / 输出视频用的 paper/ink/accent |

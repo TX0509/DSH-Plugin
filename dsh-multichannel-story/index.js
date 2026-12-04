@@ -336,7 +336,8 @@ function serveFile(req, res, file, size) {
   // 能带着用户会话调宿主接口。这里补一层文档级 sandbox（顶层文档同样生效），
   // 与 iframe 上的 sandbox 属性一致——两条打开路径都被隔离。
   if (extension === '.html' || extension === '.htm') {
-    headers['content-security-policy'] = "sandbox allow-scripts allow-popups allow-forms; frame-ancestors 'self'"
+    // allow-popups-to-escape-sandbox：正文外链在新标签页里不再继承沙箱（点开的是普通网页）。
+    headers['content-security-policy'] = "sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox allow-forms; frame-ancestors 'self'"
   } else if (extension === '.svg') {
     // SVG 没有 sandbox 这条通道，但同样不许跑脚本；顺便禁止被第三方站点嵌入。
     headers['content-security-policy'] = "script-src 'none'; frame-ancestors 'self'"

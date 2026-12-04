@@ -50,7 +50,35 @@ function assertFigureName(name) {
 }
 
 /**
- * 对渲染结果做两条后处理，并如实报告是否生效。
+ * 给 http(s) 外链补 `target="_blank" rel="noopener"`。
+ *
+ * 背景：作品预览是沙箱 iframe（无 allow-top-navigation），没有 target 的链接点击会被
+ * 沙箱吞掉、表现为「点了没反应」。补上 target 后，配合 iframe 的 allow-popups，
+ * 点击就在新标签页打开；同页锚点（#toc）与 mailto/tel 保持原样，不改导航行为。
+ *
+ * 跳过：非 http(s)、已有 target、页面内的 # 锚点。返回改动条数供调用方如实报告。
+ */
+export function decorateExternalLinks(html) {
+  if (typeof html !== 'string') throw new TypeError('decorateExternalLinks 需要 HTML 字符串')
+  let decorated = 0
+  const next = html.replace(/<a\b([^>]*)>/giu, (tag, attrs) => {
+    const href = /\bhref\s*=\s*(?:"([^"]*)"|'([^']*)')/iu.exec(attrs)
+    const url = href === null ? '' : (href[1] ?? href[2] ?? '').trim()
+    if (!/^https?:\/\//iu.test(url)) return tag
+    if (/\btarget\s*=/iu.test(attrs)) return tag
+    decorated += 1
+    const hasRel = /\brel\s*=\s*(?:"([^"]*)"|'([^']*)')/iu.exec(attrs)
+    if (hasRel === null) return `<a${attrs} target="_blank" rel="noopener">`
+    const value = hasRel[1] ?? hasRel[2] ?? ''
+    if (/\bnoopener\b/iu.test(value)) return `<a${attrs} target="_blank">`
+    const nextRel = value.trim() === '' ? 'noopener' : `${value.trim()} noopener`
+    return `<a${attrs.replace(hasRel[0], `rel="${nextRel}"`)} target="_blank">`
+  })
+  return { html: next, decorated }
+}
+
+/**
+ * 对渲染结果做三条后处理（删工具页脚、外链开新标签页、竖图收窄），并如实报告是否生效。
  * @param {string} html - 渲染器写出的完整 HTML。
  * @param {ReadonlyArray<{name: string, width: string, height: string}>} [figureCaps] - 需要收窄的竖图。
  * @returns {{html: string, footerRemoved: number, leftoverFooter: boolean, figureRules: number, figureCssInjected: boolean, headMissing: boolean}}
@@ -71,6 +99,10 @@ export function postProcessPage(html, figureCaps = []) {
     next = parts.join('')
   }
   const leftoverFooter = TOOL_FOOTER_MARKERS.some((marker) => next.includes(marker))
+
+  const linkResult = decorateExternalLinks(next)
+  next = linkResult.html
+  const externalLinksDecorated = linkResult.decorated
 
   let figureRules = 0
   let figureCssInjected = false
@@ -101,5 +133,6 @@ export function postProcessPage(html, figureCaps = []) {
     figureRules,
     figureCssInjected,
     headMissing: figureCaps.length > 0 && !figureCssInjected,
+    externalLinksDecorated,
   }
 }

@@ -179,7 +179,7 @@ test('page：页脚真的删掉、竖图 CSS 真的插进去', (t) => {
     { GZ_ROOT: gz, FAKE_RENDER_MODE: 'ok' },
   )
   assert.equal(code, 0, output)
-  assert.match(output, /页脚清理 1 处；人像收窄规则 1 条/u)
+  assert.match(output, /页脚清理 1 处；外链开新标签页 \d+ 条；人像收窄规则 1 条/u)
   const html = readFileSync(join(dir, 'out.html'), 'utf8')
   assert.ok(!html.includes('constrained HTML'), '页脚必须真的没了')
   assert.match(html, /task-figure-tuning/u)

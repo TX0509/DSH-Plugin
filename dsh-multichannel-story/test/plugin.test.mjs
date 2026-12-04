@@ -597,7 +597,7 @@ test('作品路由：HTML 带 sandbox CSP，SVG 禁脚本（同源新标签页�
   assert.equal(html.status, 200)
   assert.equal(
     html.headers['content-security-policy'],
-    "sandbox allow-scripts allow-popups allow-forms; frame-ancestors 'self'",
+    "sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox allow-forms; frame-ancestors 'self'",
     'sandbox 无 allow-same-origin → 作品页是 opaque origin；frame-ancestors 挡住第三方站点嵌入',
   )
 

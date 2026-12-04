@@ -2128,6 +2128,8 @@ test('作品浮层：网页用 iframe 且不给同源；文件条能切到同一
   assert.ok(frame.props.src.includes('index.html'))
   assert.ok(frame.props.sandbox.includes('allow-scripts'), '页面自己的设置面板要能跑')
   assert.ok(!frame.props.sandbox.includes('allow-same-origin'), '不能给作品页面宿主同源身份')
+  assert.ok(frame.props.sandbox.includes('allow-popups'), '正文外链要能在新标签页打开')
+  assert.ok(frame.props.sandbox.includes('allow-popups-to-escape-sandbox'), '新标签页不能继承沙箱')
   assert.ok(texts(viewer).includes(internals.COPY.viewerNotePage.zh), '要说明页面里能换配色与字体')
 
   // notes.txt 不在面板里预览，所以文件条只列三份可预览产物，且入口排第一并选中。

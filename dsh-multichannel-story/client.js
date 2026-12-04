@@ -3951,7 +3951,9 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
           title: work.title,
           // 作品页面是用户/模型生成的内容：不给 allow-same-origin，它就拿不到宿主页面的
           // 同源身份，读不到会话与接口；仍然允许脚本，版式与页面自带的设置面板照常。
-          sandbox: kind === 'page' ? 'allow-scripts allow-popups allow-forms' : undefined,
+          // allow-popups：正文里的外链（已带 target=_blank）要能开新标签页；
+          // allow-popups-to-escape-sandbox：新标签页不继承沙箱，否则外站会因 opaque origin 坏掉。
+          sandbox: kind === 'page' ? 'allow-scripts allow-popups allow-popups-to-escape-sandbox allow-forms' : undefined,
         })
         : kind === 'image'
           ? h('img', { key: current, className: 'mcs-viewer-image', src: api.fileUrl(work.id, current), alt: '' })

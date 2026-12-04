@@ -36,9 +36,9 @@
  * python 候选顺序与技能脚本（mcs.mjs）一致，多 python 时可用 DSH_PYTHON 指定。
  */
 
-import { mkdirSync, readdirSync, renameSync, rmSync, statSync } from 'node:fs'
+import { chmodSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { spawn } from 'node:child_process'
 
@@ -196,6 +196,177 @@ export function pythonCandidates(env = process.env, platform = process.platform,
 export function defaultSampleDir(dshHome = process.env.DSH_HOME, home = homedir()) {
   const configured = typeof dshHome === 'string' && dshHome.trim() !== '' ? dshHome.trim() : join(home, '.dsh')
   return join(configured, 'multichannel-story', SAMPLE_DIR_NAME)
+}
+
+/** 凭据文件名：与 tts.py 读的是同一份 `<DSH_HOME>/multichannel-story/tts.json`。 */
+export const TTS_CONFIG_FILE = 'tts.json'
+
+/** 凭据文件路径（可用 DSH_TTS_CONFIG 覆盖，与 tts.py 的 tts_config_path() 一致）。 */
+export function defaultTtsConfigPath(dshHome = process.env.DSH_HOME, home = homedir()) {
+  const override = typeof process.env.DSH_TTS_CONFIG === 'string' ? process.env.DSH_TTS_CONFIG.trim() : ''
+  if (override !== '') return override
+  const configured = typeof dshHome === 'string' && dshHome.trim() !== '' ? dshHome.trim() : join(home, '.dsh')
+  return join(configured, 'multichannel-story', TTS_CONFIG_FILE)
+}
+
+/** 只露尾号：界面要能认出「填的是哪一个 Key」，但绝不回显完整 Key。 */
+export function maskSecret(secret) {
+  const text = String(secret ?? '')
+  if (text === '') return ''
+  // 短 Key（手写进文件的历史值）露 4 位等于露一大半：8 位以内一律只给点。
+  if (text.length <= 8) return '····'
+  return `····${text.slice(-4)}`
+}
+
+const CREDENTIAL_LOOPBACK = /^[\x21-\x7E]+$/u
+const CREDENTIAL_MIN_LENGTH = 8
+// 上限只做防呆：云厂商的 Key 形态差异很大（MiniMax 有很长的 JWT），512 会误伤合法 Key。
+const CREDENTIAL_MAX_LENGTH = 4096
+
+/**
+ * 读凭据文件并区分三种情况：
+ *   { ok: true, exists: false, config: {} }   文件不存在（第一次配置）
+ *   { ok: true, exists: true,  config: {...} } 正常
+ *   { ok: false, exists: true, reason }        文件在、但读不出（unreadable）或不是对象（invalid）
+ *
+ * 为什么必须区分：只想「读状态」时可以当没配置；但**要写文件时必须拒绝**——
+ * 否则一个少括号的手改文件会被下一次保存整体覆盖，把另一个引擎的 Key 静默丢掉。
+ */
+export function readTtsConfigState(configPath = defaultTtsConfigPath()) {
+  let text
+  try {
+    text = readFileSync(configPath, 'utf8')
+  } catch (error) {
+    if (error?.code === 'ENOENT') return { ok: true, exists: false, config: {} }
+    return { ok: false, exists: true, reason: 'unreadable' }
+  }
+  let raw
+  try {
+    raw = JSON.parse(text)
+  } catch {
+    return { ok: false, exists: true, reason: 'invalid' }
+  }
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) {
+    return { ok: false, exists: true, reason: 'invalid' }
+  }
+  return { ok: true, exists: true, config: raw }
+}
+
+/** 读凭据文件；读不出来时按「没有配置」处理（只读场景用，比如状态展示）。 */
+export function readTtsConfig(configPath = defaultTtsConfigPath()) {
+  const state = readTtsConfigState(configPath)
+  return state.ok ? state.config : {}
+}
+
+/**
+ * 凭据状态（给界面看的）：只说「配没配 + 尾号」，不带完整 Key，也不带 baseUrl 这类内网地址。
+ * 只列需要 Key 的引擎：edge 是免费的，不需要配置。
+ */
+export function ttsCredentialStatus(configPath = defaultTtsConfigPath()) {
+  const state = readTtsConfigState(configPath)
+  const config = state.ok ? state.config : {}
+  const providers = config.providers !== null && typeof config.providers === 'object' ? config.providers : {}
+  const status = {}
+  for (const provider of PROVIDERS) {
+    if (provider === 'edge') continue
+    const entry = providers[provider] !== null && typeof providers[provider] === 'object' ? providers[provider] : {}
+    const apiKey = typeof entry.apiKey === 'string' ? entry.apiKey : ''
+    status[provider] = {
+      configured: apiKey !== '',
+      hint: maskSecret(apiKey),
+      // 模型 / 资源 id 不是秘密，且换版本时有用，回给界面省得用户去翻文件。
+      ...(typeof entry.model === 'string' && entry.model !== '' ? { model: entry.model } : {}),
+      ...(typeof entry.resourceId === 'string' && entry.resourceId !== '' ? { resourceId: entry.resourceId } : {}),
+    }
+  }
+  if (!state.ok) {
+    // 文件坏了：仍然给出「全部未配置」的形状，但带上 error，界面据此说「读不出来」。
+    return { configPath, providers: status, error: 'config-invalid' }
+  }
+  return { configPath, providers: status }
+}
+
+/**
+ * 写入 / 清除某个引擎的 API Key。
+ *
+ * 只改 `providers.<provider>.apiKey`，其它字段（baseUrl / model / resourceId）原样保留；
+ * 写临时文件再 rename，失败不会留下半个坏配置；落盘权限 0600（只有当前用户可读）。
+ * @param {{ provider: string, apiKey: string }} input
+ * @param {string} [configPath]
+ * @returns {{ configPath: string, providers: object, cleared?: boolean }}
+ */
+export function saveTtsCredential({ provider, apiKey } = {}, configPath = defaultTtsConfigPath()) {
+  if (!PROVIDERS.includes(provider) || provider === 'edge') {
+    throw Object.assign(new Error('bad-provider'), { code: 'bad-provider' })
+  }
+  // 只有「显式空字符串」表示清除；null / 对象 / 数字这些类型错误一律 400，
+  // 否则一个手滑的调用方就会把已存的 Key 静默删掉。
+  if (typeof apiKey !== 'string') {
+    throw Object.assign(new Error('bad-key'), { code: 'bad-key' })
+  }
+  const key = apiKey.trim()
+  const clearing = key === ''
+  if (!clearing && (key.length < CREDENTIAL_MIN_LENGTH || key.length > CREDENTIAL_MAX_LENGTH || !CREDENTIAL_LOOPBACK.test(key))) {
+    // 典型错误：粘进了换行、空格或整段「Bearer xxx」。早退比写进去再 401 好。
+    throw Object.assign(new Error('bad-key'), { code: 'bad-key' })
+  }
+
+  const state = readTtsConfigState(configPath)
+  if (!state.ok) {
+    // 文件在但读不出来：拒绝写。覆盖它会把用户手改坏之前的内容（可能是另一个引擎的 Key）静默丢掉。
+    throw Object.assign(new Error('config-invalid'), { code: 'config-invalid' })
+  }
+  const config = state.config
+  const providers = config.providers !== null && typeof config.providers === 'object' && !Array.isArray(config.providers)
+    ? { ...config.providers }
+    : {}
+  const existing = providers[provider] !== null && typeof providers[provider] === 'object' ? { ...providers[provider] } : {}
+  if (clearing) {
+    delete existing.apiKey
+    if (Object.keys(existing).length === 0) delete providers[provider]
+    else providers[provider] = existing
+  } else {
+    providers[provider] = { ...existing, apiKey: key }
+  }
+  const next = { ...config, providers }
+
+  const directory = dirname(configPath)
+  mkdirSync(directory, { recursive: true, mode: 0o700 })
+  // 顺手清掉历史失败留下的临时文件（里面可能有 Key）。只碰 1 小时前的：
+  // 并发保存时正在写的那个 tmp 一定还很新，不会被误删。
+  try {
+    const prefix = `${basename(configPath)}.`
+    for (const name of readdirSync(directory)) {
+      if (!name.startsWith(prefix) || !name.endsWith('.tmp')) continue
+      const full = join(directory, name)
+      try {
+        if (Date.now() - statSync(full).mtimeMs > 60 * 60 * 1000) rmSync(full, { force: true })
+      } catch {
+        // 单个文件读不到/删不掉不影响这次保存
+      }
+    }
+  } catch {
+    // 列目录失败也继续写
+  }
+  const tmp = `${configPath}.${process.pid}-${Math.random().toString(36).slice(2, 8)}.tmp`
+  try {
+    writeFileSync(tmp, `${JSON.stringify(next, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 })
+    renameSync(tmp, configPath)
+  } catch (error) {
+    try {
+      rmSync(tmp, { force: true })
+    } catch {
+      // 删不掉也不影响结论
+    }
+    throw Object.assign(new Error('write-failed'), { code: 'write-failed', cause: error })
+  }
+  // 覆盖已有文件时 mode 不会跟着变：显式收紧，避免旧文件是 0644 还留着。
+  try {
+    chmodSync(configPath, 0o600)
+  } catch {
+    // Windows 上 chmod 基本无效，忽略
+  }
+  return { ...ttsCredentialStatus(configPath), cleared: clearing }
 }
 
 /**

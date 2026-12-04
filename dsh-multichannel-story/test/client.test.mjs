@@ -1343,7 +1343,7 @@ test('面板里选风格与配色后，写进草稿的指令带上 --style / --t
 
 // ---------------------------------------------------------------- 设置页
 
-test('设置页：两个分组（入口与偏好 / 存放位置），用分组标题而不是页面大标题', () => {
+test('设置页：四个分组（入口与偏好 / 存放位置 / 配音引擎 / 技能），用分组标题而不是页面大标题', () => {
   const { ctx } = fakeContext()
   const i18n = internals.createI18n(ctx)
   const store = internals.createStore(true)
@@ -1359,16 +1359,18 @@ test('设置页：两个分组（入口与偏好 / 存放位置），用分组�
   // 分组标题用 h2.mcs-section-title（15px），不是开始页那种 30px 的页面大标题。
   assert.equal(byClass(view, 'mcs-title'), undefined, '设置页不该再用 .mcs-title 大标题')
   const headings = byClassAll(view, 'mcs-section-title')
-  // 三个分组：入口与偏好 / 存放位置 / 技能（只读总览）。
-  assert.equal(headings.length, 3, '三个分组各有一个标题')
+  // 四个分组：入口与偏好 / 存放位置 / 配音引擎 / 技能（只读总览）。
+  assert.equal(headings.length, 4, '四个分组各有一个标题')
   for (const heading of headings) assert.equal(heading.type, 'h2')
   assert.equal(headings[0].props.id, 'test-entry-title')
   assert.equal(headings[1].props.id, 'test-location-title')
-  assert.equal(headings[2].props.id, 'test-skills-title')
+  assert.equal(headings[2].props.id, 'test-tts-title')
+  assert.equal(headings[3].props.id, 'test-skills-title')
   const sections = byClassAll(view, 'mcs-section')
   assert.equal(sections[0].props['aria-labelledby'], 'test-entry-title', '分组要用自己的标题做名字')
   assert.equal(sections[1].props['aria-labelledby'], 'test-location-title')
-  assert.equal(sections[2].props['aria-labelledby'], 'test-skills-title')
+  assert.equal(sections[2].props['aria-labelledby'], 'test-tts-title')
+  assert.equal(sections[3].props['aria-labelledby'], 'test-skills-title')
   // 回归：「入口与偏好」分组仍然只有开关，没有导语/说明；说明放到存放位置这一组。
   assert.ok(!flatten(sections[0]).some((element) => element.props.className === 'mcs-note'), '入口分组不该再渲染说明')
   for (const removed of [internals.COPY.settingsLede, internals.COPY.toggleNote, internals.COPY.storageNote]) {
@@ -3858,6 +3860,180 @@ const fakeVoiceApi = (overrides = {}) => ({
   voiceSampleUrl: (voice) => `/voice?voice=${encodeURIComponent(voice)}`,
   ...overrides,
 })
+
+// ---------------------------------------------------------------- 设置页：配音引擎凭据
+
+const fakeTtsApi = (data, overrides = {}) => ({
+  ttsCredentials: () => Promise.resolve(data),
+  saveTtsCredentials: async () => data,
+  ...overrides,
+})
+const ttsText = (leaf) => leaf.zh
+const ttsInputs = (tree) => flatten(tree).filter((element) => element.type === 'input')
+const buttonByText = (tree, label) => flatten(tree)
+  .filter((element) => element.type === 'button')
+  .find((element) => texts(element).join('').includes(label))
+
+test('设置页配音引擎：未配置时给输入框，保存后显示尾号，清除后回到未配置', async (t) => {
+  const saved = []
+  const api = fakeTtsApi(
+    { configPath: '/tmp/x/tts.json', providers: { doubao: { configured: false }, minimax: { configured: false } } },
+    {
+      saveTtsCredentials: async (provider, apiKey) => {
+        saved.push([provider, apiKey])
+        return {
+          configPath: '/tmp/x/tts.json',
+          providers: {
+            doubao: { configured: apiKey !== '', hint: apiKey === '' ? '' : '····3456' },
+            minimax: { configured: false },
+          },
+        }
+      },
+    },
+  )
+  const ctx = mount(internals.TtsCredentialCard, { api, text: ttsText, baseId: 't' })
+  await settle()
+  const shown = texts(ctx.tree).join(' | ')
+  assert.ok(shown.includes(internals.COPY.ttsNotConfigured.zh), shown)
+  assert.ok(shown.includes('/tmp/x/tts.json'), '要写清 Key 存到哪个文件')
+  const inputs = ttsInputs(ctx.tree)
+  assert.equal(inputs.length, 2, '豆包 / MiniMax 各一个输入框')
+  assert.equal(inputs[0].props.type, 'password', 'Key 输入必须是 password')
+  assert.equal(inputs[0].props.autoComplete, 'new-password', '密码框不要触发浏览器「保存密码」')
+  // 空闲时没有状态节点，就不能留悬空的 aria-describedby。
+  assert.equal(inputs[0].props['aria-describedby'], undefined)
+  // 可见的「豆包 API Key」那行去掉了；读屏名字改由 aria-label 提供。
+  assert.equal(flatten(ctx.tree).filter((element) => element.type === 'label').length, 0, '卡片里不再画可见 label')
+  assert.equal(inputs[0].props['aria-label'], '豆包 API Key')
+  assert.equal(inputs[1].props['aria-label'], 'MiniMax API Key')
+
+  inputs[0].props.onChange({ target: { value: '  sk-doubao-abcdef123456  ' } })
+  buttonByText(ctx.tree, internals.COPY.ttsSave.zh).props.onClick()
+  await settle()
+  assert.deepEqual(saved, [['doubao', 'sk-doubao-abcdef123456']], '提交前要去掉首尾空格')
+  assert.ok(texts(ctx.tree).join(' ').includes('····3456'), '保存后显示尾号')
+  assert.ok(texts(ctx.tree).join(' ').includes(internals.COPY.ttsSaved.zh))
+  assert.equal(ttsInputs(ctx.tree)[0].props.value, '', '保存后清空输入框，不留明文')
+  // 有状态节点时输入框才关联描述，读屏能听到「已保存」。
+  assert.equal(ttsInputs(ctx.tree)[0].props['aria-describedby'], 't-tts-status')
+
+  // 留空点「保存」不能清除已存的 Key（占位符写的是「留空表示不改」）。
+  const beforeBlank = saved.length
+  buttonByText(ctx.tree, internals.COPY.ttsSave.zh).props.onClick()
+  await settle()
+  assert.equal(saved.length, beforeBlank, '留空保存不应发出请求')
+  assert.ok(texts(ctx.tree).join(' ').includes(internals.COPY.ttsBlankSave.zh), '要提示「留空不改动」')
+
+  buttonByText(ctx.tree, internals.COPY.ttsClear.zh).props.onClick()
+  await settle()
+  assert.deepEqual(saved[1], ['doubao', ''], '清除 = 提交空串')
+  assert.ok(texts(ctx.tree).join(' ').includes(internals.COPY.ttsCleared.zh))
+})
+
+test('设置页保存 Key 后广播事件，开始页的试听组件会重新探测引擎', async (t) => {
+  // 测试环境的 window 是极简桩：临时补一套 addEventListener/dispatchEvent。
+  const target = globalThis.window
+  const saved = {
+    add: target.addEventListener,
+    remove: target.removeEventListener,
+    dispatch: target.dispatchEvent,
+    event: target.Event,
+  }
+  const listeners = new Map()
+  target.addEventListener = (name, fn) => {
+    if (!listeners.has(name)) listeners.set(name, new Set())
+    listeners.get(name).add(fn)
+  }
+  target.removeEventListener = (name, fn) => {
+    listeners.get(name)?.delete(fn)
+  }
+  target.dispatchEvent = (event) => {
+    for (const fn of listeners.get(event.type) ?? []) fn(event)
+  }
+  target.Event = class {
+    constructor(type) {
+      this.type = type
+    }
+  }
+  t.after(() => {
+    target.addEventListener = saved.add
+    target.removeEventListener = saved.remove
+    target.dispatchEvent = saved.dispatch
+    target.Event = saved.event
+  })
+
+  const probes = []
+  const api = fakeVoiceApi({
+    voiceCapability: () => {
+      probes.push(1)
+      return Promise.resolve({ provider: 'edge', providers: { edge: { available: true } } })
+    },
+  })
+  const ctx = mount(internals.VideoPicker, voicePickerProps(api))
+  await settle()
+  assert.equal(probes.length, 1, '挂载时探测一次')
+
+  // 设置页保存成功后发的就是这个事件；重新探测后才可能看到新引擎。
+  globalThis.window.dispatchEvent(new globalThis.window.Event('dsh-multichannel-story:voice-config-changed'))
+  await settle()
+  assert.equal(probes.length, 2, '收到配置变更事件要重新探测')
+
+  ctx.setProps({})
+  await settle()
+  globalThis.window.dispatchEvent(new globalThis.window.Event('dsh-multichannel-story:voice-config-changed'))
+  await settle()
+  assert.equal(probes.length, 3, '组件还活着时继续响应')
+})
+
+test('设置页配音引擎：Key 格式不对 / 配置文件坏了给专门提示，老宿主保存时也报错', async (t) => {
+  const bad = fakeTtsApi(
+    { configPath: '/tmp/x/tts.json', providers: { doubao: {}, minimax: {} } },
+    {
+      saveTtsCredentials: async () => {
+        throw Object.assign(new Error('bad-key'), { code: 'bad-key' })
+      },
+    },
+  )
+  const ctx = mount(internals.TtsCredentialCard, { api: bad, text: ttsText, baseId: 't' })
+  await settle()
+  ttsInputs(ctx.tree)[0].props.onChange({ target: { value: 'bad key' } })
+  buttonByText(ctx.tree, internals.COPY.ttsSave.zh).props.onClick()
+  await settle()
+  let alert = flatten(ctx.tree).find((element) => element.props.role === 'alert')
+  assert.ok(alert !== undefined, '失败要有 alert')
+  assert.ok(texts(alert).join('').includes(internals.COPY.ttsKeyError.zh), texts(alert).join(''))
+
+  // 配置文件坏了（服务端 500 config-invalid）：给「先修/删掉文件」的说明，不是笼统失败。
+  const broken = fakeTtsApi(
+    { configPath: '/tmp/x/tts.json', providers: { doubao: {}, minimax: {} } },
+    {
+      saveTtsCredentials: async () => {
+        throw Object.assign(new Error('config-invalid'), { code: 'config-invalid' })
+      },
+    },
+  )
+  const brokenCtx = mount(internals.TtsCredentialCard, { api: broken, text: ttsText, baseId: 't' })
+  await settle()
+  ttsInputs(brokenCtx.tree)[0].props.onChange({ target: { value: 'sk-doubao-abcdef123456' } })
+  buttonByText(brokenCtx.tree, internals.COPY.ttsSave.zh).props.onClick()
+  await settle()
+  alert = flatten(brokenCtx.tree).find((element) => element.props.role === 'alert')
+  assert.ok(alert !== undefined)
+  assert.ok(texts(alert).join('').includes(internals.COPY.ttsConfigInvalid.zh), texts(alert).join(''))
+
+  // 老宿主没有 /api/tts/credentials：卡片照常画、不挂被动提示；点保存才报错。
+  const legacy = mount(internals.TtsCredentialCard, { api: {}, text: ttsText, baseId: 't' })
+  await settle()
+  assert.equal(ttsInputs(legacy.tree).length, 2, '老宿主也要能画出输入框')
+  assert.equal(flatten(legacy.tree).some((element) => element.props.role === 'alert'), false, '不要常驻一条读不到状态的提示')
+  ttsInputs(legacy.tree)[0].props.onChange({ target: { value: 'sk-doubao-abcdef123456' } })
+  buttonByText(legacy.tree, internals.COPY.ttsSave.zh).props.onClick()
+  await settle()
+  const legacyAlert = flatten(legacy.tree).find((element) => element.props.role === 'alert')
+  assert.ok(legacyAlert !== undefined, '保存失败要报出来')
+  assert.ok(texts(legacyAlert).join('').includes(internals.COPY.ttsConfigError.zh), texts(legacyAlert).join(''))
+})
+
 
 test('配音引擎：只列可用的那几家，换引擎换音色组，试听地址带 provider', async (t) => {
   const instances = installFakeAudio(t)

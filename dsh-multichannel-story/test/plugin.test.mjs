@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict'
 import assetHash from '../scripts/asset-hash.cjs'
 import assetIgnore from '../scripts/asset-ignore.cjs'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { Writable } from 'node:stream'
@@ -935,6 +935,143 @@ test('音色试听：能力探测与样本下发（一次生成、按音频返�
   assert.equal(head.headers['content-length'], '6')
   assert.equal(head.text(), '')
   assert.equal(voice.calls.length, afterGenerate, 'HEAD 命中缓存也不重复生成')
+})
+
+test('配音凭据：GET 只回尾号，POST 写 0600 文件并清探测缓存，响应里没有完整 Key', async (t) => {
+  const { store } = routerFixture(t)
+  const dir = mkdtempSync(join(tmpdir(), 'mcs-tts-cred-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const configPath = join(dir, 'nested', 'tts.json')
+  const voice = fakeVoice({})
+  let resets = 0
+  voice.reset = () => {
+    resets += 1
+  }
+  const router = createWorksRouter({ store, voice, ttsConfigPath: configPath })
+  const secret = 'sk-doubao-abcdef123456'
+
+  const post = fakeRes()
+  await router(fakeReq({
+    method: 'POST',
+    url: `${WORKS_BASE}/api/tts/credentials`,
+    headers: { host: '127.0.0.1:1', 'content-type': 'application/json' },
+    body: JSON.stringify({ provider: 'doubao', apiKey: secret }),
+  }), post)
+  assert.equal(post.status, 200, JSON.stringify(post.json()))
+  const posted = post.json()
+  assert.equal(posted.providers.doubao.configured, true)
+  assert.equal(posted.providers.doubao.hint, '····3456')
+  assert.equal(posted.providers.minimax.configured, false)
+  assert.ok(!JSON.stringify(posted).includes(secret), '响应里不能出现完整 Key')
+  assert.equal(resets, 1, '保存后要清掉能力探测缓存')
+  const onDisk = JSON.parse(readFileSync(configPath, 'utf8'))
+  assert.equal(onDisk.providers.doubao.apiKey, secret)
+
+  const get = fakeRes()
+  await router(fakeReq({ url: `${WORKS_BASE}/api/tts/credentials`, headers: { host: '127.0.0.1:1' } }), get)
+  assert.equal(get.status, 200)
+  assert.equal(get.json().providers.doubao.hint, '····3456')
+  assert.ok(!JSON.stringify(get.json()).includes(secret))
+
+  // 空串 = 清除；非法引擎 / 非法 Key 回 400 且不写文件。
+  const clear = fakeRes()
+  await router(fakeReq({
+    method: 'POST',
+    url: `${WORKS_BASE}/api/tts/credentials`,
+    headers: { host: '127.0.0.1:1', 'content-type': 'application/json' },
+    body: JSON.stringify({ provider: 'doubao', apiKey: '' }),
+  }), clear)
+  assert.equal(clear.status, 200)
+  assert.equal(clear.json().providers.doubao.configured, false)
+
+  for (const [payload, expected] of [
+    [{ provider: 'edge', apiKey: 'abcdefgh' }, 'bad-provider'],
+    [{ provider: 'doubao', apiKey: 'short' }, 'bad-key'],
+    [{ provider: 'doubao', apiKey: 'bad key with spaces' }, 'bad-key'],
+  ]) {
+    const res = fakeRes()
+    await router(fakeReq({
+      method: 'POST',
+      url: `${WORKS_BASE}/api/tts/credentials`,
+      headers: { host: '127.0.0.1:1', 'content-type': 'application/json' },
+      body: JSON.stringify(payload),
+    }), res)
+    assert.equal(res.status, 400, `${expected} 应回 400`)
+    assert.equal(res.json().error, expected)
+  }
+})
+
+test('配音凭据：类型错误/坏文件/写不进去/错方法都给稳定状态码，且不改动已有 Key', async (t) => {
+  const { store } = routerFixture(t)
+  const dir = mkdtempSync(join(tmpdir(), 'mcs-tts-err-'))
+  // 只读目录要先把权限改回来才删得掉：放在同一个 after 里，避免和删除的顺序打架。
+  t.after(() => {
+    try {
+      chmodSync(join(dir, 'readonly'), 0o700)
+    } catch {
+      // 没建出来 / 已经恢复
+    }
+    rmSync(dir, { recursive: true, force: true })
+  })
+  const configPath = join(dir, 'nested', 'tts.json')
+  const router = createWorksRouter({ store, voice: fakeVoice({}), ttsConfigPath: configPath })
+  const post = async (payload, headers = { 'content-type': 'application/json' }) => {
+    const res = fakeRes()
+    await router(fakeReq({
+      method: 'POST',
+      url: `${WORKS_BASE}/api/tts/credentials`,
+      headers: { host: '127.0.0.1:1', ...headers },
+      body: typeof payload === 'string' ? payload : JSON.stringify(payload),
+    }), res)
+    return res
+  }
+
+  const ok = await post({ provider: 'doubao', apiKey: 'sk-doubao-abcdef123456' })
+  assert.equal(ok.status, 200)
+
+  // 类型错误不是「清除」：400，且钥匙还在。
+  const typed = await post({ provider: 'doubao', apiKey: null })
+  assert.equal(typed.status, 400)
+  assert.equal(typed.json().error, 'bad-key')
+  const still = fakeRes()
+  await router(fakeReq({ url: `${WORKS_BASE}/api/tts/credentials`, headers: { host: '127.0.0.1:1' } }), still)
+  assert.equal(still.json().providers.doubao.configured, true, '被拒绝的请求不能动已存的 Key')
+
+  // 错方法 / 非 JSON。
+  const put = fakeRes()
+  await router(fakeReq({ method: 'PUT', url: `${WORKS_BASE}/api/tts/credentials`, headers: { host: '127.0.0.1:1' } }), put)
+  assert.equal(put.status, 405)
+  const form = await post('provider=doubao', { 'content-type': 'application/x-www-form-urlencoded' })
+  assert.equal(form.status, 415)
+
+  // 配置文件坏了：拒绝写（500 config-invalid），原文件保持原样。
+  writeFileSync(configPath, '{"providers":', 'utf8')
+  const broken = await post({ provider: 'minimax', apiKey: 'sk-minimax-zzzz9999' })
+  assert.equal(broken.status, 500)
+  assert.equal(broken.json().error, 'config-invalid')
+  assert.equal(readFileSync(configPath, 'utf8'), '{"providers":')
+  const brokenGet = fakeRes()
+  await router(fakeReq({ url: `${WORKS_BASE}/api/tts/credentials`, headers: { host: '127.0.0.1:1' } }), brokenGet)
+  assert.equal(brokenGet.json().error, 'config-invalid', '读状态也要如实报坏文件')
+
+  // 文件可读但目录不可写：500 write-failed（不能报成 config-invalid）。
+  const roDir = join(dir, 'readonly')
+  mkdirSync(roDir, { recursive: true })
+  const roConfig = join(roDir, 'tts.json')
+  writeFileSync(roConfig, JSON.stringify({ providers: {} }), 'utf8')
+  const roRouter = createWorksRouter({ store, voice: fakeVoice({}), ttsConfigPath: roConfig })
+  if (process.platform !== 'win32') {
+    chmodSync(roDir, 0o500)
+    const res = fakeRes()
+    await roRouter(fakeReq({
+      method: 'POST',
+      url: `${WORKS_BASE}/api/tts/credentials`,
+      headers: { host: '127.0.0.1:1', 'content-type': 'application/json' },
+      body: JSON.stringify({ provider: 'doubao', apiKey: 'sk-doubao-abcdef123456' }),
+    }), res)
+    assert.equal(res.status, 500)
+    assert.equal(res.json().error, 'write-failed')
+  }
 })
 
 test('音色试听：?all=1 回三家能力表，sample/HEAD 都把 provider 透传给服务', async (t) => {

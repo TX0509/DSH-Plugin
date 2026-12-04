@@ -6,7 +6,7 @@
  */
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -16,13 +16,19 @@ import {
   PROVIDERS,
   PROVIDER_VOICES,
   SAMPLE_TEXT,
+  TTS_CONFIG_FILE,
   VOICE_SAMPLES,
   createVoiceService,
   defaultSampleDir,
+  defaultTtsConfigPath,
   isKnownVoice,
   pythonCandidates,
   runCommand,
+  maskSecret,
+  readTtsConfig,
   sampleFileName,
+  saveTtsCredential,
+  ttsCredentialStatus,
   ttsScriptPath,
 } from '../voice.js'
 
@@ -482,4 +488,148 @@ test('defaultSampleDir 跟随 DSH_HOME，与配置文件同一个插件目录', 
   assert.equal(defaultSampleDir('/custom/dsh', '/home/x'), '/custom/dsh/multichannel-story/voice-samples')
   assert.equal(defaultSampleDir('', '/home/x'), '/home/x/.dsh/multichannel-story/voice-samples')
   assert.equal(defaultSampleDir('  /trim/me  ', '/home/x'), '/trim/me/multichannel-story/voice-samples')
+})
+
+test('凭据：写入 0600、状态只回尾号、保留其它字段、可清除、非法输入早退', (t) => {
+  const dir = tempDir(t)
+  const configPath = join(dir, 'nested', 'tts.json')
+
+  const first = 'sk-doubao-abcdef123456'
+  saveTtsCredential({ provider: 'doubao', apiKey: first }, configPath)
+  const raw = JSON.parse(readFileSync(configPath, 'utf8'))
+  assert.equal(raw.providers.doubao.apiKey, first, 'Key 要落进文件')
+  if (process.platform !== 'win32') {
+    assert.equal(statSync(configPath).mode & 0o777, 0o600, '凭据文件必须 0600')
+  }
+
+  const status = ttsCredentialStatus(configPath)
+  assert.equal(status.providers.doubao.configured, true)
+  assert.equal(status.providers.doubao.hint, '····3456', '状态只给尾号')
+  assert.equal(status.configPath, configPath)
+  assert.ok(!JSON.stringify(status).includes(first), '状态里不能出现完整 Key')
+  assert.equal(status.providers.minimax.configured, false)
+
+  // 覆盖 Key 时保留 baseUrl / resourceId（内网网关用户改过这两项）。
+  writeFileSync(configPath, JSON.stringify({
+    providers: { doubao: { apiKey: 'x'.repeat(12), baseUrl: 'https://gw.local/tts', resourceId: 'seed-tts-3.0' } },
+  }), 'utf8')
+  saveTtsCredential({ provider: 'doubao', apiKey: 'y'.repeat(12) }, configPath)
+  const merged = JSON.parse(readFileSync(configPath, 'utf8'))
+  assert.equal(merged.providers.doubao.baseUrl, 'https://gw.local/tts')
+  assert.equal(merged.providers.doubao.resourceId, 'seed-tts-3.0')
+  assert.equal(merged.providers.doubao.apiKey, 'y'.repeat(12))
+
+  // 空串 = 清除这个引擎的 Key。
+  saveTtsCredential({ provider: 'doubao', apiKey: '' }, configPath)
+  assert.equal(ttsCredentialStatus(configPath).providers.doubao.configured, false)
+
+  // 坏文件不拖垮读取：当「没配置」处理。
+  writeFileSync(configPath, '{not json', 'utf8')
+  assert.deepEqual(readTtsConfig(configPath), {})
+  assert.equal(ttsCredentialStatus(configPath).providers.doubao.configured, false)
+
+  // 校验：edge 不需要 Key，拼错 / 太短 / 带空格换行的 Key 都早退。
+  assert.throws(() => saveTtsCredential({ provider: 'edge', apiKey: 'abcdefgh' }, configPath), (error) => error.code === 'bad-provider')
+  assert.throws(() => saveTtsCredential({ provider: 'nope', apiKey: 'abcdefgh' }, configPath), (error) => error.code === 'bad-provider')
+  assert.throws(() => saveTtsCredential({ provider: 'doubao', apiKey: '短' }, configPath), (error) => error.code === 'bad-key')
+  assert.throws(() => saveTtsCredential({ provider: 'doubao', apiKey: 'abc def ghi' }, configPath), (error) => error.code === 'bad-key')
+  assert.throws(() => saveTtsCredential({ provider: 'doubao', apiKey: 'abc\ndefghij' }, configPath), (error) => error.code === 'bad-key')
+
+  // 类型错误不能被当成「清除」：null / 对象 / 数字一律 400，且已存的 Key 不动。
+  rmSync(configPath, { force: true }) // 前面故意写坏过：从「没有配置文件」重新开始
+  saveTtsCredential({ provider: 'doubao', apiKey: 'sk-doubao-abcdef123456' }, configPath)
+  for (const bad of [null, undefined, {}, 42, ['a']]) {
+    assert.throws(
+      () => saveTtsCredential({ provider: 'doubao', apiKey: bad }, configPath),
+      (error) => error.code === 'bad-key',
+      `apiKey=${JSON.stringify(bad)} 应被拒绝`,
+    )
+  }
+  assert.equal(ttsCredentialStatus(configPath).providers.doubao.configured, true, '被拒绝的写入不能动已存的 Key')
+
+  // 上限放宽到 4096：云厂商的 Key 形态差异大（长 JWT 很常见）。
+  const longKey = 'a'.repeat(700)
+  saveTtsCredential({ provider: 'minimax', apiKey: longKey }, configPath)
+  assert.equal(ttsCredentialStatus(configPath).providers.minimax.configured, true, '700 字符的 Key 应当被接受')
+  assert.throws(() => saveTtsCredential({ provider: 'minimax', apiKey: 'a'.repeat(4097) }, configPath), (error) => error.code === 'bad-key')
+
+  // 短 Key 不露尾号：8 位以内只给点。
+  assert.equal(maskSecret('abcde'), '····')
+  assert.equal(maskSecret('abcdefgh'), '····')
+  assert.equal(maskSecret('sk-1234567890'), '····7890')
+})
+
+test('凭据：配置文件坏了就拒绝写，不能静默覆盖掉另一个引擎的 Key', (t) => {
+  const dir = tempDir(t)
+  const configPath = join(dir, 'tts.json')
+  saveTtsCredential({ provider: 'doubao', apiKey: 'sk-doubao-abcdef123456' }, configPath)
+
+  // 手改坏了（少一个括号）：此时保存 MiniMax 必须报 config-invalid，且文件原样不动。
+  const broken = '{"providers":{"doubao":{"apiKey":"sk-doubao-abcdef123456"}}'
+  writeFileSync(configPath, broken, 'utf8')
+  assert.throws(
+    () => saveTtsCredential({ provider: 'minimax', apiKey: 'sk-minimax-zzzz9999' }, configPath),
+    (error) => error.code === 'config-invalid',
+  )
+  assert.equal(readFileSync(configPath, 'utf8'), broken, '拒绝写入时原文件不能被动')
+  assert.equal(ttsCredentialStatus(configPath).error, 'config-invalid', '状态要如实报「读不出来」而不是「未配置」')
+
+  // 目标是目录 / 读不出（结构不是对象）也算 config-invalid，不能把它当空配置覆盖。
+  const asDir = join(dir, 'as-dir')
+  mkdirSync(asDir, { recursive: true })
+  assert.throws(() => saveTtsCredential({ provider: 'doubao', apiKey: 'sk-abcdefghij' }, asDir), (error) => error.code === 'config-invalid')
+  writeFileSync(configPath, '[]', 'utf8')
+  assert.throws(() => saveTtsCredential({ provider: 'doubao', apiKey: 'sk-abcdefghij' }, configPath), (error) => error.code === 'config-invalid')
+})
+
+test('三处引擎表与凭据文件名一致（client.js ENGINES / voice.js PROVIDERS / tts.py 常量）', () => {
+  // 引擎表在三个文件里各有一份：界面用的 ENGINES、Host 用的 PROVIDERS、脚本用的 PROVIDERS。
+  // 漂移的表现是「界面能选、后端 400 bad-provider」或「Key 写到了脚本不读的文件」。
+  const client = readFileSync(CLIENT_FILE, 'utf8')
+  const start = client.indexOf('const ENGINES = [')
+  assert.ok(start > 0, 'client.js 里找不到 ENGINES')
+  const block = client.slice(start, client.indexOf('const DEFAULT_ENGINE', start))
+  const engineIds = [...block.matchAll(/id: '([a-z]+)'/gu)].map((match) => match[1])
+  assert.deepEqual([...new Set(engineIds)].sort(), [...PROVIDERS].sort(), 'client ENGINES 与 voice.js PROVIDERS 要同一套')
+
+  const python = readFileSync(new URL('../assets/multichannel-story/scripts/tts.py', import.meta.url), 'utf8')
+  assert.ok(python.includes(`TTS_CONFIG_FILE = "${TTS_CONFIG_FILE}"`), 'tts.py 与 voice.js 的凭据文件名要一致')
+  assert.ok(python.includes('"DSH_TTS_CONFIG"'), 'ts.py 也要认 DSH_TTS_CONFIG（否则测试/内网覆盖会一半生效）')
+  // 两边都把配置放在 <DSH_HOME>/multichannel-story 下。
+  assert.ok(python.includes('"multichannel-story"'), 'tts.py 要在 multichannel-story 目录下找配置')
+})
+
+test('凭据：保存时清掉历史失败留下的临时文件（只碰 1 小时前的）', (t) => {
+  const dir = tempDir(t)
+  const configPath = join(dir, 'tts.json')
+  saveTtsCredential({ provider: 'doubao', apiKey: 'sk-doubao-abcdef123456' }, configPath)
+
+  const stale = join(dir, 'tts.json.999-old.tmp')
+  const fresh = join(dir, 'tts.json.999-new.tmp')
+  writeFileSync(stale, 'sk-half-written', 'utf8')
+  writeFileSync(fresh, 'sk-half-written', 'utf8')
+  const hourAgo = (Date.now() - 2 * 60 * 60 * 1000) / 1000
+  utimesSync(stale, hourAgo, hourAgo)
+
+  saveTtsCredential({ provider: 'doubao', apiKey: 'sk-doubao-abcdef999999' }, configPath)
+  assert.equal(existsSync(stale), false, '1 小时前的残留 tmp 要清掉')
+  assert.equal(existsSync(fresh), true, '刚写的 tmp 可能属于并发保存，不能删')
+  rmSync(fresh, { force: true })
+})
+
+test('凭据路径：DSH_TTS_CONFIG 优先，否则 <DSH_HOME>/multichannel-story/tts.json', (t) => {
+  const saved = { config: process.env.DSH_TTS_CONFIG, home: process.env.DSH_HOME }
+  t.after(() => {
+    if (saved.config === undefined) delete process.env.DSH_TTS_CONFIG
+    else process.env.DSH_TTS_CONFIG = saved.config
+    if (saved.home === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = saved.home
+  })
+
+  process.env.DSH_TTS_CONFIG = '/tmp/custom-tts.json'
+  assert.equal(defaultTtsConfigPath('/dsh', '/home/x'), '/tmp/custom-tts.json', 'DSH_TTS_CONFIG 要能整体换位置（与 tts.py 一致）')
+
+  delete process.env.DSH_TTS_CONFIG
+  assert.equal(defaultTtsConfigPath('/dsh', '/home/x'), '/dsh/multichannel-story/tts.json')
+  assert.equal(defaultTtsConfigPath('', '/home/x'), '/home/x/.dsh/multichannel-story/tts.json', '没设 DSH_HOME 时退回 ~/.dsh')
 })

@@ -452,6 +452,30 @@ window.__ModuleLoader__.load({
         zh: '这个宿主没有系统目录选择器（远程浏览器或无头会话），请直接把路径填在输入框里。',
         en: 'This host has no system folder chooser (remote browser or headless session); type the path in the field instead.',
       },
+      // ---- 设置：配音引擎（Key 只写本机文件，界面只显示尾号） ----
+      ttsTitle: { zh: '配音引擎', en: 'TTS engines' },
+      ttsNote: {
+        zh: '默认用免费的 edge。填了 Key 的引擎会出现在开始页的「配音引擎」里。Key 只写进本机 {path}（权限 0600），不经浏览器保存、不回显。',
+        en: 'The free edge engine is the default. Configured engines show up under "TTS engine" on the start page. Keys are written to {path} on this machine (mode 0600) and never echoed back.',
+      },
+      ttsConfigured: { zh: '已配置（尾号 {hint}）', en: 'Configured ({hint})' },
+      ttsNotConfigured: { zh: '未配置', en: 'Not configured' },
+      ttsPlaceholder: { zh: '粘贴 API Key（留空表示不改）', en: 'Paste the API key (leave blank to keep)' },
+      ttsSave: { zh: '保存', en: 'Save' },
+      ttsSaving: { zh: '正在保存…', en: 'Saving…' },
+      ttsClear: { zh: '清除', en: 'Clear' },
+      ttsSaved: { zh: '已保存。回到开始页即可选这个引擎。', en: 'Saved. Pick the engine on the start page.' },
+      ttsBlankSave: {
+        zh: '输入框是空的，已存的 Key 没有改动。要移除这个引擎的 Key，请点「清除」。',
+        en: 'The field is empty, so the saved key was left as is. Use "Clear" to remove it.',
+      },
+      ttsConfigInvalid: {
+        zh: '凭据文件读不出来（可能被手改坏了）。修好或删掉它再保存；原文件不会被覆盖。',
+        en: 'The credential file cannot be read (it may have been hand-edited badly). Fix or delete it, then save; the file is never overwritten in this state.',
+      },
+      ttsCleared: { zh: '已清除，这个引擎不会再出现在开始页。', en: 'Cleared. This engine no longer appears on the start page.' },
+      ttsConfigError: { zh: '保存失败：', en: 'Could not save: ' },
+      ttsKeyError: { zh: 'Key 看起来不对（可能粘进了空格/换行，或长度不对）。', en: 'That key looks wrong (stray spaces or newlines, or an odd length).' },
       promptRoot: {
         zh: '产物目录：本次的项目目录建在 {root} 下（一个作品一个子目录），网页、卡片、封面与视频都放进这个目录。',
         en: 'Output folder: create this run\u2019s project folder under {root} (one folder per work) and keep the page, cards, covers and video inside it.',
@@ -865,6 +889,8 @@ window.__ModuleLoader__.load({
       },
     ]
     const DEFAULT_ENGINE = 'edge'
+    /** 设置页保存/清除配音 Key 后广播：开始页的 VideoPicker 据此重新探测（面板是常驻的）。 */
+    const VOICE_CONFIG_EVENT = 'dsh-multichannel-story:voice-config-changed'
     const engineEntry = (id) => ENGINES.find((item) => item.id === id) ?? ENGINES[0]
     const voicesOf = (engine) => VOICES.filter((voice) => voice.provider === engine)
 
@@ -1542,6 +1568,14 @@ window.__ModuleLoader__.load({
           method: 'POST',
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({ name, enabled }),
+          signal: hotTimeout(),
+        }),
+        // 配音引擎凭据：GET 只回「配没配 + 尾号」，POST 写本机 tts.json（Host 侧 0600）。
+        ttsCredentials: () => request(apiUrl('api/tts/credentials'), { signal: hotTimeout() }),
+        saveTtsCredentials: (provider, apiKey) => request(apiUrl('api/tts/credentials'), {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ provider, apiKey }),
           signal: hotTimeout(),
         }),
         // 能力探测也要超时：Host 侧最多要试 5–7 个 python 候选，卡住时不该让按钮一直悬着。
@@ -2573,6 +2607,11 @@ a.mcs-hot-title:hover { color: var(--accent); text-decoration: underline; text-u
 }
 .mcs-field-foot { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 12px; }
 .mcs-field-status { margin-top: 10px; color: var(--ink2); font-size: calc(var(--mcs-fs) - 1.5px); line-height: 20px; }
+/* 配音引擎：每个引擎一组（名字 + 状态 + Key 输入 + 保存/清除） */
+.mcs-tts-provider + .mcs-tts-provider { margin-top: 16px; padding-top: 14px; border-top: .5px solid var(--line); }
+.mcs-tts-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.mcs-tts-state { color: var(--ink3); font-size: calc(var(--mcs-fs) - 2px); }
+.mcs-tts-state[data-on="true"] { color: var(--ink2); }
 .mcs-field-status[data-tone="error"] { color: var(--danger); }
 /* 设置里的保存按钮：和 36px 的输入框同高，比开始页的主按钮小一档。 */
 .mcs-cta-inline { height: 36px; padding: 0 16px; font-size: calc(var(--mcs-fs) - 1.5px); }
@@ -3292,12 +3331,26 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
         probeRef.current = request
         return request
       }
+      // 设置页保存 Key 后会发 VOICE_CONFIG_EVENT：面板是常驻的，不重新探测就看不到新引擎。
       useEffect(() => {
         aliveRef.current = true
         probeCapability()
+        const onConfigChanged = () => {
+          probeCapability()
+        }
+        try {
+          globalThis.window?.addEventListener?.(VOICE_CONFIG_EVENT, onConfigChanged)
+        } catch {
+          // 没有 window（测试 / 无 DOM）就算了
+        }
         return () => {
           aliveRef.current = false
           probeRef.current = null
+          try {
+            globalThis.window?.removeEventListener?.(VOICE_CONFIG_EVENT, onConfigChanged)
+          } catch {
+            // 同上
+          }
           stopAudio()
         }
       }, [])
@@ -4358,6 +4411,186 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
       ]
     }
 
+    /** 需要 Key 的引擎（edge 免费，不需要配置）。 */
+    const TT_PROVIDERS = ENGINES.filter((item) => item.id !== 'edge').map((item) => item.id)
+
+    const EMPTY_TTS_CREDS = { loaded: false, configPath: '', providers: {} }
+
+    /** 把 Host 回的凭据状态收敛成界面能直接用的形状（缺字段一律按「未配置」）。 */
+    function normalizeTtsCreds(data) {
+      const providers = data !== null && typeof data === 'object' && data.providers !== null && typeof data.providers === 'object'
+        ? data.providers
+        : {}
+      const out = {}
+      for (const provider of TT_PROVIDERS) {
+        const entry = providers[provider] !== null && typeof providers[provider] === 'object' ? providers[provider] : {}
+        out[provider] = {
+          configured: entry.configured === true,
+          hint: typeof entry.hint === 'string' ? entry.hint : '',
+        }
+      }
+      return {
+        loaded: true,
+        configPath: typeof data?.configPath === 'string' ? data.configPath : '',
+        providers: out,
+      }
+    }
+
+    /**
+     * 配音引擎凭据：填 Key → 写本机 tts.json（Host 侧 0600）→ 开始页立刻能选到这个引擎。
+     *
+     * 为什么界面只显示尾号：Key 一旦回显就等于把密钥交给浏览器（历史记录、DevTools、
+     * 截图都可能带出去）。这里只画「已配置 ····abcd / 未配置」，完整值只存在本机文件里。
+     */
+    function TtsCredentialCard({ api, text, baseId }) {
+      const [creds, setCreds] = useState(EMPTY_TTS_CREDS)
+      const [drafts, setDrafts] = useState(() => {
+        const init = {}
+        for (const provider of TT_PROVIDERS) init[provider] = ''
+        return init
+      })
+      const [busy, setBusy] = useState('')
+      const [status, setStatus] = useState({ kind: 'idle', message: '' })
+      const alive = useRef(true)
+
+      useEffect(() => {
+        alive.current = true
+        const load = api?.ttsCredentials
+        if (typeof load !== 'function') {
+          // 老宿主没有这个接口：卡片照常画（保存时会给出更具体的错误），不额外挂一行提示。
+          setCreds({ ...EMPTY_TTS_CREDS, loaded: true })
+          return () => {
+            alive.current = false
+          }
+        }
+        Promise.resolve()
+          .then(() => load())
+          .then((data) => {
+            if (alive.current) setCreds(normalizeTtsCreds(data))
+          })
+          .catch(() => {
+            if (alive.current) setCreds({ ...EMPTY_TTS_CREDS, loaded: true })
+          })
+        return () => {
+          alive.current = false
+        }
+      }, [])
+
+      /** 通知开始页重新探测：否则已挂载的 VideoPicker 看不到新引擎（视图是常驻的）。 */
+      const notifyChanged = () => {
+        try {
+          const target = globalThis.window
+          if (target?.dispatchEvent && typeof target.Event === 'function') {
+            target.dispatchEvent(new target.Event(VOICE_CONFIG_EVENT))
+          }
+        } catch {
+          // 没有 window（测试 / 无 DOM）就算了，用户重开面板也会重新探测
+        }
+      }
+
+      const submit = (provider, value, { clear = false } = {}) => {
+        if (busy !== '') return
+        const key = typeof value === 'string' ? value.trim() : ''
+        // 留空点「保存」不清除已配置的 Key：输入框占位符写的就是「留空表示不改」。
+        // 要移除只能点「清除」（它带 clear=true 进来）。
+        if (!clear && key === '' && (creds.providers[provider]?.configured === true)) {
+          setStatus({ kind: 'info', message: text(COPY.ttsBlankSave) })
+          return
+        }
+        setBusy(provider)
+        setStatus({ kind: 'saving', message: text(COPY.ttsSaving) })
+        Promise.resolve()
+          .then(() => api.saveTtsCredentials(provider, key))
+          .then((data) => {
+            if (!alive.current) return
+            setCreds(normalizeTtsCreds(data))
+            setDrafts((current) => ({ ...current, [provider]: '' }))
+            setBusy('')
+            setStatus({ kind: 'ok', message: key === '' ? text(COPY.ttsCleared) : text(COPY.ttsSaved) })
+            notifyChanged()
+          })
+          .catch((error) => {
+            if (!alive.current) return
+            setBusy('')
+            const code = String(error?.code ?? '')
+            const message = code === 'bad-key'
+              ? text(COPY.ttsKeyError)
+              : code === 'config-invalid'
+                ? `${text(COPY.ttsConfigError)}${text(COPY.ttsConfigInvalid)}`
+                : `${text(COPY.ttsConfigError)}${errorText(code === '' ? 'failed' : code, text)}`
+            setStatus({ kind: 'error', message })
+          })
+      }
+
+      const statusId = `${baseId}-tts-status`
+      const checks = TT_PROVIDERS.map((provider) => {
+        const entry = creds.providers[provider] ?? { configured: false, hint: '' }
+        const name = text(engineEntry(provider).name)
+        return h('div', { className: 'mcs-tts-provider', key: provider },
+          h('div', { className: 'mcs-tts-head' },
+            h('span', { className: 'mcs-row-label', id: `${baseId}-tts-${provider}` }, name),
+            h('span', {
+              className: 'mcs-tts-state',
+              'data-on': entry.configured ? 'true' : undefined,
+            }, entry.configured ? fill(text(COPY.ttsConfigured), { hint: entry.hint }) : text(COPY.ttsNotConfigured))),
+          h('div', { className: 'mcs-field-row' },
+            h('input', {
+              id: `${baseId}-tts-${provider}-input`,
+              className: 'mcs-input',
+              type: 'password',
+              // 不画可见 label（引擎名已经在上面那一行），但读屏仍要有个名字。
+              'aria-label': `${name} API Key`,
+              value: drafts[provider] ?? '',
+              spellCheck: false,
+              autoComplete: 'new-password',
+              placeholder: text(COPY.ttsPlaceholder),
+              disabled: busy !== '',
+              // 状态节点只在非 idle 时渲染：空闲时不要留一个悬空的描述引用。
+              'aria-describedby': status.kind === 'idle' ? undefined : statusId,
+              onChange: (event) => {
+                const next = event.target.value
+                setDrafts((current) => ({ ...current, [provider]: next }))
+                setStatus({ kind: 'idle', message: '' })
+              },
+              onKeyDown: (event) => {
+                if (event.key !== 'Enter') return
+                event.preventDefault()
+                submit(provider, drafts[provider] ?? '')
+              },
+            }),
+            h('button', {
+              type: 'button',
+              className: 'mcs-cta mcs-cta-inline',
+              onClick: () => submit(provider, drafts[provider] ?? ''),
+              disabled: busy !== '',
+              'aria-busy': busy === provider ? 'true' : undefined,
+            }, text(COPY.ttsSave)),
+            entry.configured
+              ? h('button', {
+                type: 'button',
+                className: 'mcs-ghost',
+                onClick: () => submit(provider, '', { clear: true }),
+                disabled: busy !== '',
+              }, text(COPY.ttsClear))
+              : null))
+      })
+
+      return h('section', { className: 'mcs-section', 'aria-labelledby': `${baseId}-tts-title` },
+        h('h2', { className: 'mcs-section-title', id: `${baseId}-tts-title` }, text(COPY.ttsTitle)),
+        h('div', { className: 'mcs-card' },
+          h('p', { className: 'mcs-note' },
+            fill(text(COPY.ttsNote), { path: creds.configPath === '' ? 'tts.json' : creds.configPath })),
+          checks,
+          status.kind === 'idle'
+            ? null
+            : h('p', {
+              className: 'mcs-field-status',
+              id: statusId,
+              'data-tone': status.kind === 'error' ? 'error' : undefined,
+              role: status.kind === 'error' ? 'alert' : 'status',
+            }, status.message)))
+    }
+
     function SettingsPage({ store, i18n, onEntryChange, baseId, works, api, reveal, pickDirectory, onRootSaved, onReveal, skills = EMPTY_SKILLS, poolBusy = '', onPoolToggle }) {
       const t = i18n.text
       const enabled = useSyncExternalStore(store.subscribe, store.get)
@@ -4535,6 +4768,8 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
                 'data-tone': status.kind === 'error' ? 'error' : undefined,
                 role: status.kind === 'error' ? 'alert' : 'status',
               }, status.message))),
+        // 配音引擎的 Key 放在存放位置之后：同样是「一次性设置、之后不用管」的配置。
+        h(TtsCredentialCard, { api, text: t, baseId }),
         // 技能总览放在最后：它是「知道有什么」，不是「改什么」，不该抢在可操作的两组前面。
         h('section', { className: 'mcs-section', 'aria-labelledby': `${baseId}-skills-title` },
           h('h2', { className: 'mcs-section-title', id: `${baseId}-skills-title` }, t(COPY.skillsTitle)),
@@ -5645,6 +5880,9 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
         StylePicker,
         VideoPicker,
         VideoSizeInputs,
+        TtsCredentialCard,
+        normalizeTtsCreds,
+        TT_PROVIDERS,
         StartPage,
         HotPage,
         WorksPage,

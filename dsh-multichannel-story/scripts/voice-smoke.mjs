@@ -9,7 +9,7 @@
  * 只在本地跑，不写真实 profile；缓存目录与 DSH_HOME 都在临时目录里。
  */
 import { createServer } from 'node:http'
-import { mkdtempSync, statSync } from 'node:fs'
+import { existsSync, mkdtempSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -19,6 +19,8 @@ import { createVoiceService } from '../voice.js'
 
 const root = mkdtempSync(join(tmpdir(), 'mcs-e2e-home-'))
 const dshHome = mkdtempSync(join(tmpdir(), 'mcs-e2e-dsh-'))
+// 让 tts.py 子进程读同一个 DSH_HOME（凭据与缓存都从它下面找）。
+process.env.DSH_HOME = dshHome
 const cacheDir = join(dshHome, 'multichannel-story', 'voice-samples')
 const store = createWorksStore({ dshHome, home: root })
 const voice = createVoiceService({ cacheDir })
@@ -93,6 +95,29 @@ if (smokeProvider !== '') {
     }
   }
 }
+
+// 配音引擎凭据：设置页保存 Key 的整条链路（真文件、真 0600、真探测缓存失效）。
+const credsPath = join(dshHome, 'multichannel-story', 'tts.json')
+const credsEmpty = await (await fetch(`${base}/api/tts/credentials`, { headers: origin })).json()
+check('凭据 GET：两家都未配置', credsEmpty.providers?.doubao?.configured === false && credsEmpty.providers?.minimax?.configured === false, JSON.stringify(credsEmpty))
+const smokeKey = 'sk-smoke-abcdef123456'
+const posted = await fetch(`${base}/api/tts/credentials`, {
+  method: 'POST',
+  headers: { ...origin, 'content-type': 'application/json' },
+  body: JSON.stringify({ provider: 'doubao', apiKey: smokeKey }),
+})
+const postedBody = await posted.json()
+check('凭据 POST 200', posted.status === 200, JSON.stringify(postedBody))
+check('响应只回尾号', postedBody.providers?.doubao?.hint === '····3456' && !JSON.stringify(postedBody).includes(smokeKey), JSON.stringify(postedBody))
+check('凭据落盘 0600', existsSync(credsPath) && (statSync(credsPath).mode & 0o777) === 0o600, String(existsSync(credsPath)))
+const afterSave = await (await fetch(`${base}/api/voice/capability?provider=doubao`, { headers: origin })).json()
+check('保存后探测缓存已失效', afterSave.available === true, JSON.stringify(afterSave))
+const badCreds = await fetch(`${base}/api/tts/credentials`, {
+  method: 'POST',
+  headers: { ...origin, 'content-type': 'application/json' },
+  body: JSON.stringify({ provider: 'edge', apiKey: smokeKey }),
+})
+check('非法引擎 400', badCreds.status === 400, String(badCreds.status))
 
 const crossSite = await fetch(`${base}/api/voice/sample?voice=zh-CN-YunjianNeural`, {
   headers: { origin: 'http://evil.example' },

@@ -47,7 +47,14 @@ import { DEFAULT_HOT_SOURCE, HOT_SOURCES, createHotService } from './hot.js'
 import { readPool, setPoolEnabled } from './pool.js'
 import { createPoolSkillProvider } from './pool-provider.js'
 import { EMPTY_INVENTORY, createSkillInventory } from './skills.js'
-import { DEFAULT_PROVIDER, PROVIDERS, createVoiceService } from './voice.js'
+import {
+  DEFAULT_PROVIDER,
+  PROVIDERS,
+  createVoiceService,
+  defaultTtsConfigPath,
+  saveTtsCredential,
+  ttsCredentialStatus,
+} from './voice.js'
 import { createWorksStore, resolveWorkFile, scanWorks, trashWork } from './works.js'
 
 /** Plugin identity for cordis rows / diagnostics. */
@@ -410,7 +417,7 @@ export function parseRange(header, size) {
  *   `togglePool` 是池内技能的开关（见 pool.js / pool-provider.js），默认回 unsupported。
  * @returns {(req: object, res: object) => Promise<void>}
  */
-export function createWorksRouter({ store, requestRejection, hot = createHotService(), voice = createVoiceService(), skills = async () => ({ ...EMPTY_INVENTORY }), togglePool = async () => ({ error: 'unsupported' }) }) {
+export function createWorksRouter({ store, requestRejection, hot = createHotService(), voice = createVoiceService(), skills = async () => ({ ...EMPTY_INVENTORY }), togglePool = async () => ({ error: 'unsupported' }), ttsConfigPath = defaultTtsConfigPath() }) {
   const route = async (req, res) => {
     // 宿主自己的 Host/Origin 围栏 + 浏览器认证。这一步同时挡住 DNS rebinding
     // （那种场景下 Origin 与 Host 会一起变成攻击者的域名，只比这两者没用）。
@@ -507,6 +514,40 @@ export function createWorksRouter({ store, requestRejection, hot = createHotServ
           return sendJson(res, 503, { error: code })
         }
         return sendJson(res, 502, { error: code === 'cache-failed' ? code : 'tts-failed' })
+      }
+    }
+
+    // 配音引擎的 API Key：只存在 Host 侧文件里（0600），**永不回显完整 Key**，
+    // 界面只拿到「配没配 + 尾号」。设置页的输入框走这两个接口。
+    if (rest === '/api/tts/credentials') {
+      if (req.method === 'GET') {
+        try {
+          return sendJson(res, 200, ttsCredentialStatus(ttsConfigPath))
+        } catch {
+          return sendJson(res, 200, { configPath: ttsConfigPath, providers: {}, error: 'read-failed' })
+        }
+      }
+      if (req.method !== 'POST') return sendJson(res, 405, { error: 'method' })
+      let body
+      try {
+        body = await readJson(req)
+      } catch (error) {
+        const status = typeof error?.status === 'number' ? error.status : 400
+        return sendJson(res, status, { error: String(error?.code ?? error?.message ?? 'bad-json') })
+      }
+      try {
+        const result = saveTtsCredential({ provider: body?.provider, apiKey: body?.apiKey }, ttsConfigPath)
+        // 刚改完凭据，探测缓存必须失效：否则界面还要等正例 10 分钟 / 负例 30 秒。
+        try {
+          voice.reset?.()
+        } catch {
+          // 探针缓存清不掉不影响保存结果
+        }
+        return sendJson(res, 200, result)
+      } catch (error) {
+        const code = typeof error?.code === 'string' ? error.code : 'write-failed'
+        const status = code === 'bad-provider' || code === 'bad-key' ? 400 : 500
+        return sendJson(res, status, { error: code })
       }
     }
 

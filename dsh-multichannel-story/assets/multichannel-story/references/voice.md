@@ -37,6 +37,7 @@
 }
 ```
 
+- **怎么配**：工作台 → 设置 →「配音引擎」里粘贴 Key 保存即可（它会写这个文件，权限 0600）；也可以直接手写文件。界面只显示尾号，不会回显完整 Key。如果 `tts.json` 被手改坏（少括号之类），设置页会拒绝写并提示先修好——它不会覆盖你可能还没备份的另一家的 Key。**保存成功不等于 Key 有效**：`--probe` 只查「有没有配」，Key 无效要在试听/合成时才会由上游 401/403 暴露（脚本报 `unauthorized`，不重试）。
 - 环境变量优先于文件（临时换 Key、测试指向本地假服务）：`DSH_TTS_DOUBAO_KEY` / `DSH_TTS_DOUBAO_RESOURCE_ID` / `DSH_TTS_DOUBAO_BASE_URL`、`DSH_TTS_MINIMAX_KEY` / `DSH_TTS_MINIMAX_MODEL` / `DSH_TTS_MINIMAX_BASE_URL`；整个文件位置可用 `DSH_TTS_CONFIG` 覆盖。
 - **为什么是文件**：DSH Desktop 从 Finder 启动时继承的是 launchd 的精简环境，`export` 的变量不在里面；文件对这个进程稳定可见。
 - **不要把 Key 写进 spec、指令、日志或作品目录**；`tts.py` 只从文件 / 环境变量读，不在命令行参数里传。

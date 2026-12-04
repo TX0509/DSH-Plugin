@@ -749,24 +749,32 @@ test('成片档位：每个平台档自带像素与安全区，自定义档让�
   // 默认档保持抖音竖屏：老用户不点任何东西，成片规格和以前一样
   assert.deepEqual({ ...internals.DEFAULT_VIDEO }, {
     size: 'vertical',
+    engine: 'edge',
     voice: internals.VOICES[0].id,
     customWidth: 1080,
     customHeight: 1920,
   })
 })
 
-test('音色目录：id 唯一、中文名与适用场景齐全，默认仍是云健', () => {
+test('音色目录：id 唯一、按引擎分组、默认仍是云健', () => {
   const ids = internals.VOICES.map((item) => item.id)
   assert.ok(ids.length >= 4, '至少男声 / 女声 / 方言各有可选项')
   assert.equal(new Set(ids).size, ids.length, '音色 id 不能重复')
   for (const voice of internals.VOICES) {
-    // edge-tts 的 id 是 zh-CN-xxxNeural：写错一个字母就断在生成那一步，这里先卡住
-    assert.match(voice.id, /^zh-CN-[A-Za-z-]+Neural$/u, `${voice.id} 不是 edge-tts 的 zh-CN 音色 id`)
+    assert.ok(internals.ENGINES.some((engine) => engine.id === voice.provider), `${voice.id} 的 provider 不在引擎表里`)
     assert.ok(voice.name.zh !== '' && voice.name.en !== '', `${voice.id} 缺双语名`)
     assert.ok(voice.tag.zh !== '' && voice.fit.zh !== '', `${voice.id} 缺标签或适用说明`)
   }
+  // edge 音色 id 是 zh-CN-xxxNeural：写错一个字母就断在生成那一步，这里先卡住。
+  for (const voice of internals.voicesOf('edge')) {
+    assert.match(voice.id, /^zh-CN-[A-Za-z-]+Neural$/u, `${voice.id} 不是 edge-tts 的 zh-CN 音色 id`)
+  }
+  for (const engine of internals.ENGINES) {
+    assert.ok(internals.voicesOf(engine.id).length > 0, `${engine.id} 至少要有一个音色`)
+  }
   assert.equal(internals.VOICES[0].id, 'zh-CN-YunjianNeural', '默认音色仍是云健')
-  assert.ok(internals.VOICES.some((voice) => /女声/u.test(voice.tag.zh)), '要能选到女声')
+  assert.equal(internals.DEFAULT_ENGINE, 'edge', '默认引擎仍是免费内置')
+  assert.ok(internals.voicesOf('edge').some((voice) => /女声/u.test(voice.tag.zh)), '要能选到女声')
 })
 
 test('视频选择：合法值与坏值都收敛成可用的档位 + 音色', () => {
@@ -775,6 +783,11 @@ test('视频选择：合法值与坏值都收敛成可用的档位 + 音色', ()
   const wide = internals.normalizeVideo({ size: 'wide', voice: internals.VOICES[4].id, customWidth: 1440, customHeight: 1080 })
   assert.equal(wide.size, 'wide')
   assert.equal(wide.voice, internals.VOICES[4].id)
+  // 引擎与音色联动：旧数据只有 voice 时按音色推出引擎；引擎对不上音色时收敛成该引擎第一个。
+  assert.equal(wide.engine, 'edge')
+  const stale = internals.normalizeVideo({ engine: 'doubao', voice: internals.VOICES[0].id })
+  assert.equal(stale.engine, 'doubao')
+  assert.equal(stale.voice, internals.voicesOf('doubao')[0].id, '跨引擎的旧音色要收敛到新引擎的第一个')
   // 自定义宽高：奇数、越界、非数值都退回默认，不留半个坏尺寸
   const odd = internals.normalizeVideo({ size: 'custom', customWidth: 1441, customHeight: 20 })
   assert.equal(odd.customWidth % 2, 0, '奇数要收成偶数')
@@ -783,7 +796,7 @@ test('视频选择：合法值与坏值都收敛成可用的档位 + 音色', ()
   // 存在本机：换台机器不会串，坏 JSON 也不会让面板起不来
   storage.set(internals.VIDEO_KEY, '{not json')
   assert.deepEqual(internals.readVideo(), { ...internals.DEFAULT_VIDEO })
-  const saved = { size: 'square', voice: internals.VOICES[1].id, customWidth: 1080, customHeight: 1080 }
+  const saved = { size: 'square', engine: 'edge', voice: internals.VOICES[1].id, customWidth: 1080, customHeight: 1080 }
   internals.writeVideo(saved)
   assert.deepEqual(internals.readVideo(), saved)
   storage.delete(internals.VIDEO_KEY)
@@ -838,7 +851,8 @@ test('视频规格选择器：换平台换像素与安全区，点音色送出 i
   assert.equal(groups.length, 2, '一组尺寸、一组音色')
   assert.deepEqual(groups.map((group) => group.props['aria-label']), [internals.COPY.sizeLabel.zh, internals.COPY.voiceLabel.zh])
   // 两组都画成了胶囊，数目与数据表一致
-  assert.equal(byClassAll(vertical, 'mcs-style').length, internals.VIDEO_SIZES.length + internals.VOICES.length)
+  assert.equal(byClassAll(vertical, 'mcs-style').length,
+    internals.VIDEO_SIZES.length + internals.voicesOf('edge').length)
   const shown = texts(vertical).join(' | ')
   assert.ok(shown.includes('1080×1920'), shown)
   assert.ok(shown.includes('抖音'), '默认档的说明行要点名平台')
@@ -3843,6 +3857,111 @@ const fakeVoiceApi = (overrides = {}) => ({
   voiceCapability: () => Promise.resolve({ available: true }),
   voiceSampleUrl: (voice) => `/voice?voice=${encodeURIComponent(voice)}`,
   ...overrides,
+})
+
+test('配音引擎：只列可用的那几家，换引擎换音色组，试听地址带 provider', async (t) => {
+  const instances = installFakeAudio(t)
+  const seen = []
+  const api = fakeVoiceApi({
+    voiceCapability: () => Promise.resolve({
+      provider: 'edge',
+      providers: {
+        edge: { available: true },
+        doubao: { available: true },
+        minimax: { available: false, reason: 'no-credentials' },
+      },
+    }),
+    voiceSampleUrl: (voice, provider) => `/voice?voice=${encodeURIComponent(voice)}&provider=${provider}`,
+  })
+  const ctx = mount(internals.VideoPicker, {
+    ...voicePickerProps(api),
+    onEngine: (id) => seen.push(id),
+  })
+  await settle()
+
+  const groups = byRole(ctx.tree, 'radiogroup')
+  assert.equal(groups.length, 3, '尺寸 / 引擎 / 音色三组')
+  assert.equal(groups[1].props['aria-label'], internals.COPY.engineLabel.zh)
+
+  const engineLabels = texts(groups[1])
+  assert.ok(engineLabels.includes('豆包'), '配了 Key 的引擎要能选')
+  assert.ok(!engineLabels.includes('MiniMax'), '没配 Key 的引擎不该列出来（选了也出不了声）')
+
+  const radios = (group) => flatten(group).filter((element) => element.props.role === 'radio')
+  assert.equal(radios(groups[2]).length, internals.voicesOf('edge').length, '默认是 edge 的那 8 个')
+
+  const doubaoRadio = radios(groups[1]).find((radio) => texts(radio).includes('豆包'))
+  doubaoRadio.props.onClick()
+  assert.deepEqual(seen, ['doubao'])
+
+  // 已经选了豆包：音色组换成豆包的，试听地址要带 provider（同名 id 跨引擎是不同声音）。
+  const ctx2 = mount(internals.VideoPicker, {
+    ...voicePickerProps(api),
+    video: {
+      ...internals.DEFAULT_VIDEO,
+      engine: 'doubao',
+      voice: internals.voicesOf('doubao')[0].id,
+    },
+    onEngine: () => {},
+  })
+  await settle()
+  const groups2 = byRole(ctx2.tree, 'radiogroup')
+  assert.equal(radios(groups2[2]).length, internals.voicesOf('doubao').length)
+  byClass(ctx2.tree, 'mcs-voice-play').props.onClick()
+  assert.equal(instances.length, 1)
+  assert.match(instances[0].src, /provider=doubao/u)
+})
+
+test('配音引擎：选中的引擎失效时仍列出来，能切回免费内置', async (t) => {
+  installFakeAudio(t)
+  const seen = []
+  const api = fakeVoiceApi({
+    voiceCapability: () => Promise.resolve({
+      provider: 'edge',
+      providers: {
+        edge: { available: true },
+        doubao: { available: false, reason: 'no-credentials' },
+        minimax: { available: false, reason: 'no-credentials' },
+      },
+    }),
+  })
+  const ctx = mount(internals.VideoPicker, {
+    ...voicePickerProps(api),
+    video: {
+      ...internals.DEFAULT_VIDEO,
+      engine: 'doubao',
+      voice: internals.voicesOf('doubao')[0].id,
+    },
+    onEngine: (id) => seen.push(id),
+  })
+  await settle()
+
+  // 引擎组必须露出来（含当前这个已失效的），否则人被卡在一个用不了的引擎上。
+  const groups = byRole(ctx.tree, 'radiogroup')
+  assert.equal(groups.length, 3, '尺寸 / 引擎 / 音色三组')
+  assert.ok(texts(groups[1]).includes('豆包'), '当前选中的引擎要出现在组里')
+  // 试听会如实说「没配 Key」，不是笼统的失败。
+  assert.ok(texts(ctx.tree).join(' ').includes(internals.COPY.voicePreviewNoKey.zh))
+
+  const radios = flatten(groups[1]).filter((element) => element.props.role === 'radio')
+  const edgeRadio = radios.find((radio) => texts(radio).includes('免费内置'))
+  assert.ok(edgeRadio !== undefined, '要能切回免费内置')
+  edgeRadio.props.onClick()
+  assert.deepEqual(seen, ['edge'])
+})
+
+test('指令里写明引擎与音色（技能据此写 spec.provider）', () => {
+  const text = (leaf) => leaf.zh
+  const edgePrompt = internals.promptFor('video', text)
+  assert.ok(edgePrompt.includes('引擎 edge'), edgePrompt)
+  assert.ok(edgePrompt.includes('provider 写 "edge"'), '要明确写 spec 的 provider 字段')
+
+  const doubaoVoice = internals.voicesOf('doubao')[0]
+  const doubaoPrompt = internals.promptFor('video', text, internals.DEFAULT_CHOICE, {
+    video: { ...internals.DEFAULT_VIDEO, engine: 'doubao', voice: doubaoVoice.id },
+  })
+  assert.ok(doubaoPrompt.includes('引擎 doubao'), doubaoPrompt)
+  assert.ok(doubaoPrompt.includes(doubaoVoice.id), '豆包音色 id 要写进指令')
 })
 
 test('音色试听：本机可用时给按钮，点了播放成片同一个音色的样本', async (t) => {

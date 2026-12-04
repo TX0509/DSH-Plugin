@@ -5,6 +5,9 @@
 # 依赖与构建缓存
 node_modules/
 *.tsbuildinfo
+# Python 字节码：本地按模块加载 assets 里的脚本会留下 __pycache__
+__pycache__/
+*.pyc
 
 # 非插件的本地实验与临时产物
 captures/

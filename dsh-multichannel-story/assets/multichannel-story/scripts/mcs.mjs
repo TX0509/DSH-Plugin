@@ -552,8 +552,30 @@ function preflight(args) {
     } else {
       fail('视频链路', 'ffmpeg', process.platform === 'win32' ? 'winget install Gyan.FFmpeg 或 scoop install ffmpeg' : 'brew install ffmpeg')
     }
-    if (python !== undefined && hasModule('edge_tts')) pass('视频链路', 'edge-tts', moduleVersion('edge_tts', '__version__'))
-    else fail('视频链路', 'edge-tts', `${python ?? 'python3'} -m pip install edge-tts（需要联网）`)
+    if (python !== undefined && hasModule('edge_tts')) {
+      pass('视频链路', 'edge-tts', moduleVersion('edge_tts', '__version__'))
+    } else {
+      // 云端引擎（豆包 / MiniMax）也能出声：配了 Key 就不算缺配音链路，只提示默认引擎不可用。
+      const configPath = process.env.DSH_TTS_CONFIG
+        || join(dshHome(), 'multichannel-story', 'tts.json')
+      const cloud = ['doubao', 'minimax'].filter((name) => {
+        // 环境变量优先（与 tts.py 的 provider_settings 一致）：只 export 了 Key 的机器
+        // 不该被判成「缺配音链路」。
+        const envKey = name === 'doubao' ? process.env.DSH_TTS_DOUBAO_KEY : process.env.DSH_TTS_MINIMAX_KEY
+        if (typeof envKey === 'string' && envKey.trim() !== '') return true
+        try {
+          const config = JSON.parse(readFileSync(configPath, 'utf8'))
+          return typeof config?.providers?.[name]?.apiKey === 'string' && config.providers[name].apiKey !== ''
+        } catch {
+          return false
+        }
+      })
+      if (cloud.length > 0) {
+        pass('视频链路', 'tts 引擎', `云端引擎已配置：${cloud.join(' / ')}（默认 edge-tts 未装，spec 里写 provider）`)
+      } else {
+        fail('视频链路', 'edge-tts', `${python ?? 'python3'} -m pip install edge-tts（需要联网），或在 tts.json 里配豆包 / MiniMax 的 API Key`)
+      }
+    }
     // 视频字体走 dsh-guizang-design 的 OFL 字体清单；缺了只降级（系统字体兜底），不判 MISSING。
     const gzFonts = guizangRoot === undefined
       ? undefined

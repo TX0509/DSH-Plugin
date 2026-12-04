@@ -5,6 +5,7 @@
 const fs = require('node:fs')
 const path = require('node:path')
 const { hashFile } = require('./asset-hash.cjs')
+const assetIgnore = require('./asset-ignore.cjs')
 
 const { splitThemes } = require(path.join(__dirname, 'theme-block.cjs'))
 const { auditPlatform } = require(path.join(__dirname, 'platform-audit.cjs'))
@@ -352,7 +353,8 @@ if (fs.existsSync(manifestPath)) {
         continue
       }
       const relative = path.relative(assetDir, full).split(path.sep).join('/')
-      if (relative === 'MANIFEST.json') continue
+      // 本地产物（字节码 / .DS_Store）与写清单侧共用同一判定：不进清单，也不该算进差异。
+      if (relative === 'MANIFEST.json' || assetIgnore.isLocalArtifact(relative)) continue
       actual[relative] = hashFile(full)
     }
   }

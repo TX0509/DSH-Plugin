@@ -4,7 +4,7 @@
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { cpSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import test from 'node:test'
@@ -29,6 +29,20 @@ function runCheck(dir) {
 
 test('原样副本通过检查', (t) => {
   const { code, output } = runCheck(copyPackage(t))
+  assert.equal(code, 0, output)
+  assert.match(output, /all checks passed/u)
+})
+
+test('副本里混进本地产物（字节码 / .DS_Store）不影响清单校验', (t) => {
+  const dir = copyPackage(t)
+  const scripts = join(dir, 'assets', 'multichannel-story', 'scripts')
+  writeFileSync(join(scripts, '.DS_Store'), 'x', 'utf8')
+  mkdirSync(join(scripts, '__pycache__'), { recursive: true })
+  writeFileSync(join(scripts, '__pycache__', 'tts.cpython-313.pyc'), 'x', 'utf8')
+
+  // 写清单与校验清单必须对「本地产物」用同一口径：以前一边忽略、一边算差异，
+  // 结果本机多一个 .DS_Store 就让 check-package 与 node --test 全红。
+  const { code, output } = runCheck(dir)
   assert.equal(code, 0, output)
   assert.match(output, /all checks passed/u)
 })

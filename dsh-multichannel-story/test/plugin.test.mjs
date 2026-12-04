@@ -4,6 +4,7 @@
  */
 import assert from 'node:assert/strict'
 import assetHash from '../scripts/asset-hash.cjs'
+import assetIgnore from '../scripts/asset-ignore.cjs'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -259,7 +260,8 @@ test('资源副本与 MANIFEST.json 完全一致', () => {
         continue
       }
       const relative = full.slice(root.length + 1).split('\\').join('/')
-      if (relative === 'MANIFEST.json') continue
+      // 与 scripts/sync-assets.mjs、check-package.cjs 共用同一份「本地产物」判定。
+      if (relative === 'MANIFEST.json' || assetIgnore.isLocalArtifact(relative)) continue
       actual[relative] = assetHash.hashFile(full)
     }
   }
@@ -866,17 +868,23 @@ test('serveFile：content-length 按打开时的真实大小，不吃旧快照',
 /** 假音色服务：能力与样本都受用例控制，不碰 python。 */
 function fakeVoice(options = {}) {
   const calls = []
+  const probes = []
   const cache = new Map()
   return {
     calls,
-    capability: async () => options.capability ?? { available: true },
+    probes,
+    capability: async (provider) => {
+      probes.push(provider)
+      if (typeof options.capability === 'function') return options.capability(provider)
+      return options.capability ?? { available: true }
+    },
     // HEAD 只看缓存：与真实实现一致（不触发生成）。
-    cachedSample: (id) => cache.get(id) ?? null,
-    sample: async (id) => {
-      calls.push(id)
-      if (typeof options.sample === 'function') return options.sample(id)
+    cachedSample: (id, provider) => cache.get(`${provider}:${id}`) ?? null,
+    sample: async (id, provider = 'edge') => {
+      calls.push(`${provider}:${id}`)
+      if (typeof options.sample === 'function') return options.sample(id, provider)
       const value = { file: options.file, bytes: options.bytes ?? 0 }
-      cache.set(id, value)
+      cache.set(`${provider}:${id}`, value)
       return value
     },
   }
@@ -892,12 +900,12 @@ test('音色试听：能力探测与样本下发（一次生成、按音频返�
   const capability = fakeRes()
   await router(fakeReq({ url: `${WORKS_BASE}/api/voice/capability`, headers: { host: '127.0.0.1:1' } }), capability)
   assert.equal(capability.status, 200)
-  assert.deepEqual(capability.json(), { available: true })
+  assert.deepEqual(capability.json(), { provider: 'edge', available: true })
 
   const unavailable = createWorksRouter({ store, voice: fakeVoice({ capability: { available: false, reason: 'no-edge-tts' } }) })
   const res = fakeRes()
   await unavailable(fakeReq({ url: `${WORKS_BASE}/api/voice/capability`, headers: { host: '127.0.0.1:1' } }), res)
-  assert.deepEqual(res.json(), { available: false, reason: 'no-edge-tts' }, '缺依赖要如实报原因')
+  assert.deepEqual(res.json(), { provider: 'edge', available: false, reason: 'no-edge-tts' }, '缺依赖要如实报原因')
 
   // HEAD 只回头部，而且**不许触发生成**（预检 / 代理的 HEAD 不该白跑一次 TTS 外呼）。
   const early = fakeRes()
@@ -917,7 +925,7 @@ test('音色试听：能力探测与样本下发（一次生成、按音频返�
   assert.equal(audio.headers['content-type'], 'audio/mpeg')
   assert.equal(audio.headers['content-length'], '6')
   assert.equal(audio.text(), '\u0001\u0002\u0003\u0004\u0005\u0006')
-  assert.deepEqual(voice.calls, ['zh-CN-YunjianNeural'], '只请求了被点的那一个音色')
+  assert.deepEqual(voice.calls, ['edge:zh-CN-YunjianNeural'], '只请求了被点的那一个音色（带引擎）')
 
   // 生成过之后再 HEAD：回头部，且同样不新增生成。
   const head = fakeRes()
@@ -927,6 +935,70 @@ test('音色试听：能力探测与样本下发（一次生成、按音频返�
   assert.equal(head.headers['content-length'], '6')
   assert.equal(head.text(), '')
   assert.equal(voice.calls.length, afterGenerate, 'HEAD 命中缓存也不重复生成')
+})
+
+test('音色试听：?all=1 回三家能力表，sample/HEAD 都把 provider 透传给服务', async (t) => {
+  const { store, root } = routerFixture(t)
+  const sampleFile = join(root, 'voice.mp3')
+  put(sampleFile, Buffer.from([1, 2, 3, 4]))
+  const voice = fakeVoice({
+    file: sampleFile,
+    bytes: 4,
+    capability: (provider) => (provider === 'doubao'
+      ? { available: true }
+      : { available: false, reason: 'no-credentials' }),
+  })
+  const router = createWorksRouter({ store, voice })
+
+  const all = fakeRes()
+  await router(fakeReq({ url: `${WORKS_BASE}/api/voice/capability?all=1`, headers: { host: '127.0.0.1:1' } }), all)
+  assert.equal(all.status, 200)
+  const body = all.json()
+  assert.equal(body.provider, 'edge')
+  assert.deepEqual(Object.keys(body.providers).sort(), ['doubao', 'edge', 'minimax'])
+  assert.equal(body.providers.doubao.available, true)
+  assert.equal(body.providers.edge.reason, 'no-credentials')
+
+  // 单个 provider 也要回显，界面据此判断「问的是哪一个」。
+  const single = fakeRes()
+  await router(fakeReq({ url: `${WORKS_BASE}/api/voice/capability?provider=doubao`, headers: { host: '127.0.0.1:1' } }), single)
+  assert.deepEqual(single.json(), { provider: 'doubao', available: true })
+
+  // 某一家探测自己抛错：只把那一项标成 unknown，不能让整个 ?all=1 变 500。
+  const flaky = createWorksRouter({
+    store,
+    voice: fakeVoice({
+      capability: (provider) => {
+        if (provider === 'minimax') throw Object.assign(new Error('boom'), { code: 'boom' })
+        return { available: provider === 'doubao' }
+      },
+    }),
+  })
+  const flakyRes = fakeRes()
+  await flaky(fakeReq({ url: `${WORKS_BASE}/api/voice/capability?all=1`, headers: { host: '127.0.0.1:1' } }), flakyRes)
+  assert.equal(flakyRes.status, 200)
+  assert.deepEqual(flakyRes.json().providers.minimax, { available: false, reason: 'unknown' })
+  assert.equal(flakyRes.json().providers.doubao.available, true)
+
+  // 样本请求把 provider 一起交给服务：同名 id 在不同引擎上是不同声音。
+  const sample = fakeRes()
+  const done = finished(sample)
+  await router(fakeReq({
+    url: `${WORKS_BASE}/api/voice/sample?voice=zh_female_vv_uranus_bigtts&provider=doubao`,
+    headers: { host: '127.0.0.1:1' },
+  }), sample)
+  await done
+  assert.equal(sample.status, 200)
+  assert.deepEqual(voice.calls, ['doubao:zh_female_vv_uranus_bigtts'])
+
+  const head = fakeRes()
+  await router(fakeReq({
+    method: 'HEAD',
+    url: `${WORKS_BASE}/api/voice/sample?voice=zh_female_vv_uranus_bigtts&provider=doubao`,
+    headers: { host: '127.0.0.1:1' },
+  }), head)
+  assert.equal(head.status, 200, 'HEAD 要按同一个 provider 命中缓存')
+  assert.equal(head.headers['content-length'], '4')
 })
 
 test('音色试听：非法音色 400、缺依赖 503、上游失败 502，方法不对 405', async (t) => {
@@ -940,6 +1012,9 @@ test('音色试听：非法音色 400、缺依赖 503、上游失败 502，方�
     ['no-python', 503, 'no-python'],
     ['no-edge-tts', 503, 'no-edge-tts'],
     ['tts-failed', 502, 'tts-failed'],
+    ['no-credentials', 503, 'no-credentials'],
+    ['unauthorized', 503, 'unauthorized'],
+    ['bad-provider', 400, 'bad-provider'],
     ['timeout', 502, 'tts-failed'],
     ['cache-failed', 502, 'cache-failed'],
   ]

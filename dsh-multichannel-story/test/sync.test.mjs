@@ -237,6 +237,25 @@ test('--manifest-only：副本混进不该发布的文件时拒绝且不改清�
   assert.deepEqual(readFileSync(manifestPath), before, '失败时不得改清单')
 })
 
+test('--manifest-only：本地产物（__pycache__ / *.pyc / .DS_Store）不进清单', (t) => {
+  const pkg = copyPackage(t)
+  // 本地跑过一次 python（按模块加载脚本）就会在 assets 里留字节码：它不该被收进清单，
+  // 否则「干净检出 == 清单」不再成立，CI 与换机都会红，还会被打进 npm 包。
+  mkdirSync(join(pkg.assets, 'scripts', '__pycache__'), { recursive: true })
+  writeFileSync(join(pkg.assets, 'scripts', '__pycache__', 'tts.cpython-313.pyc'), 'x', 'utf8')
+  writeFileSync(join(pkg.assets, 'scripts', '.DS_Store'), 'x', 'utf8')
+
+  const { code, output } = runWithArgs(pkg, ['--manifest-only'])
+  assert.equal(code, 0, output)
+  const recorded = JSON.parse(readFileSync(join(pkg.assets, 'MANIFEST.json'), 'utf8')).files
+  const junk = Object.keys(recorded).filter((key) => /__pycache__|\.pyc$|\.DS_Store/u.test(key))
+  assert.deepEqual(junk, [], '本地产物不能进清单')
+  // 也不能留在副本里：留下会让 check-package / node --test 的「清单必须覆盖全部副本文件」
+  // 失败（校验侧与写清单侧口径不同步的经典坑），还会被打进 npm 包。重算清单前会删掉它们。
+  assert.equal(existsSync(join(pkg.assets, 'scripts', '.DS_Store')), false, '.DS_Store 应被清掉')
+  assert.equal(existsSync(join(pkg.assets, 'scripts', '__pycache__')), false, '__pycache__ 应被清掉')
+})
+
 test('未知参数被拒绝（退出码 2），--help 成功退出', (t) => {
   const pkg = copyPackage(t)
   const unknown = runWithArgs(pkg, ['--nope'])

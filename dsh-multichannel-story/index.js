@@ -47,7 +47,7 @@ import { DEFAULT_HOT_SOURCE, HOT_SOURCES, createHotService } from './hot.js'
 import { readPool, setPoolEnabled } from './pool.js'
 import { createPoolSkillProvider } from './pool-provider.js'
 import { EMPTY_INVENTORY, createSkillInventory } from './skills.js'
-import { createVoiceService } from './voice.js'
+import { DEFAULT_PROVIDER, PROVIDERS, createVoiceService } from './voice.js'
 import { createWorksStore, resolveWorkFile, scanWorks, trashWork } from './works.js'
 
 /** Plugin identity for cordis rows / diagnostics. */
@@ -455,39 +455,55 @@ export function createWorksRouter({ store, requestRejection, hot = createHotServ
     }
 
     // 音色试听：本机能不能生成（界面据此提示，而不是画一个死按钮）。
+    // `?all=1` 回全部引擎的能力表：工作台开局一次拿全，据此决定「引擎」那一排渲染几项。
     if (rest === '/api/voice/capability') {
       if (req.method !== 'GET') return sendJson(res, 405, { error: 'method' })
+      const requested = url.searchParams.get('provider') ?? DEFAULT_PROVIDER
       try {
-        return sendJson(res, 200, await voice.capability())
+        if (url.searchParams.get('all') === '1') {
+          // 并行探测：每个引擎可能要起一次 python（最坏几秒），串行会让开局白等三倍。
+          const results = await Promise.all(PROVIDERS.map(async (provider) => {
+            try {
+              return [provider, await voice.capability(provider)]
+            } catch {
+              return [provider, { available: false, reason: 'unknown' }]
+            }
+          }))
+          return sendJson(res, 200, { provider: DEFAULT_PROVIDER, providers: Object.fromEntries(results) })
+        }
+        return sendJson(res, 200, { provider: requested, ...(await voice.capability(requested)) })
       } catch {
         // 探测本身出错也按「不可用」处理：试听只是锦上添花，不该变成 500。
-        return sendJson(res, 200, { available: false, reason: 'unknown' })
+        return sendJson(res, 200, { provider: requested, available: false, reason: 'unknown' })
       }
     }
 
-    // 试听样本：按需生成一次、之后读磁盘缓存。voice id 必须是白名单里的（见 voice.js）。
+    // 试听样本：按需生成一次、之后读磁盘缓存。voice id / provider 都必须是白名单里的（见 voice.js）。
     if (rest === '/api/voice/sample') {
       if (req.method !== 'GET' && req.method !== 'HEAD') return sendJson(res, 405, { error: 'method' })
       const id = url.searchParams.get('voice') ?? ''
-      // HEAD 只回已经生成好的样本：预检 / 代理的 HEAD 不该白跑一次 TTS 外呼（最长 20 秒）。
+      const provider = url.searchParams.get('provider') ?? DEFAULT_PROVIDER
+      // HEAD 只回已经生成好的样本：预检 / 代理的 HEAD 不该白跑一次 TTS 外呼（最长 30 秒）。
       if (req.method === 'HEAD') {
         try {
-          const cachedSample = voice.cachedSample(id)
+          const cachedSample = voice.cachedSample(id, provider)
           if (cachedSample === null) return sendJson(res, 404, { error: 'not-generated' })
           return serveFile(req, res, cachedSample.file, cachedSample.bytes)
         } catch (error) {
           const code = typeof error?.code === 'string' ? error.code : 'not-generated'
-          return sendJson(res, code === 'bad-voice' ? 400 : 404, { error: code })
+          return sendJson(res, code === 'bad-voice' || code === 'bad-provider' ? 400 : 404, { error: code })
         }
       }
       try {
-        const sample = await voice.sample(id)
+        const sample = await voice.sample(id, provider)
         return serveFile(req, res, sample.file, sample.bytes)
       } catch (error) {
         const code = typeof error?.code === 'string' ? error.code : 'tts-failed'
-        if (code === 'bad-voice') return sendJson(res, 400, { error: code })
-        // 依赖类问题（没装 / 装坏了 / python 起不来）与「上游失败」分开：前端据此说不同的话。
-        if (code === 'no-python' || code === 'no-edge-tts' || code === 'python-failed') {
+        if (code === 'bad-voice' || code === 'bad-provider') return sendJson(res, 400, { error: code })
+        // 依赖类问题（没装 / 装坏了 / python 起不来）、「没配 Key」与「Key 被上游拒绝」分开：
+        // 前端据此说不同的话。
+        if (code === 'no-python' || code === 'no-edge-tts' || code === 'python-failed'
+          || code === 'no-credentials' || code === 'unauthorized') {
           return sendJson(res, 503, { error: code })
         }
         return sendJson(res, 502, { error: code === 'cache-failed' ? code : 'tts-failed' })

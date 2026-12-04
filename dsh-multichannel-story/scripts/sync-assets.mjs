@@ -21,6 +21,7 @@
  */
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import assetHash from './asset-hash.cjs'
+import assetIgnore from './asset-ignore.cjs'
 import { basename, dirname, extname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -52,6 +53,9 @@ const source = resolve(positionals[0] ?? process.env.MCS_SKILL_SRC ?? join(PACKA
 // 手动安装路线专用的脚本不进插件：它会往 ~/.agents/skills 拷一份 rank 500 的副本，
 // 优先级高于插件的 bundled 600，跑一次就会顶掉插件里的版本。
 const EXCLUDED = new Set(['scripts/install.sh', 'scripts/install.ps1'])
+
+// 「本地产物」（`__pycache__/`、`*.pyc`、`.DS_Store`）的判定与校验侧共用，见 asset-ignore.cjs。
+// 同一份判定必须被写清单、check-package 与测试三处共用，否则会出现「生成通过、校验失败」。
 
 // 缺任一文件都说明源目录不完整——此时生成的包能激活但缺工具，比直接失败更难查。
 const REQUIRED = [
@@ -196,11 +200,47 @@ function missingRequired(root) {
  * @param {string} root - 要被记录的副本目录。
  * @returns {object} 写入的清单对象。
  */
+/**
+ * 删掉副本里的本地产物（见 asset-ignore.cjs）。只删匹配到的文件/目录，不碰其它内容。
+ * @param {string} root 副本根目录
+ * @returns {string[]} 被删掉的相对路径
+ */
+function pruneLocalArtifacts(root) {
+  const removed = []
+  const walk = (dir) => {
+    let entries
+    try {
+      entries = readdirSync(dir, { withFileTypes: true })
+    } catch {
+      return
+    }
+    for (const entry of entries) {
+      const full = join(dir, entry.name)
+      if (entry.isDirectory()) {
+        if (assetIgnore.isLocalArtifact(entry.name)) {
+          rmSync(full, { recursive: true, force: true })
+          removed.push(relativeIn(root, full))
+          continue
+        }
+        walk(full)
+        continue
+      }
+      if (assetIgnore.isLocalArtifact(relativeIn(root, full))) {
+        rmSync(full, { force: true })
+        removed.push(relativeIn(root, full))
+      }
+    }
+  }
+  walk(root)
+  return removed
+}
+
 function writeManifest(root) {
   const hashes = {}
   walkFiles(root, (full) => {
     const relativePath = relativeIn(root, full)
     if (relativePath === MANIFEST_NAME) return
+    if (assetIgnore.isLocalArtifact(relativePath)) return
     hashes[relativePath] = assetHash.hashFile(full)
   })
   const sorted = {}
@@ -238,8 +278,8 @@ function stage() {
   normalizeLineEndings(STAGING_DIR)
   walkFiles(STAGING_DIR, (full) => {
     const relativePath = relativeIn(STAGING_DIR, full)
-    if (EXCLUDED.has(relativePath)) {
-      rmSync(full)
+    if (EXCLUDED.has(relativePath) || assetIgnore.isLocalArtifact(relativePath)) {
+      rmSync(full, { recursive: true, force: true })
       return
     }
     files += 1
@@ -293,6 +333,10 @@ function refreshManifestOnly() {
   if (excluded.length > 0) {
     throw new SyncError(`副本里出现了不该随包发布的文件（先删掉再重算）：\n  ${excluded.join('\n  ')}`)
   }
+  // 本地产物不进清单，但也不能留在副本里：留下会让 check-package / `node --test` 的
+  // 「清单必须覆盖全部副本文件」失败，还会被 `files: ["assets"]` 打进 npm 包。
+  // 这些都是可再生的机器副产物（字节码、Finder 的 .DS_Store），直接删。
+  pruneLocalArtifacts(ASSET_DIR)
   return writeManifest(ASSET_DIR)
 }
 

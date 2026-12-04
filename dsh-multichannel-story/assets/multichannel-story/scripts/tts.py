@@ -3,7 +3,9 @@
 
 用法：
     python3 tts.py spec.json --out vo.mp3 [--force] [--workdir DIR]
-    python3 tts.py --list-voices [--locale zh-CN]
+    python3 tts.py --list-voices [--locale zh-CN] [--provider edge|doubao|minimax]
+    python3 tts.py --probe --provider doubao          # 打印 JSON 能力探测结果（给插件用）
+    python3 tts.py --synth-one --provider doubao --voice ID --text "…" --out a.mp3
 
 spec.json:
 {
@@ -27,6 +29,9 @@ adelay 逐句延时 + amix 混音 + loudnorm 响度归一 + apad 补到视频时
 """
 import argparse
 import asyncio
+import atexit
+import base64
+import http.client
 import json
 import math
 import os
@@ -36,6 +41,8 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.parse
+import uuid
 
 # Windows 的控制台与管道默认按 GBK 编码：打印中文或 ✓ 会直接 UnicodeEncodeError。
 # 这个脚本总是被 mcs / Agent 以管道调用，所以固定成 UTF-8，别让一行日志把整步打挂。
@@ -46,6 +53,64 @@ for _stream in (sys.stdout, sys.stderr):
         pass
 
 DEFAULT_VOICE = "zh-CN-YunjianNeural"
+# 合成引擎白名单：id 必须与 voice.js 的 PROVIDERS、client.js 的 ENGINES 一致（测试会比对）。
+#   edge    —— 微软 edge-tts，免费、无需 Key（默认）
+#   doubao  —— 火山引擎豆包语音合成（V3 单向流式，X-Api-Key 鉴权）
+#   minimax —— MiniMax speech 同步 TTS（Bearer 鉴权）
+PROVIDERS = ("edge", "doubao", "minimax")
+DEFAULT_PROVIDER = "edge"
+# 每个引擎的默认音色：spec 里只写 provider 不写 voice 时用它，--list-voices 也按它举例。
+PROVIDER_DEFAULT_VOICE = {
+    "edge": DEFAULT_VOICE,
+    # 豆包 2.0 音色：Vivi 2.0（女声，支持 30+ 语种识别与中文方言，文档音色列表里的 voice_type）
+    "doubao": "zh_female_vv_uranus_bigtts",
+    "minimax": "male-qn-qingse",
+}
+# 音色 id 的形态与引擎的对应关系（只写 voice、没写 provider 时据此反推；写错引擎时据此拦截）。
+EDGE_VOICE_PREFIXES = ("zh-CN-", "zh-HK-", "zh-TW-")
+# 给报错用的引擎中文名：用户看到「豆包」比看到 "doubao" 更容易对上控制台。
+ENGINE_LABELS = {"edge": "edge-tts", "doubao": "豆包", "minimax": "MiniMax"}
+DOUBAO_VOICE_SUFFIX = "_bigtts"
+
+
+def voice_engine_hint(voice):
+    """看音色 id 的形态猜它属于哪个引擎；认不出返回 None。
+
+    edge 的音色 id 一律以 `Neural` 结尾（`en-US-AriaNeural` 这类非中文音色也算），
+    所以这里不能只认 `zh-` 前缀，否则英文 edge spec 会被误路由到付费引擎。
+    """
+    text = voice.strip()
+    if text.startswith(EDGE_VOICE_PREFIXES) or text.endswith("Neural"):
+        return "edge"
+    if text.endswith(DOUBAO_VOICE_SUFFIX) or text.startswith("S_"):
+        return "doubao"
+    # MiniMax 的 id 没有可识别形态（male-qn-qingse 之类）：按已知清单反向命中。
+    # 表在文件后面定义，调用发生在运行期，读得到。
+    for provider, rows in PROVIDER_VOICE_NOTES.items():
+        if any(row[0] == text for row in rows):
+            return provider
+    return None
+
+
+def infer_provider(voice):
+    """只写了 voice 时的引擎推断，口径与 references/voice.md 一致：
+    edge 的 id → edge，`*_bigtts` / `S_` 复刻音色 → doubao，其余 → minimax。"""
+    return voice_engine_hint(voice) or "minimax"
+
+
+# 凭据/模型配置文件名：`<DSH_HOME>/multichannel-story/tts.json`，与 works.js 的 config.json 同目录。
+# 为什么用文件而不是只认环境变量：DSH Desktop 由 Finder 启动时继承的是 launchd 的精简环境，
+# 用户 export 的变量根本不在里面；文件对这个进程稳定可见。
+TTS_CONFIG_FILE = "tts.json"
+DEFAULT_DOUBAO_BASE = "https://openspeech.bytedance.com"
+DEFAULT_DOUBAO_RESOURCE = "seed-tts-2.0"
+DEFAULT_MINIMAX_BASE = "https://api.minimax.cn"
+DEFAULT_MINIMAX_MODEL = "speech-2.8-turbo"
+# 与官方 V3 示例一致：24 kHz、mp3 64 kbps（合成后还会转成 48 kHz 立体声混音）。
+DOUBAO_SAMPLE_RATE = 24000
+DOUBAO_BIT_RATE = 64000
+# 单句合成的 HTTP 超时（秒）。逐句生成，单句超过这个时间一定是上游有问题。
+PROVIDER_TIMEOUT = 30.0
 # 片段 id 只做日志/元数据：白名单与 scaffold-video.py 保持一致，杜绝路径穿越。
 ID_RE = re.compile(r"[A-Za-z0-9_-]{1,64}")
 # 每句最多尝试 3 次（首发 + 2 次重试），退避 0.5s / 1s。
@@ -125,6 +190,447 @@ def run(cmd, **kw):
                           encoding="utf-8", errors="replace", **kw)
 
 
+class ProviderError(RuntimeError):
+    """云端引擎的凭据/上游问题：消息已截断、不含 Key，可以直接给用户看。"""
+
+
+class ProviderAuthError(ProviderError):
+    """上游明确拒绝了 Key（401/403）：重试没有意义，调用方应直接让人去改配置。"""
+
+    code = "unauthorized"
+
+
+def _dsh_home():
+    configured = (os.environ.get("DSH_HOME") or "").strip()
+    return os.path.expanduser(configured) if configured else os.path.join(os.path.expanduser("~"), ".dsh")
+
+
+def tts_config_path():
+    """凭据文件位置：DSH_TTS_CONFIG > `<DSH_HOME>/multichannel-story/tts.json`。"""
+    override = (os.environ.get("DSH_TTS_CONFIG") or "").strip()
+    if override:
+        return os.path.abspath(os.path.expanduser(override))
+    return os.path.join(_dsh_home(), "multichannel-story", TTS_CONFIG_FILE)
+
+
+_CONFIG_CACHE = None
+
+
+def load_tts_config():
+    """读 tts.json，只保留白名单引擎的标量字段；结果在进程内缓存一次。
+
+    文件不存在或写坏都回 {}：云端引擎是可选项，不能因为一个配置文件让 edge 配音也整条挂掉。
+    缓存是必要的：`provider_settings()` 逐句都会被调用，坏配置否则会刷几十行 stderr；
+    一个 tts.py 进程的寿命就是一条片子的合成时间，期间改配置本来就该重跑。
+    """
+    global _CONFIG_CACHE
+    if _CONFIG_CACHE is not None:
+        return _CONFIG_CACHE
+    path = tts_config_path()
+    try:
+        with open(path, encoding="utf-8") as fh:
+            raw = json.load(fh)
+    except FileNotFoundError:
+        _CONFIG_CACHE = {}
+        return _CONFIG_CACHE
+    except (OSError, json.JSONDecodeError) as error:
+        print(f"  ! 忽略无法解析的 {path}：{type(error).__name__}", file=sys.stderr)
+        _CONFIG_CACHE = {}
+        return _CONFIG_CACHE
+    if not isinstance(raw, dict):
+        _CONFIG_CACHE = {}
+        return _CONFIG_CACHE
+    providers = raw.get("providers")
+    if not isinstance(providers, dict):
+        _CONFIG_CACHE = {}
+        return _CONFIG_CACHE
+    cleaned = {}
+    for name, entry in providers.items():
+        if name not in PROVIDERS or not isinstance(entry, dict):
+            continue
+        cleaned[name] = {
+            key: value for key, value in entry.items()
+            if isinstance(value, (str, int, float)) and not isinstance(value, bool) and value != ""
+        }
+    _CONFIG_CACHE = cleaned
+    return _CONFIG_CACHE
+
+
+def provider_settings(provider):
+    """合并 tts.json 与环境变量（环境变量优先：临时换 Key、测试指向本地假服务都用它）。"""
+    settings = dict(load_tts_config().get(provider, {}))
+    env_names = {
+        "doubao": {"apiKey": "DSH_TTS_DOUBAO_KEY",
+                   "baseUrl": "DSH_TTS_DOUBAO_BASE_URL",
+                   "resourceId": "DSH_TTS_DOUBAO_RESOURCE_ID"},
+        "minimax": {"apiKey": "DSH_TTS_MINIMAX_KEY",
+                    "baseUrl": "DSH_TTS_MINIMAX_BASE_URL",
+                    "model": "DSH_TTS_MINIMAX_MODEL"},
+    }.get(provider, {})
+    for key, env_name in env_names.items():
+        value = (os.environ.get(env_name) or "").strip()
+        if value:
+            settings[key] = value
+    if provider == "doubao":
+        settings.setdefault("baseUrl", DEFAULT_DOUBAO_BASE)
+        settings.setdefault("resourceId", DEFAULT_DOUBAO_RESOURCE)
+    elif provider == "minimax":
+        settings.setdefault("baseUrl", DEFAULT_MINIMAX_BASE)
+        settings.setdefault("model", DEFAULT_MINIMAX_MODEL)
+    return settings
+
+
+def probe_provider(provider):
+    """能力探测：返回 (available, reason)。reason 供界面说明缺什么，不抛异常。"""
+    if provider not in PROVIDERS:
+        return False, "bad-provider"
+    if provider == "edge":
+        try:
+            import edge_tts  # noqa: F401
+        except Exception:
+            return False, "no-edge-tts"
+        return True, None
+    if not provider_settings(provider).get("apiKey"):
+        return False, "no-credentials"
+    return True, None
+
+
+def _percent(value, default=0.0):
+    """把 "+8%" / "8%" / 8 解析成百分数。
+
+    edge 的 rate 是字符串，云端引擎要数值；在这里换算一次，用户不必为换引擎改 spec 写法。
+    """
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return float(value)
+    if isinstance(value, str):
+        match = re.fullmatch(r"\s*([+-]?\d+(?:\.\d+)?)\s*%?\s*", value)
+        if match:
+            return float(match.group(1))
+    return default
+
+
+def _hertz(value, default=0.0):
+    """把 "-1Hz" / -1 解析成数值（云端引擎的 pitch 一般按半音/整数计，这里只做近似换算）。"""
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return float(value)
+    if isinstance(value, str):
+        match = re.fullmatch(r"\s*([+-]?\d+(?:\.\d+)?)\s*(?:Hz)?\s*", value, re.IGNORECASE)
+        if match:
+            return float(match.group(1))
+    return default
+
+
+def _clamp(value, low, high):
+    return max(low, min(high, value))
+
+
+# 只允许 http 的回环地址：测试与内网代理用得上，公网明文会把 API Key 暴露在链路上。
+LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
+
+
+def normalize_base_url(raw, provider):
+    """校验上游地址：远端必须 https、本机回环允许 http。
+
+    保留 path（内网网关 / 反代前缀很常见，例如 `https://gw.local/tts`），去掉 userinfo
+    与 query/fragment；返回不带末尾斜杠的 `scheme://host[:port][/path]`。
+    """
+    value = str(raw or "").strip()
+    if value == "":
+        raise ProviderError(f"{provider} 的 baseUrl 为空")
+    try:
+        parsed = urllib.parse.urlsplit(value)
+    except ValueError:
+        raise ProviderError(f"{provider} 的 baseUrl 不是合法 URL")
+    scheme = (parsed.scheme or "").lower()
+    host = (parsed.hostname or "").lower()
+    if scheme not in ("http", "https"):
+        raise ProviderError(f"{provider} 的 baseUrl 只支持 http/https（收到：{parsed.scheme or '空'}）")
+    if host == "":
+        raise ProviderError(f"{provider} 的 baseUrl 没有主机名")
+    if scheme == "http" and host not in LOOPBACK_HOSTS:
+        raise ProviderError(f"{provider} 的 baseUrl 用了 http：远端地址必须用 https，否则 API Key 会明文上网")
+    if parsed.query or parsed.fragment:
+        raise ProviderError(f"{provider} 的 baseUrl 不能带 query/fragment，只写到路径前缀为止")
+    # IPv6 的 hostname 不带方括号，拼回 netloc 时要补上，否则 `https://::1` 不合法。
+    netloc = host if ":" not in host else f"[{host}]"
+    if parsed.port is not None:
+        netloc = f"{netloc}:{parsed.port}"
+    path = (parsed.path or "").rstrip("/")
+    return f"{scheme}://{netloc}{path}"
+
+
+def _scrub(detail, secret):
+    """上游错误体里可能回显请求内容：先抹掉 Key 再截断（顺序反了会把 Key 切成两半留下来）。"""
+    text = "" if detail is None else str(detail)
+    if secret:
+        text = text.replace(secret, "***")
+    return text[:600].strip()
+
+
+class HttpSession:
+    """按 (scheme, host, port) 复用连接的 HTTP 会话。
+
+    逐句合成一条 3 分钟旁白要发 ~40 个请求：每次都新建连接意味着 40 次 TLS 握手，
+    成片链路会白花几秒，也更容易撞上云端 QPS / 并发限制。这里用标准库
+    `http.client` 自己管连接，仍然是零依赖。
+
+    连接被上游关掉（keep-alive 超时很常见）时**只重开一次连接**再发同一请求；
+    已经在读响应体之后失败则不重试（避免重复计费 / 重复合成）。
+    """
+
+    def __init__(self):
+        self._conns = {}
+
+    def _key(self, parsed, timeout):
+        return (parsed.scheme, parsed.hostname, parsed.port, timeout)
+
+    def _connection(self, parsed, timeout):
+        key = self._key(parsed, timeout)
+        conn = self._conns.get(key)
+        if conn is not None:
+            return conn
+        if parsed.scheme == "https":
+            conn = http.client.HTTPSConnection(parsed.hostname, parsed.port, timeout=timeout)
+        else:
+            conn = http.client.HTTPConnection(parsed.hostname, parsed.port, timeout=timeout)
+        self._conns[key] = conn
+        return conn
+
+    def _drop(self, parsed, timeout):
+        conn = self._conns.pop(self._key(parsed, timeout), None)
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
+
+    def close(self):
+        for conn in list(self._conns.values()):
+            try:
+                conn.close()
+            except Exception:
+                pass
+        self._conns.clear()
+
+    @staticmethod
+    def _read(response, deadline):
+        """读完响应体，并在 chunk 之间检查整体截止时间（慢速滴流也能被截断）。"""
+        chunks = []
+        read1 = getattr(response, "read1", None)
+        while True:
+            if time.monotonic() > deadline:
+                raise ProviderError("请求超时")
+            chunk = read1(65536) if read1 is not None else response.read(65536)
+            if not chunk:
+                break
+            chunks.append(chunk)
+        return b"".join(chunks)
+
+    def post_json(self, url, headers, payload, timeout=PROVIDER_TIMEOUT, secret=None):
+        """POST JSON，回 body 字节。错误统一转成 ProviderError（脱敏、截断）。
+
+        401/403 抛 ProviderAuthError：调用方据此**不重试**、直接提示改配置。
+        """
+        parsed = urllib.parse.urlsplit(url)
+        body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        path = urllib.parse.urlunsplit(("", "", parsed.path or "/", parsed.query, ""))
+        deadline = time.monotonic() + timeout
+        response = None
+        attempt = 0
+        while True:
+            conn = self._connection(parsed, timeout)
+            try:
+                conn.request("POST", path, body=body, headers=headers)
+                break
+            except (http.client.HTTPException, OSError) as error:
+                # 复用的长连接可能已被上游单方面关掉（keep-alive 超时很常见）：
+                # 这时请求还没发出去，重开**一次**连接再发，不算重复合成。
+                self._drop(parsed, timeout)
+                attempt += 1
+                if attempt > 1:
+                    raise ProviderError(f"网络不可达（{_scrub(error, secret)}）")
+                continue
+        try:
+            response = conn.getresponse()
+            status = response.status
+        except (http.client.HTTPException, OSError) as error:
+            # 请求可能已经被上游处理：不重发（宁可让人重跑，也不重复计费）。
+            self._drop(parsed, timeout)
+            raise ProviderError(f"等待响应失败（{_scrub(error, secret)}）")
+        try:
+            data = self._read(response, deadline)
+        except ProviderError:
+            self._drop(parsed, timeout)
+            raise
+        except (http.client.HTTPException, OSError) as error:
+            # 已经读到一半：可能是超时或连接中断，不能重发（会重复合成 / 重复计费）。
+            self._drop(parsed, timeout)
+            raise ProviderError(f"读取响应失败（{_scrub(error, secret)}）")
+        if status in (401, 403):
+            self._drop(parsed, timeout)
+            raise ProviderAuthError(f"HTTP {status}：{_scrub(data.decode('utf-8', 'replace'), secret)}")
+        if status < 200 or status >= 300:
+            self._drop(parsed, timeout)
+            detail = _scrub(data.decode("utf-8", "replace"), secret)
+            raise ProviderError(f"HTTP {status}{('：' + detail) if detail else ''}")
+        return data
+
+
+# 进程级会话：一次 tts.py 运行里所有请求共用（逐句合成少几十次握手）。
+_SESSION = HttpSession()
+atexit.register(_SESSION.close)
+
+
+def parse_doubao_frames(body, secret=None):
+    """解析豆包 V3 单向流式的返回：SSE 的 `data: {json}` 行，每帧的 data 是 base64 音频。
+
+    收集音频块，遇到非 0 的业务 code 直接抛错（否则会安静地写出半句话）。
+    """
+    text = body.decode("utf-8", "replace") if isinstance(body, (bytes, bytearray)) else str(body)
+    chunks = []
+    saw_frame = False
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        if line.startswith("data:"):
+            line = line[5:].strip()
+        elif not line.startswith("{"):
+            continue
+        if not line or line == "[DONE]":
+            continue
+        try:
+            frame = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(frame, dict):
+            continue
+        saw_frame = True
+        code = frame.get("code", 0)
+        if code not in (0, 20000000):
+            raise ProviderError(f"上游错误 code={code}：{_scrub(frame.get('message', ''), secret)}")
+        payload = frame.get("data")
+        if isinstance(payload, str) and payload:
+            try:
+                chunks.append(base64.b64decode(payload))
+            except (ValueError, TypeError):
+                raise ProviderError("上游音频块不是合法 base64")
+    if not saw_frame:
+        raise ProviderError("上游没有返回可解析的数据帧")
+    return chunks
+
+
+def synth_doubao(text, voice, rate, pitch, path):
+    """火山引擎豆包语音合成（V3 单向流式 SSE，新版控制台 X-Api-Key 鉴权）。"""
+    settings = provider_settings("doubao")
+    api_key = settings.get("apiKey")
+    if not api_key:
+        raise ProviderError("no-credentials")
+    base = normalize_base_url(settings.get("baseUrl") or DEFAULT_DOUBAO_BASE, "doubao")
+    speech_rate = int(round(_clamp(_percent(rate, 0.0), -50, 100)))
+    pitch_rate = int(round(_clamp(_hertz(pitch, 0.0), -12, 12)))
+    payload = {
+        "user": {"uid": "dsh-multichannel-story"},
+        "req_params": {
+            "text": text,
+            "speaker": voice,
+            # sample_rate 与 audio_params 里的 bit_rate 都照官方 V3 示例带上：
+            # 缺字段会被上游判成参数错误，而这台机器没有真实 Key 能提前发现。
+            "sample_rate": DOUBAO_SAMPLE_RATE,
+            "audio_params": {
+                "format": "mp3",
+                "speech_rate": speech_rate,
+                "loudness_rate": 0,
+                "bit_rate": DOUBAO_BIT_RATE,
+            },
+            "additions": json.dumps({
+                "post_process": {"pitch": pitch_rate},
+                # 与官方示例默认一致：不额外做 markdown 过滤（旁白文本本来就是纯口播）。
+                "disable_markdown_filter": True,
+            }, ensure_ascii=False),
+        },
+    }
+    headers = {
+        "Content-Type": "application/json",
+        # 不要压缩：这里没有 gzip 解压，identity 能让上游直接回明文。
+        "Accept-Encoding": "identity",
+        "X-Api-Key": api_key,
+        "X-Api-Resource-Id": str(settings.get("resourceId") or DEFAULT_DOUBAO_RESOURCE),
+        "X-Api-Request-Id": str(uuid.uuid4()),
+    }
+    body = _SESSION.post_json(f"{base}/api/v3/tts/unidirectional/sse", headers, payload, secret=api_key)
+    chunks = parse_doubao_frames(body, secret=api_key)
+    if not chunks:
+        raise ProviderError("上游没有返回音频")
+    with open(path, "wb") as handle:
+        for chunk in chunks:
+            handle.write(chunk)
+
+
+def synth_minimax(text, voice, rate, pitch, path):
+    """MiniMax 同步 TTS（t2a_v2，Bearer 鉴权；返回的 data.audio 是十六进制，不是 base64）。"""
+    settings = provider_settings("minimax")
+    api_key = settings.get("apiKey")
+    if not api_key:
+        raise ProviderError("no-credentials")
+    base = normalize_base_url(settings.get("baseUrl") or DEFAULT_MINIMAX_BASE, "minimax")
+    speed = _clamp(1.0 + _percent(rate, 0.0) / 100.0, 0.5, 2.0)
+    payload = {
+        "model": str(settings.get("model") or DEFAULT_MINIMAX_MODEL),
+        "text": text,
+        "stream": False,
+        "output_format": "hex",
+        "voice_setting": {
+            "voice_id": voice,
+            "speed": round(speed, 3),
+            "pitch": int(round(_clamp(_hertz(pitch, 0.0), -12, 12))),
+            "vol": 1.0,
+        },
+        "audio_setting": {"sample_rate": 32000, "bitrate": 128000, "format": "mp3", "channel": 1},
+    }
+    body = _SESSION.post_json(f"{base}/v1/t2a_v2", {
+        "Content-Type": "application/json",
+        "Accept-Encoding": "identity",
+        "Authorization": f"Bearer {api_key}",
+    }, payload, secret=api_key)
+    try:
+        data = json.loads(body.decode("utf-8", "replace"))
+    except json.JSONDecodeError:
+        raise ProviderError("上游返回的不是 JSON")
+    base_resp = data.get("base_resp") if isinstance(data, dict) else None
+    status = (base_resp or {}).get("status_code")
+    if status not in (None, 0):
+        message = _scrub((base_resp or {}).get("status_msg", ""), api_key)
+        raise ProviderError(f"上游错误 status_code={status}：{message}")
+    audio = (data.get("data") or {}).get("audio") if isinstance(data, dict) else None
+    if not isinstance(audio, str) or not audio:
+        raise ProviderError("上游没有返回音频")
+    try:
+        raw = bytes.fromhex(audio)
+    except ValueError:
+        raise ProviderError("上游音频不是合法十六进制")
+    with open(path, "wb") as handle:
+        handle.write(raw)
+
+
+async def synth_edge(text, voice, rate, pitch, path):
+    import edge_tts
+    communicate = edge_tts.Communicate(text, voice, rate=rate, pitch=pitch)
+    await communicate.save(path)
+
+
+def synthesize(provider, text, voice, rate, pitch, path):
+    """按引擎合成一句话到 path。凭据/上游问题抛 ProviderError。"""
+    if provider == "edge":
+        asyncio.run(synth_edge(text, voice, rate, pitch, path))
+        return
+    if provider == "doubao":
+        synth_doubao(text, voice, rate, pitch, path)
+        return
+    if provider == "minimax":
+        synth_minimax(text, voice, rate, pitch, path)
+        return
+    raise ProviderError(f"未知引擎：{provider}")
+
+
 def probe_duration(path):
     """ffprobe 读真实时长；读不到就抛错（由上层决定是重试还是失败）。"""
     out = run([
@@ -178,9 +684,28 @@ def validate_spec(spec):
     if not _is_number(min_gap) or min_gap < 0:
         sys.exit(f"spec.min_gap 必须是 >= 0 的数值（收到：{min_gap!r}）")
 
-    voice = spec.get("voice", DEFAULT_VOICE)
+    # provider 可以省略：口语指令里常常只说了音色，按 id 反推比默默用 edge 再报「音色不存在」好。
+    declared = spec.get("provider")
+    voice_value = spec.get("voice")
+    if declared is None:
+        provider = (infer_provider(voice_value)
+                    if isinstance(voice_value, str) and voice_value.strip() else DEFAULT_PROVIDER)
+    else:
+        provider = declared
+        if provider not in PROVIDERS:
+            sys.exit(f"spec.provider 非法：{provider!r}（可选：{' / '.join(PROVIDERS)}）")
+    voice = voice_value if voice_value is not None else PROVIDER_DEFAULT_VOICE[provider]
     if not isinstance(voice, str) or not voice.strip():
         sys.exit(f"spec.voice 必须是非空字符串（收到：{voice!r}）")
+    # 跨引擎抄错音色是最常见的手误：edge 的 id 形如 zh-CN-YunjianNeural，抄到豆包只会得到
+    # 一个上游报错。这里双向拦住，并给出该引擎的默认音色。
+    hint = voice_engine_hint(voice)
+    if hint is not None and hint != provider:
+        label = ENGINE_LABELS[hint]
+        # 中文名不加空格（「是豆包的音色 id」），英文名两侧留空格（「是 edge-tts 的音色 id」）。
+        spaced = f" {label} " if label.isascii() else label
+        sys.exit(f"spec.voice={voice!r} 是{spaced}的音色 id，不能在 {provider} 上用；"
+                 f"{provider} 的默认音色是 {PROVIDER_DEFAULT_VOICE[provider]}")
     rate = spec.get("rate", "+8%")
     pitch = spec.get("pitch", "-1Hz")
     for label, value in (("rate", rate), ("pitch", pitch)):
@@ -211,6 +736,7 @@ def validate_spec(spec):
         normalized.append({"id": sid, "text": text, "start": round(float(start), 3)})
 
     return {
+        "provider": provider,
         "voice": voice.strip(),
         "rate": rate,
         "pitch": pitch,
@@ -222,33 +748,67 @@ def validate_spec(spec):
     }
 
 
-async def list_voices(locale_filter):
-    import edge_tts
-    voices = await edge_tts.list_voices()
-    rows = []
-    for v in voices:
-        if locale_filter and not v["Locale"].startswith(locale_filter):
-            continue
-        rows.append((v["ShortName"], v.get("Gender", ""),
-                     ",".join(v.get("VoiceTag", {}).get("VoicePersonalities", []))))
-    return rows
+# 云端引擎的推荐音色：只用于 `--list-voices` 与 docs 举例（真实可选范围见各平台音色列表），
+# 与 client.js 的 VOICES 是同一套 id；测试会比对，两边漂移就会有人去试一个不存在的音色。
+PROVIDER_VOICE_NOTES = {
+    "doubao": [
+        ("zh_female_vv_uranus_bigtts", "女声", "Vivi 2.0，支持 30+ 语种识别与中文方言"),
+        ("zh_female_xiaohe_uranus_bigtts", "女声", "小何 2.0"),
+        ("zh_female_tuanzi_uranus_bigtts", "女声", "团子 2.0"),
+    ],
+    "minimax": [
+        ("male-qn-qingse", "男声", "青涩青年"),
+        ("male-qn-jingying", "男声", "精英"),
+        ("female-shaonv", "女声", "少女"),
+        ("female-yujie", "女声", "御姐"),
+        ("female-chengshu", "女声", "成熟女性"),
+        ("Chinese (Mandarin)_Gentle_Senior", "女声", "温和长者"),
+    ],
+}
 
 
-async def synth(text, voice, rate, pitch, path):
-    import edge_tts
-    comm = edge_tts.Communicate(text, voice, rate=rate, pitch=pitch)
-    await comm.save(path)
-    if not os.path.exists(path) or not os.path.getsize(path):
-        raise RuntimeError(f"空音频：{text[:20]}")
+async def list_voices(provider, locale="zh-CN"):
+    """列出音色：edge 现查官方清单（按 locale 过滤）；云端引擎打官方音色表示例（不联网也能看）。"""
+    if provider == "edge":
+        import edge_tts
+        voices = await edge_tts.list_voices()
+        return [(v["ShortName"], v.get("Gender", ""),
+                 ",".join(v.get("VoiceTag", {}).get("VoicePersonalities", [])))
+                for v in voices if not locale or not v.get("Locale") or v["Locale"].startswith(locale)]
+    return list(PROVIDER_VOICE_NOTES.get(provider, []))
 
 
-def synthesize_with_retry(index, sid, text, voice, rate, pitch, path):
+def no_credentials_hint(provider):
+    env_name = {"doubao": "DSH_TTS_DOUBAO_KEY", "minimax": "DSH_TTS_MINIMAX_KEY"}.get(provider, "")
+    return (f"引擎 {provider} 还没配置 API Key（no-credentials）：在 {tts_config_path()} 里写 "
+            f'{{"providers":{{"{provider}":{{"apiKey":"…"}}}}}}，或设环境变量 {env_name}。\n'
+            "  只用免费内置音色可以不改（spec 里 provider 留 edge）。")
+
+
+def synthesize_with_retry(index, sid, text, provider, voice, rate, pitch, path):
     """单句合成：最多 3 次尝试，退避 0.5s / 1s；仍失败就给出可操作的退出信息。"""
     last_error = None
     for attempt in range(len(RETRY_DELAYS) + 1):
         try:
-            asyncio.run(synth(text, voice, rate, pitch, path))
+            synthesize(provider, text, voice, rate, pitch, path)
+            if not os.path.exists(path) or not os.path.getsize(path):
+                raise ProviderError(f"空音频：{text[:20]}")
             return
+        except ProviderAuthError as error:
+            # Key 被上游拒绝：重试只会产生更多 401，直接让人去改配置。
+            sys.exit(f"引擎 {provider} 的上游拒绝了 API Key（unauthorized）：{error}\n"
+                     "  检查 tts.json 里该引擎的 apiKey 是否有效、是否开通了对应服务。")
+        except ProviderError as error:
+            # 凭据错误重试没有意义，直接说清怎么配。
+            if str(error) == "no-credentials":
+                sys.exit(no_credentials_hint(provider))
+            last_error = error
+            if attempt < len(RETRY_DELAYS):
+                delay = RETRY_DELAYS[attempt]
+                print(f"  ! 第 {index} 句（id={sid}）合成失败（{type(error).__name__}: {error}），"
+                      f"{delay}s 后重试（第 {attempt + 2}/{len(RETRY_DELAYS) + 1} 次）",
+                      file=sys.stderr)
+                time.sleep(delay)
         except Exception as error:  # 网络断流 / 返回空音频 / 文件写不出
             last_error = error
             if attempt < len(RETRY_DELAYS):
@@ -282,15 +842,68 @@ def main():
     ap.add_argument("spec", nargs="?", help="spec.json 路径")
     ap.add_argument("--out", default="vo.mp3", help="输出音轨（默认 vo.mp3）")
     ap.add_argument("--force", action="store_true", help="允许覆盖已存在的输出与 sidecar")
+    ap.add_argument("--provider", default=DEFAULT_PROVIDER, choices=list(PROVIDERS),
+                    help=f"合成引擎（默认 {DEFAULT_PROVIDER}）")
     ap.add_argument("--list-voices", action="store_true", help="列出可用音色")
     ap.add_argument("--locale", default="zh-CN", help="音色语言过滤（默认 zh-CN）")
     ap.add_argument("--workdir", default=None, help="临时目录（默认系统临时目录；不存在会自动创建）")
+    # 下面两个是给插件用的窄接口：试听样本与能力探测都走同一条合成链路，
+    # 保证「试听到的声音 == 成片里的声音」。
+    ap.add_argument("--probe", action="store_true", help="只探测引擎是否可用，打印 JSON")
+    ap.add_argument("--synth-one", action="store_true", help="只合成一句（试听用）")
+    ap.add_argument("--voice", default=None, help="--synth-one 的音色 id")
+    ap.add_argument("--text", default=None, help="--synth-one 的文本")
+    ap.add_argument("--rate", default="+0%", help="--synth-one 的语速")
+    ap.add_argument("--pitch", default="+0Hz", help="--synth-one 的音调")
     args = ap.parse_args()
 
+    if args.probe:
+        available, reason = probe_provider(args.provider)
+        print(json.dumps({"available": available, "reason": reason}, ensure_ascii=False))
+        return 0
+
     if args.list_voices:
-        _ensure_deps()
-        for name, gender, tags in asyncio.run(list_voices(args.locale)):
+        # 只有 edge 需要现场查官方清单（也就要确保 edge_tts 可用）；云端引擎是静态表。
+        if args.provider == "edge":
+            _ensure_deps()
+        for name, gender, tags in asyncio.run(list_voices(args.provider, args.locale)):
             print(f"{name:32s} {gender:6s} {tags}")
+        return 0
+
+    if args.synth_one:
+        if not args.text or not args.text.strip():
+            ap.error("--synth-one 需要 --text")
+        voice = args.voice or PROVIDER_DEFAULT_VOICE[args.provider]
+        if args.provider == "edge":
+            _ensure_deps()
+        out = os.path.abspath(args.out)
+        try:
+            os.makedirs(os.path.dirname(out), exist_ok=True)
+        except OSError as error:
+            sys.exit(f"输出目录无法创建：{os.path.dirname(out)}（{error}）")
+        tmp = f"{out}.{os.getpid()}.part"
+        try:
+            synthesize(args.provider, args.text.strip(), voice, args.rate, args.pitch, tmp)
+            if not os.path.exists(tmp) or os.path.getsize(tmp) == 0:
+                raise ProviderError("合成结果为空")
+            os.replace(tmp, out)
+        except ProviderAuthError as error:
+            sys.exit(f"试听合成失败：上游拒绝了 API Key（unauthorized）：{error}")
+        except ProviderError as error:
+            if str(error) == "no-credentials":
+                sys.exit(no_credentials_hint(args.provider))
+            sys.exit(f"试听合成失败：{error}")
+        except Exception as error:
+            # edge_tts 的网络错误不在 ProviderError 体系里：别把整段 traceback 甩给
+            # 调用方（voice.js 只按退出码与一行说明判断成败）。
+            sys.exit(f"试听合成失败：{type(error).__name__}: {error}")
+        finally:
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+        print(json.dumps({"ok": True, "provider": args.provider, "voice": voice,
+                          "bytes": os.path.getsize(out)}, ensure_ascii=False))
         return 0
 
     if not args.spec:
@@ -319,7 +932,8 @@ def main():
         if os.path.exists(out_side):
             sys.exit(f"sidecar 已存在：{args.out}.json；确认覆盖时加 --force")
 
-    _ensure_deps()
+    if spec["provider"] == "edge":
+        _ensure_deps()
 
     try:
         os.makedirs(os.path.dirname(out_path), exist_ok=True)
@@ -343,8 +957,8 @@ def main():
             sid = seg["id"]
             # 临时文件名用序号，id 只进日志/元数据：id 再怪也不会拼进路径。
             path = os.path.join(work, f"{index:03d}.mp3")
-            synthesize_with_retry(index, sid, seg["text"], spec["voice"],
-                                  spec["rate"], spec["pitch"], path)
+            synthesize_with_retry(index, sid, seg["text"], spec["provider"],
+                                  spec["voice"], spec["rate"], spec["pitch"], path)
             try:
                 dur = probe_duration(path)
             except Exception as error:
@@ -442,6 +1056,7 @@ def main():
 
         os.replace(out_tmp, out_path)
         side = {
+            "provider": spec["provider"],
             "voice": spec["voice"],
             "rate": spec["rate"],
             "pitch": spec["pitch"],

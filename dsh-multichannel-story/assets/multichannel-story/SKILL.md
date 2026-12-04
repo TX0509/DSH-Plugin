@@ -1,6 +1,6 @@
 ---
 name: multichannel-story
-description: 把一篇文章、一份素材或一个选题，一次性做成多平台成品：精排网页长文（杂志风或瑞士风，配色在开工前选）+ 小红书图文卡片 + 公众号封面（21:9 主封面与 1:1 分享卡），并可选择追加一条短视频（按平台选 9:16 / 3:4 / 1:1 / 16:9 或自定义尺寸，含可选音色的旁白）。当用户说「把这篇排版成网页」「做成小红书图文」「出公众号封面」「顺便剪个抖音视频」「一条内容分发多平台」「做个内容三件套」，或一次性要网页+卡片+视频时使用。依赖歸藏设计插件、OpenMotion、ego-browser、图库工具和 edge-tts 语音链路，开跑前必须先做环境自检。
+description: 把一篇文章、一份素材或一个选题，一次性做成多平台成品：精排网页长文（杂志风或瑞士风，配色在开工前选）+ 小红书图文卡片 + 公众号封面（21:9 主封面与 1:1 分享卡），并可选择追加一条短视频（按平台选 9:16 / 3:4 / 1:1 / 16:9 或自定义尺寸，含可选音色的旁白）。当用户说「把这篇排版成网页」「做成小红书图文」「出公众号封面」「顺便剪个抖音视频」「一条内容分发多平台」「做个内容三件套」，或一次性要网页+卡片+视频时使用。依赖歸藏设计插件、OpenMotion、ego-browser、图库工具和配音引擎（默认免费的 edge-tts，可选豆包 / MiniMax），开跑前必须先做环境自检。
 license: MIT
 metadata:
   author: DSH session multichannel-story
@@ -53,7 +53,7 @@ node "<base>/scripts/list-recipes.mjs" --json   # id / title / steps / prompt
 | 有品牌色 | `brand-kit`（品牌主题贯穿网页/卡片/视频） |
 | 中英两版 | `bilingual` |
 
-**冲突时用户偏好优先**：不出带尺寸的配对预览、成图上不写比例尺寸、删工具品牌页脚、视频必须有声（默认云健男声，用户选了别的音色照做）。详见 `references/guizang-workflows.md`。
+**冲突时用户偏好优先**：不出带尺寸的配对预览、成图上不写比例尺寸、删工具品牌页脚、视频必须有声（默认 edge + 云健男声，用户选了别的引擎或音色照做）。详见 `references/guizang-workflows.md`。
 
 有品牌色就走 `brand-kit`：`mcs brand` 生成受约束主题（不要手写颜色值），网页用 `mcs page --brand`，卡片用 `mcs brand --apply` 注入，视频用 `mcs brand --tokens` 喂给骨架。
 
@@ -112,7 +112,7 @@ python 脚本（`tts.py`、`scaffold-video.py`）跨平台用：Windows 上写 `
 
 1. **要哪些产物**（多选）：网页长文 / 小红书图文 / 公众号封面（21:9+1:1）/ 短视频（平台/尺寸在第 2 项一起定）。默认给出「网页 + 小红书 + 公众号」。
    默认就走「先去 AI 味再排版」（`humanize-then-typeset`），不用征询；提问时顺带说一句「默认先过一遍文案再排版」，除非用户已经说过不要改文案。其余可选工作流：一篇文章三种出口 / 封面矩阵 / 品牌套件 / 中英双版本 / 演讲回收，用户点名哪条就按哪条的 steps 走。
-2. **视频规格 + 音色**（选了视频才问）：先给平台表让用户选（竖屏 9:16 · 1080×1920，抖音/快手/视频号/小红书/TikTok/Reels/Shorts，**默认** / 竖版 3:4 · 1080×1440，小红书视频/IG 主页 / 方形 1:1 · 1080×1080，微博/朋友圈 / 横屏 16:9 · 1920×1080，B站/YouTube / 自定义 240–4096 偶数像素），再给音色表让用户选（默认云健男声；云扬·新闻、云希·轻快、云夏·少年、晓晓·温暖女声、晓伊·活泼女声、小北·东北话、小妮·陕西话），并问一句是否要配乐（默认只做旁白）。两张完整表见 `references/video.md` 与 `references/voice.md`。用户**自带录音**（已经有旁白音频）就走「用户提供音频」这条路：直接导入工程、把 `voice.src` 写成工程内相对路径，不要再跑 `tts.py` 重配一遍。
+2. **视频规格 + 音色**（选了视频才问）：先给平台表让用户选（竖屏 9:16 · 1080×1920，抖音/快手/视频号/小红书/TikTok/Reels/Shorts，**默认** / 竖版 3:4 · 1080×1440，小红书视频/IG 主页 / 方形 1:1 · 1080×1080，微博/朋友圈 / 横屏 16:9 · 1920×1080，B站/YouTube / 自定义 240–4096 偶数像素），再给音色表让用户选：**先定引擎，再看该引擎的音色**——默认 `edge`（免费、不用 Key：云健·纪实男声默认 / 云扬·新闻 / 云希·轻快 / 云夏·少年 / 晓晓·温暖女声 / 晓伊·活泼女声 / 小北·东北话 / 小妮·陕西话）；用户机器配了 Key 时才提 `doubao`（Vivi / 小何 / 团子，中文最自然）与 `minimax`（青涩青年 / 精英 / 少女 / 御姐 / 成熟女性 / 温和长者，情绪更足）。**没配 Key 的引擎不要推荐**，否则用户选了也出不了声。然后问一句是否要配乐（默认只做旁白）。两张完整表见 `references/video.md` 与 `references/voice.md`（含 `tts.json` 凭据写法）。用户**自带录音**（已经有旁白音频）就走「用户提供音频」这条路：直接导入工程、把 `voice.src` 写成工程内相对路径，不要再跑 `tts.py` 重配一遍。
    **指令里已经写明平台/尺寸/音色就照做，不要重复问**——内容工作台的开始页会把选择写进草稿（`成片尺寸`、`旁白音色` 两句）。
 3. **素材口径**：用户自己有图 / 允许抓公开素材（ego-browser + 图库；选了这项要补跑 `mcs preflight --images`）/ 允许 AI 生成（非必要不生成）。**没得到明确同意不要抓任何社媒原帖**；用户拒绝抓取时，只走「用户提供截图」或「中文译文卡」。
 4. **风格与配色**（不预设，必须让用户选）：两段问，先风格再配色。
@@ -168,7 +168,7 @@ python 脚本（`tts.py`、`scaffold-video.py`）跨平台用：Windows 上写 `
 1. 先调 `openmotion_get_project()` **验证 MCP 连接**（脚本查不到这一项）：能返回 `dataDirectory` 才算连上；连不上就先修连接，别硬写工程。然后 `openmotion_create_project`（natural_language，requirements 写清平台、像素、帧率、时长与配音音色）。
 2. `openmotion_import_assets` 导入图片与（若已有）旁白音频；素材名用中文内容名。
 3. 先写 `scenes.json` 定分镜（id 唯一、首场 `start=0`、末场不超过总时长），**顶层按所选平台写 `width` / `height`**（不写就是 1080×1920），需要时用 `safe: {"top": …, "bottom": …}` 覆盖自动安全区。
-4. 旁白：按 `references/voice.md`（音色用第一步选定的，默认云健男声）用 `py -3 <base>/scripts/tts.py spec.json --out vo.mp3` 生成并混音（`total_duration` 必填、逐句按场次起点延时、句间 ≥0.2s、−16 LUFS / 真峰 −1.5 dB；单句失败会自动重试，最终失败会指出第几句）→ 导入音频 → 在 `scenes.json` 写 `voice.src`（**工程内相对路径**，绝对路径 / `../` 会被拒绝）。
+4. 旁白：按 `references/voice.md`（引擎与音色用第一步选定的，默认 edge + 云健男声；换了引擎就在 spec 里写 `provider`）用 `py -3 <base>/scripts/tts.py spec.json --out vo.mp3` 生成并混音（`total_duration` 必填、逐句按场次起点延时、句间 ≥0.2s、−16 LUFS / 真峰 −1.5 dB；单句失败会自动重试，最终失败会指出第几句）→ 导入音频 → 在 `scenes.json` 写 `voice.src`（**工程内相对路径**，绝对路径 / `../` 会被拒绝）。
 5. 用 `py -3 <base>/scripts/scaffold-video.py --dir <工程目录> --scenes scenes.json`（macOS/Linux 用 `python3`）生成「根合成 + 每场一个子合成」的骨架（Studio 校验要求子合成，单文件嵌套会被判 error），再逐场改造。脚本会先全量校验再写文件（失败不留半个工程），`<audio>` 由它写入、不要手写；骨架已存在时重跑要 `--force`。生成后先核对打印的「画幅 …（…） / 安全区…：top … / bottom …」一行是否等于所选平台（格式见 `references/video.md`）；骨架只换算左右边距与标题默认位置、**不缩字号**，非 9:16 时要显式写 `titleSize` / `bodySize` / `titleTop`。之后它会自动把 OFL 字体（Noto Serif SC / Noto Sans SC）子集内联进每个子合成；**逐场改完文案要重跑 `mcs video-fonts <工程目录>`**，否则子集过期会掉字。不要用 `Songti SC` / `Heiti SC`（Apple 系统字体，不可随工程分发）。
 6. 本地校验：`mcs check <工程目录> --strict-fonts` 必须 0 error（`--strict-fonts` 把 `stale` / 未内联 / 标记块损坏也算失败；不加时只警告）。CLI 按 `HYPERFRAMES_CLI` → `install.json` → `$DSH_HOME/profiles/<profile>/openmotion-onboarding.json` → 已知目录 的顺序发现，成功时会打印来源；CLI 输出无法解析时按失败退出；Studio 的 lint 比 CLI 更严，CLI 通过不等于能过 `complete_generation`。然后 `complete_generation` → `open_preview` → `export_request(audio: "required")` → 等完成。
 7. 导出后用 `mcs verify <mp4> --expect-audio required --expect-dur <秒> --expect-w <宽> --expect-h <高> --expect-cues scenes.json` 复核：**宽高必须与所选平台一致**（不写就按 1080×1920 查，非竖屏会被判失败）、分辨率/帧率（29.97 用浮点容差）、时长、音轨、积分响度与真峰（默认 −16 LUFS ±1、真峰 ≤ −1.0 dBTP）、语句落点（容差 0.4s），并从成品抽帧核对画面。**不给 `--expect-cues` 时它只会说「未校验语句落点」**，不要把那当成已核对。
@@ -200,7 +200,7 @@ python 脚本（`tts.py`、`scaffold-video.py`）跨平台用：Windows 上写 `
 | `references/page.md` | 网页长文完整流程、annotations 生成、图注与许可表 |
 | `references/cards.md` | 卡片/封面流程、seed 模板、无尺寸标注规则 |
 | `references/video.md` | 成片规格与平台表、其他画幅排版、OpenMotion 工程结构、Studio 校验坑、导出与验收 |
-| `references/voice.md` | 8 个音色目录、TTS 混音参数、兜底方案 |
+| `references/voice.md` | 三个配音引擎（edge / 豆包 / MiniMax）、凭据 `tts.json`、音色目录、混音参数、兜底方案 |
 | `references/copy-and-images.md` | 去 AI 味清单、用户文案偏好、素材来源与署名 |
 | `references/guizang-workflows.md` | 插件 6 个工作流的 id/steps/组合规则与冲突处理 |
 | `references/checklist.md` | 交付前检查表 |

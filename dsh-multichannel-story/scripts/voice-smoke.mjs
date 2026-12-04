@@ -73,6 +73,27 @@ check('content-range 头', ranged.headers.get('content-range') === `bytes 100-19
 const bad = await fetch(`${base}/api/voice/sample?voice=zh-CN-Evil`, { headers: origin })
 check('非法音色 400', bad.status === 400, String(bad.status))
 
+// 云端引擎（可选）：设 DSH_TTS_SMOKE_PROVIDER=doubao|minimax 并且凭据已配置时才跑。
+// 这样默认的冒烟仍然只依赖本机 edge-tts，不会因为「没填 Key」把整份冒烟判失败。
+const smokeProvider = process.env.DSH_TTS_SMOKE_PROVIDER ?? ''
+if (smokeProvider !== '') {
+  const info = await (await fetch(`${base}/api/voice/capability?provider=${smokeProvider}`, { headers: origin })).json()
+  check(`${smokeProvider} capability 可用`, info.available === true, JSON.stringify(info))
+  if (info.available === true) {
+    // 不传音色就按引擎给默认值：空 voice 会被 Host 判 400，冒烟会看不出真正原因。
+    const fallback = smokeProvider === 'doubao' ? 'zh_female_vv_uranus_bigtts' : 'male-qn-qingse'
+    const voiceId = process.env.DSH_TTS_SMOKE_VOICE ?? fallback
+    const query = `voice=${encodeURIComponent(voiceId)}&provider=${encodeURIComponent(smokeProvider)}`
+    const res = await fetch(`${base}/api/voice/sample?${query}`, { headers: origin })
+    check(`${smokeProvider} 样本 200`, res.status === 200, `status ${res.status}`)
+    if (res.status === 200) {
+      const size = (await res.arrayBuffer()).byteLength
+      // 2KB 是 host 侧认定「空音频」的下限，与 voice.js 的 MIN_SAMPLE_BYTES 一致。
+      check(`${smokeProvider} 样本非空`, size > 2000, `${size} bytes`)
+    }
+  }
+}
+
 const crossSite = await fetch(`${base}/api/voice/sample?voice=zh-CN-YunjianNeural`, {
   headers: { origin: 'http://evil.example' },
 })

@@ -1,8 +1,8 @@
 /**
- * voice.js 的单元测试：python 候选、依赖探测与 TTL、样本生成、磁盘缓存、并发单飞、错误码。
+ * voice.js 的单元测试：python 候选、引擎探测与 TTL、样本生成、磁盘缓存、并发单飞、错误码。
  *
- * 全程不联网、不建真实 python 进程：`spawnImpl` 由用例注入，生成“成功”时由假实现往临时
- * 目录里写一个够大的 mp3 占位文件。真实 edge-tts 由手工冒烟验证（见 README 的「音色试听」）。
+ * 全程不联网、不建真实 python 进程：`spawnImpl` 由用例注入，`--synth-one` 的假实现往
+ * `--out` 指向的位置写一个够大的 mp3 占位文件。真实试听由 `scripts/voice-smoke.mjs` 冒烟。
  */
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
@@ -12,12 +12,18 @@ import { join } from 'node:path'
 import test from 'node:test'
 
 import {
+  DEFAULT_PROVIDER,
+  PROVIDERS,
+  PROVIDER_VOICES,
   SAMPLE_TEXT,
   VOICE_SAMPLES,
   createVoiceService,
   defaultSampleDir,
+  isKnownVoice,
   pythonCandidates,
   runCommand,
+  sampleFileName,
+  ttsScriptPath,
 } from '../voice.js'
 
 const CLIENT_FILE = new URL('../client.js', import.meta.url)
@@ -43,27 +49,45 @@ function fakeChild({ code = 0, stdout = '', stderr = '', missing = false } = {})
   return child
 }
 
-/** 从参数里认出这次要写哪个 .part 文件（生成调用）并写满它。 */
-function writePartFile(args, bytes = 4096) {
-  const target = args.find((arg) => typeof arg === 'string' && arg.endsWith('.part'))
-  if (target !== undefined) writeFileSync(target, Buffer.alloc(bytes, 1))
+/** 从 `--out` 参数里认出这次要写的文件并写满它（`--synth-one` 的假实现）。 */
+function writeOutFile(args, bytes = 4096) {
+  const index = args.indexOf('--out')
+  const target = index >= 0 ? args[index + 1] : undefined
+  if (typeof target === 'string' && target !== '') writeFileSync(target, Buffer.alloc(bytes, 1))
 }
 
+const isProbeCall = (args) => Array.isArray(args) && args.includes('--probe')
+const isGenerateCall = (args) => Array.isArray(args) && args.includes('--synth-one')
+
 /**
- * 造一个 spawnImpl：
- * - `probe` 决定 `python -c "import edge_tts"` 的结果：'ok' | 'no-module' | 'missing'
- * - `generate` 决定生成调用：'ok' | 'empty' | 'fail' | 'hang'
+ * 造一个 spawnImpl，按 tts.py 的两个窄接口回话：
+ * - `--probe --provider X`：stdout 一行 JSON（available/reason）
+ * - `--synth-one … --out F`：把 F 写满
+ *
+ * probe: 'ok' | 'no-module' | 'missing' | 'no-credentials' | 'failed'
+ * generate: 'ok' | 'empty' | 'fail' | 'hang' | 'no-credentials'
  */
 function makeSpawn(t, { probe = 'ok', generate = 'ok', calls = [] } = {}) {
   return (command, args, options) => {
     calls.push({ command, args, options })
-    const isProbe = args.includes('import edge_tts')
-    if (isProbe) {
+    if (isProbeCall(args)) {
       if (probe === 'missing') return fakeChild({ missing: true })
-      if (probe === 'no-module') return fakeChild({ code: 1, stderr: 'ModuleNotFoundError: No module named \'edge_tts\'' })
-      return fakeChild({ code: 0 })
+      if (probe === 'failed') return fakeChild({ code: 1, stderr: 'traceback' })
+      if (probe === 'no-module') {
+        return fakeChild({ code: 0, stdout: '{"available": false, "reason": "no-edge-tts"}\n' })
+      }
+      if (probe === 'no-credentials') {
+        return fakeChild({ code: 0, stdout: '{"available": false, "reason": "no-credentials"}\n' })
+      }
+      return fakeChild({ code: 0, stdout: '{"available": true, "reason": null}\n' })
     }
     if (generate === 'fail') return fakeChild({ code: 1, stderr: 'boom' })
+    if (generate === 'no-credentials') {
+      return fakeChild({ code: 1, stderr: '引擎 doubao 还没配置 API Key：…\n' })
+    }
+    if (generate === 'unauthorized') {
+      return fakeChild({ code: 1, stderr: '试听合成失败：上游拒绝了 API Key（unauthorized）：HTTP 401\n' })
+    }
     if (generate === 'hang') {
       // 永不 close 的进程：只能靠超时 kill 收场。
       const child = new EventEmitter()
@@ -77,10 +101,10 @@ function makeSpawn(t, { probe = 'ok', generate = 'ok', calls = [] } = {}) {
     }
     if (generate === 'empty') {
       // 上游偶发返回空音频：命令成功退出，但文件小到不能当缓存。
-      writePartFile(args, 10)
+      writeOutFile(args, 10)
       return fakeChild({ code: 0 })
     }
-    setImmediate(() => writePartFile(args, 4096))
+    setImmediate(() => writeOutFile(args, 4096))
     return fakeChild({ code: 0 })
   }
 }
@@ -93,10 +117,36 @@ const tempDir = (t) => {
 
 test('音色白名单与 client.js 的 VOICES 完全一致（漂移就会有人按听不到的 id 试听）', () => {
   const source = readFileSync(CLIENT_FILE, 'utf8')
-  const ids = [...source.matchAll(/id: '(zh-CN-[A-Za-z-]+Neural)'/gu)].map((match) => match[1])
-  assert.deepEqual([...new Set(ids)].sort(), VOICE_SAMPLES.map((item) => item.id).sort())
+  const entries = [...source.matchAll(/id: '([^']+)',\s*\n\s*provider: '([a-z]+)'/gu)]
+    .map((match) => ({ id: match[1], provider: match[2] }))
+  assert.ok(entries.length >= VOICE_SAMPLES.length, 'client 的音色目录解析失败')
+
+  const edgeIds = entries.filter((item) => item.provider === 'edge').map((item) => item.id).sort()
+  assert.deepEqual(edgeIds, VOICE_SAMPLES.map((item) => item.id).sort(), 'edge 音色两边要同一套')
+
+  for (const provider of PROVIDERS.filter((item) => item !== 'edge')) {
+    const ids = entries.filter((item) => item.provider === provider).map((item) => item.id).sort()
+    assert.deepEqual(ids, [...PROVIDER_VOICES[provider]].sort(), `${provider} 音色两边要同一套`)
+  }
   // 试听台词要短：太长会让每次试听都等好几秒。
   assert.ok(SAMPLE_TEXT.length <= 40, `试听台词 ${SAMPLE_TEXT.length} 字，太长了`)
+})
+
+test('引擎与文件命名：edge 沿用老文件名，云端按引擎分家，未知音色一律不认', () => {
+  assert.deepEqual(PROVIDERS, ['edge', 'doubao', 'minimax'])
+  assert.equal(DEFAULT_PROVIDER, 'edge')
+  const edgeId = VOICE_SAMPLES[0].id
+  assert.equal(sampleFileName('edge', edgeId), `${edgeId}.mp3`, 'edge 不能换文件名，否则已有缓存白跑一遍')
+  assert.equal(sampleFileName('doubao', PROVIDER_VOICES.doubao[0]), `doubao--${PROVIDER_VOICES.doubao[0]}.mp3`)
+  // 带空格 / 括号的 id（MiniMax 有这种）要落成安全文件名。
+  assert.equal(sampleFileName('minimax', 'Chinese (Mandarin)_Gentle_Senior'),
+    'minimax--Chinese_Mandarin__Gentle_Senior.mp3')
+  assert.equal(isKnownVoice('edge', edgeId), true)
+  assert.equal(isKnownVoice('doubao', edgeId), false, '跨引擎的 id 不能当成有效音色')
+  assert.equal(isKnownVoice('doubao', PROVIDER_VOICES.doubao[0]), true)
+  // tts.py 路径默认落在包内，且可以被环境变量覆盖（测试用）。
+  assert.ok(ttsScriptPath({}).endsWith(join('assets', 'multichannel-story', 'scripts', 'tts.py')))
+  assert.equal(ttsScriptPath({ DSH_MCS_TTS_SCRIPT: '/tmp/x.py' }), '/tmp/x.py')
 })
 
 test('python 候选：DSH_PYTHON 优先，其次按平台给常规名字', () => {
@@ -156,6 +206,66 @@ test('capability：没 python / 有 python 没 edge-tts / 能用，三种结论�
   assert.deepEqual(await ok.capability(), { available: true })
 })
 
+test('capability：前一个 python 没装 edge-tts 时继续试下一个候选，不提前下结论', async (t) => {
+  const dir = tempDir(t)
+  const calls = []
+  // 第一个候选：python 在、但没装 edge_tts；第二个候选：可用。
+  const spawnImpl = (command, args) => {
+    calls.push({ command, args })
+    if (isProbeCall(args)) {
+      if (command === 'sys-python') {
+        return fakeChild({ code: 0, stdout: '{"available": false, "reason": "no-edge-tts"}\n' })
+      }
+      if (command === 'homebrew-python') {
+        return fakeChild({ code: 0, stdout: '{"available": true, "reason": null}\n' })
+      }
+      return fakeChild({ missing: true })
+    }
+    setImmediate(() => writeOutFile(args))
+    return fakeChild({ code: 0 })
+  }
+  const service = createVoiceService({
+    spawnImpl,
+    cacheDir: dir,
+    candidates: [['sys-python', []], ['homebrew-python', []]],
+  })
+  assert.deepEqual(await service.capability('edge'), { available: true }, '第二个候选装了就应当可用')
+  assert.deepEqual(calls.map((call) => call.command), ['sys-python', 'homebrew-python'], '要按顺序试到可用的那个')
+
+  // 生成也要用那个可用的解释器，而不是第一个。
+  const sample = await service.sample(VOICE_SAMPLES[0].id)
+  assert.ok(existsSync(sample.file))
+  const generation = calls.filter((call) => isGenerateCall(call.args)).pop()
+  assert.equal(generation.command, 'homebrew-python', '生成必须用装了依赖的解释器')
+})
+
+test('capability：候选全都卡住时按预算收手，不会让客户端超时后一无所知', async (t) => {
+  const dir = tempDir(t)
+  const calls = []
+  // 每个候选都「起了但永不 close」：只能靠单次 timeout 收场。
+  const spawnImpl = (command, args) => {
+    calls.push({ command, args })
+    const child = new EventEmitter()
+    child.stdout = new EventEmitter()
+    child.stderr = new EventEmitter()
+    child.kill = () => {}
+    return child
+  }
+  const service = createVoiceService({
+    spawnImpl,
+    cacheDir: dir,
+    candidates: [['py1', []], ['py2', []], ['py3', []], ['py4', []], ['py5', []]],
+    probeBudgetMs: 90,
+    probePerCandidateMs: 30,
+  })
+  const started = Date.now()
+  const value = await service.capability('edge')
+  const elapsed = Date.now() - started
+  assert.deepEqual(value, { available: false, reason: 'probe-timeout' })
+  assert.ok(elapsed < 1000, `探测应在预算附近收手（用了 ${elapsed}ms）`)
+  assert.ok(calls.length <= 5, '预算内最多把候选试一遍')
+})
+
 test('capability：负例缓存 30 秒、装好依赖后不用重启进程', async (t) => {
   const dir = tempDir(t)
   let clock = 1_000_000
@@ -163,12 +273,14 @@ test('capability：负例缓存 30 秒、装好依赖后不用重启进程', asy
   const calls = []
   const spawnImpl = (command, args, options) => {
     calls.push({ command, args, options })
-    if (args.includes('import edge_tts')) {
-      if (mode === 'ok') return fakeChild({ code: 0 })
-      if (mode === 'no-module') return fakeChild({ code: 1, stderr: 'no module' })
+    if (isProbeCall(args)) {
+      if (mode === 'ok') return fakeChild({ code: 0, stdout: '{"available": true, "reason": null}\n' })
+      if (mode === 'no-module') {
+        return fakeChild({ code: 0, stdout: '{"available": false, "reason": "no-edge-tts"}\n' })
+      }
       return fakeChild({ missing: true })
     }
-    setImmediate(() => writePartFile(args))
+    setImmediate(() => writeOutFile(args))
     return fakeChild({ code: 0 })
   }
   const service = createVoiceService({ spawnImpl, cacheDir: dir, now: () => clock })
@@ -195,11 +307,13 @@ test('sample：成功生成、落盘为正式文件名、再次调用不再起�
   assert.ok(statSync(first.file).size > 2_000)
   assert.ok(!existsSync(`${first.file}.part`), '不留临时文件')
 
-  const generationCalls = calls.filter((call) => !call.args.includes('import edge_tts')).length
+  const generationCalls = calls.filter((call) => isGenerateCall(call.args)).length
   assert.equal(generationCalls, 1, '只生成一次')
+  // 探测通过的那个解释器要复用：不能再为生成多起一次 --probe。
+  assert.equal(calls.filter((call) => isProbeCall(call.args)).length, 1, '生成前只探测一次')
   const second = await service.sample(id)
   assert.deepEqual(second, first)
-  assert.equal(calls.filter((call) => !call.args.includes('import edge_tts')).length, 1, '缓存命中不再起进程')
+  assert.equal(calls.filter((call) => isGenerateCall(call.args)).length, 1, '缓存命中不再起进程')
 })
 
 test('sample：缓存文件被删掉之后会重新生成（不会一直回 404 到重启）', async (t) => {
@@ -214,7 +328,7 @@ test('sample：缓存文件被删掉之后会重新生成（不会一直回 404 
   rmSync(first.file)
   const again = await service.sample(id)
   assert.ok(existsSync(again.file), '删掉缓存后要重新生成')
-  assert.equal(calls.filter((call) => !call.args.includes('import edge_tts')).length, 2, '第二次真的又跑了一次生成')
+  assert.equal(calls.filter((call) => isGenerateCall(call.args)).length, 2, '第二次真的又跑了一次生成')
 })
 
 test('cachedSample：只读缓存不触发生成，非法 id 给 bad-voice', async (t) => {
@@ -245,7 +359,7 @@ test('dispose：插件停用时把还在跑的 python 杀掉，不留后台进�
   const dir = tempDir(t)
   const killed = []
   const spawnImpl = (command, args) => {
-    if (args.includes('import edge_tts')) return fakeChild({ code: 0 })
+    if (isProbeCall(args)) return fakeChild({ code: 0, stdout: '{"available": true, "reason": null}\n' })
     const child = new EventEmitter()
     child.stdout = new EventEmitter()
     child.stderr = new EventEmitter()
@@ -310,7 +424,7 @@ test('sample：同一音色并发只生成一次（单飞）', async (t) => {
   const [a, b, c] = await Promise.all([service.sample(id), service.sample(id), service.sample(id)])
   assert.deepEqual(a, b)
   assert.deepEqual(b, c)
-  const generationCalls = calls.filter((call) => !call.args.includes('import edge_tts')).length
+  const generationCalls = calls.filter((call) => isGenerateCall(call.args)).length
   assert.equal(generationCalls, 1, '并发三次只跑一次 python')
 })
 
@@ -320,6 +434,48 @@ test('sample：没有可用 python 时抛出可解释的依赖错误（不是笼
   await assert.rejects(service.sample(VOICE_SAMPLES[0].id), (error) => error.code === 'no-python')
   const noModule = createVoiceService({ spawnImpl: makeSpawn(t, { probe: 'no-module' }), cacheDir: dir })
   await assert.rejects(noModule.sample(VOICE_SAMPLES[0].id), (error) => error.code === 'no-edge-tts')
+})
+
+test('云端引擎：没配 Key 时 capability 与 sample 都给出 no-credentials（不起生成进程）', async (t) => {
+  const dir = tempDir(t)
+  const calls = []
+  const service = createVoiceService({ spawnImpl: makeSpawn(t, { probe: 'no-credentials', calls }), cacheDir: dir })
+  assert.deepEqual(await service.capability('doubao'), { available: false, reason: 'no-credentials' })
+  await assert.rejects(
+    service.sample(PROVIDER_VOICES.doubao[0], 'doubao'),
+    (error) => error.code === 'no-credentials',
+  )
+  assert.equal(calls.filter((call) => isGenerateCall(call.args)).length, 0, '没凭据不该起生成进程')
+
+  // Key 被上游拒绝与「没配 Key」是两回事：界面要能分别说。
+  const rejected = createVoiceService({ spawnImpl: makeSpawn(t, { generate: 'unauthorized' }), cacheDir: dir })
+  await assert.rejects(
+    rejected.sample(VOICE_SAMPLES[0].id),
+    (error) => error.code === 'unauthorized',
+  )
+
+  assert.deepEqual(await service.capability('nope'), { available: false, reason: 'bad-provider' })
+  await assert.rejects(service.sample('anything', 'nope'), (error) => error.code === 'bad-provider')
+})
+
+test('云端引擎：样本按 provider 前缀落盘，同一 id 在两个引擎上不共用缓存', async (t) => {
+  const dir = tempDir(t)
+  const calls = []
+  const service = createVoiceService({ spawnImpl: makeSpawn(t, { calls }), cacheDir: dir })
+  const doubao = await service.sample(PROVIDER_VOICES.doubao[0], 'doubao')
+  assert.equal(doubao.file, join(dir, `doubao--${PROVIDER_VOICES.doubao[0]}.mp3`))
+
+  // 起 python 时要把引擎与音色都传下去，tts.py 才知道走哪家 API。
+  const generation = calls.find((call) => isGenerateCall(call.args))
+  assert.equal(generation.args[generation.args.indexOf('--provider') + 1], 'doubao')
+  assert.equal(generation.args[generation.args.indexOf('--voice') + 1], PROVIDER_VOICES.doubao[0])
+
+  // 跨引擎不能互相命中缓存：同一段文本换引擎就是另一个声音。
+  assert.throws(
+    () => service.cachedSample(PROVIDER_VOICES.doubao[0], 'minimax'),
+    (error) => error.code === 'bad-voice',
+    'minimax 不认豆包的音色 id',
+  )
 })
 
 test('defaultSampleDir 跟随 DSH_HOME，与配置文件同一个插件目录', () => {

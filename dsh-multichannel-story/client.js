@@ -184,6 +184,7 @@ window.__ModuleLoader__.load({
       videoTitle: { zh: '成片规格与音色', en: 'Frame spec and voice' },
       sizeLabel: { zh: '成片尺寸', en: 'Frame size' },
       voiceLabel: { zh: '旁白音色', en: 'Voice-over' },
+      engineLabel: { zh: '配音引擎', en: 'TTS engine' },
       // ---- 音色试听：用成片同一个声音，先听再选 ----
       voicePreview: { zh: '试听', en: 'Preview' },
       voicePreviewBusy: { zh: '正在生成试听…', en: 'Generating preview…' },
@@ -192,6 +193,14 @@ window.__ModuleLoader__.load({
       voicePreviewHint: {
         zh: '试听用的是成片同一个声音与语速；每个音色只生成一次。',
         en: 'The preview uses the same voice and pace as the final cut; each voice is generated once.',
+      },
+      voicePreviewUnauthorized: {
+        zh: '这家引擎拒绝了当前 API Key（401/403）：检查 tts.json 里的 apiKey 是否有效、是否开通了这个服务。',
+        en: 'The engine rejected this API key (401/403): check the apiKey in tts.json and whether the service is enabled.',
+      },
+      voicePreviewNoKey: {
+        zh: '这家引擎还没配 API Key：在 DSH_HOME 下的 multichannel-story/tts.json（默认 ~/.dsh/…）里填 providers 下对应引擎的 apiKey（见 README「配音引擎」）。',
+        en: 'This engine has no API key yet: add apiKey under providers in <DSH_HOME>/multichannel-story/tts.json (default ~/.dsh/…); see README, TTS engines.',
       },
       voicePreviewNoPython: {
         zh: '这台机器还不能试听：需要本机有 python3（见 README 的「音色试听」）。',
@@ -833,62 +842,160 @@ window.__ModuleLoader__.load({
     const CUSTOM_MAX = 4096
 
     /**
-     * 音色目录：与技能里 `references/voice.md` 的 edge-tts 表同一套 id。
-     * 这里只放「选得动」的 8 个（男声 / 女声 / 方言各有用处），真正的 TTS 参数仍在 tts.py 的 spec 里。
+     * 合成引擎：`provider` 会写进草稿指令，技能据此在 tts 的 spec 里写 `provider` 字段。
+     * edge 不需要任何配置，另外两家要在 `<DSH_HOME>/multichannel-story/tts.json` 里填 Key
+     * （见 README「配音引擎」）；没配的引擎不会出现在工作台上（当前选中的那个失效时例外，
+     * 否则人会被卡在一个用不了的引擎上）。
+     */
+    const ENGINES = [
+      {
+        id: 'edge',
+        name: { zh: '免费内置', en: 'Built-in' },
+        note: { zh: 'edge-tts：不用 Key、不限额，默认用它。', en: 'edge-tts: no key, no quota; the default.' },
+      },
+      {
+        id: 'doubao',
+        name: { zh: '豆包', en: 'Doubao' },
+        note: { zh: '火山引擎豆包语音合成：中文最自然、音色最多，需要 API Key。', en: 'Volcengine Doubao: the most natural Mandarin and the widest voice set; needs an API key.' },
+      },
+      {
+        id: 'minimax',
+        name: { zh: 'MiniMax', en: 'MiniMax' },
+        note: { zh: 'MiniMax speech：情绪与气声更足，适合解说、情感类口播。', en: 'MiniMax speech: stronger emotion and breath, good for explainer and emotional narration.' },
+      },
+    ]
+    const DEFAULT_ENGINE = 'edge'
+    const engineEntry = (id) => ENGINES.find((item) => item.id === id) ?? ENGINES[0]
+    const voicesOf = (engine) => VOICES.filter((voice) => voice.provider === engine)
+
+    /**
+     * 音色目录：与技能里 `references/voice.md` 的表同一套 id（测试会比对）。
+     * edge 8 个 + 豆包 / MiniMax 各一组；真正的合成参数在 tts.py 的 spec 里。
      */
     const VOICES = [
       {
         id: 'zh-CN-YunjianNeural',
+        provider: 'edge',
         name: { zh: '云健', en: 'Yunjian' },
         tag: { zh: '纪实男声', en: 'documentary male' },
         fit: { zh: '纪实、解说、商业复盘；起伏最自然，默认选它。', en: 'Documentary, explainer and business recaps; the most natural cadence, and the default.' },
       },
       {
         id: 'zh-CN-YunyangNeural',
+        provider: 'edge',
         name: { zh: '云扬', en: 'Yunyang' },
         tag: { zh: '新闻男声', en: 'news male' },
         fit: { zh: '新闻、严肃财经；稳而正式，略像主播。', en: 'News and serious finance; steady and formal, close to an anchor.' },
       },
       {
         id: 'zh-CN-YunxiNeural',
+        provider: 'edge',
         name: { zh: '云希', en: 'Yunxi' },
         tag: { zh: '轻快男声', en: 'lively male' },
         fit: { zh: '年轻、轻快的内容；偶尔返回空音频，失败就换云健重试。', en: 'Younger, lighter pieces; occasionally returns empty audio, so retry with Yunjian if it fails.' },
       },
       {
         id: 'zh-CN-YunxiaNeural',
+        provider: 'edge',
         name: { zh: '云夏', en: 'Yunxia' },
         tag: { zh: '少年音', en: 'boy voice' },
         fit: { zh: '轻松科普；偏幼，正式内容慎用。', en: 'Light explainers; quite childlike, so avoid it for formal pieces.' },
       },
       {
         id: 'zh-CN-XiaoxiaoNeural',
+        provider: 'edge',
         name: { zh: '晓晓', en: 'Xiaoxiao' },
         tag: { zh: '温暖女声', en: 'warm female' },
         fit: { zh: '生活、情感、陪伴感内容。', en: 'Lifestyle, feelings and companion-style content.' },
       },
       {
         id: 'zh-CN-XiaoyiNeural',
+        provider: 'edge',
         name: { zh: '晓伊', en: 'Xiaoyi' },
         tag: { zh: '活泼女声', en: 'lively female' },
         fit: { zh: '种草、vlog 这类轻快内容。', en: 'Product picks, vlogs and other light pieces.' },
       },
       {
         id: 'zh-CN-liaoning-XiaobeiNeural',
+        provider: 'edge',
         name: { zh: '小北', en: 'Xiaobei' },
         tag: { zh: '东北话', en: 'Northeastern dialect' },
         fit: { zh: '方言、接地气的内容；不是所有题材都合适。', en: 'Dialect and down-to-earth pieces; not right for every topic.' },
       },
       {
         id: 'zh-CN-shaanxi-XiaoniNeural',
+        provider: 'edge',
         name: { zh: '小妮', en: 'Xiaoni' },
         tag: { zh: '陕西话', en: 'Shaanxi dialect' },
         fit: { zh: '方言、地方内容。', en: 'Dialect and local content.' },
       },
+      {
+        id: 'zh_female_vv_uranus_bigtts',
+        provider: 'doubao',
+        name: { zh: 'Vivi', en: 'Vivi' },
+        tag: { zh: '通用女声', en: 'general female' },
+        fit: { zh: '豆包 2.0 主打音色：中文口播最稳，能自动识别 30+ 语种与中文方言。', en: 'Doubao 2.0 flagship: steady Mandarin delivery, auto-detects 30+ languages and Chinese dialects.' },
+      },
+      {
+        id: 'zh_female_xiaohe_uranus_bigtts',
+        provider: 'doubao',
+        name: { zh: '小何', en: 'Xiaohe' },
+        tag: { zh: '亲和女声', en: 'friendly female' },
+        fit: { zh: '亲和、生活化的叙述；讲故事比 Vivi 更松弛。', en: 'Warm, everyday narration; looser than Vivi for storytelling.' },
+      },
+      {
+        id: 'zh_female_tuanzi_uranus_bigtts',
+        provider: 'doubao',
+        name: { zh: '团子', en: 'Tuanzi' },
+        tag: { zh: '轻快女声', en: 'lively female' },
+        fit: { zh: '轻松、种草、vlog 类内容；正式题材偏甜。', en: 'Light product picks and vlogs; too sweet for formal pieces.' },
+      },
+      {
+        id: 'male-qn-qingse',
+        provider: 'minimax',
+        name: { zh: '青涩青年', en: 'Youth' },
+        tag: { zh: '少年男声', en: 'young male' },
+        fit: { zh: '年轻向、成长类叙述。', en: 'Younger audiences and coming-of-age stories.' },
+      },
+      {
+        id: 'male-qn-jingying',
+        provider: 'minimax',
+        name: { zh: '精英', en: 'Elite' },
+        tag: { zh: '成年男声', en: 'adult male' },
+        fit: { zh: '商业复盘、财经、职场；比云健更“人声”。', en: 'Business recaps, finance and workplace; more human than Yunjian.' },
+      },
+      {
+        id: 'female-shaonv',
+        provider: 'minimax',
+        name: { zh: '少女', en: 'Girl' },
+        tag: { zh: '少女音', en: 'young female' },
+        fit: { zh: '轻快、日常、vlog。', en: 'Light, everyday vlogs.' },
+      },
+      {
+        id: 'female-yujie',
+        provider: 'minimax',
+        name: { zh: '御姐', en: 'Sister' },
+        tag: { zh: '成熟女声', en: 'mature female' },
+        fit: { zh: '情感、观点输出，气场足。', en: 'Feelings and opinion pieces with presence.' },
+      },
+      {
+        id: 'female-chengshu',
+        provider: 'minimax',
+        name: { zh: '成熟女性', en: 'Mature' },
+        tag: { zh: '稳女声', en: 'steady female' },
+        fit: { zh: '生活、陪伴、知识类，稳而不冷。', en: 'Lifestyle, companion and knowledge content; steady without being cold.' },
+      },
+      {
+        id: 'Chinese (Mandarin)_Gentle_Senior',
+        provider: 'minimax',
+        name: { zh: '温和长者', en: 'Gentle senior' },
+        tag: { zh: '长女声', en: 'senior female' },
+        fit: { zh: '回忆、纪实、人文题材。', en: 'Memoir, documentary and humanities pieces.' },
+      },
     ]
 
     const VIDEO_KEY = 'dsh-multichannel-story:video'
-    const DEFAULT_VIDEO = { size: 'vertical', voice: VOICES[0].id, customWidth: 1080, customHeight: 1920 }
+    const DEFAULT_VIDEO = { size: 'vertical', engine: DEFAULT_ENGINE, voice: VOICES[0].id, customWidth: 1080, customHeight: 1920 }
 
     /** 常见画幅（宽:高）：自定义尺寸只有对得上其中一个时才显示比例。 */
     const COMMON_RATIOS = [[9, 16], [3, 4], [4, 5], [1, 1], [4, 3], [16, 9]]
@@ -931,14 +1038,22 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * 视频选择永远收敛成一组合法值（档位 + 音色 + 自定义宽高）：
+     * 视频选择永远收敛成一组合法值（档位 + 引擎 + 音色 + 自定义宽高）：
      * localStorage 里的旧值、手改过的坏值都退到默认，面板照常起来。
+     *
+     * 引擎与音色是联动的：旧数据里只有 voice、或者换了引擎但 voice 还是上一家的 id 时，
+     * 按「引擎 → 该引擎第一个音色」收敛，而不是把一个 edge 的 id 送进豆包的请求里。
      */
     function normalizeVideo(input) {
       const preset = VIDEO_SIZES.find((item) => item.id === input?.size) ?? VIDEO_SIZES[0]
-      const voice = VOICES.find((item) => item.id === input?.voice) ?? VOICES[0]
+      const declared = ENGINES.some((item) => item.id === input?.engine) ? input.engine : null
+      const byVoice = VOICES.find((item) => item.id === input?.voice)
+      const engine = declared ?? byVoice?.provider ?? DEFAULT_ENGINE
+      const list = voicesOf(engine)
+      const voice = list.find((item) => item.id === input?.voice) ?? list[0] ?? VOICES[0]
       return {
         size: preset.id,
+        engine: voice.provider,
         voice: voice.id,
         customWidth: normalizeCustomSize(input?.customWidth, DEFAULT_VIDEO.customWidth),
         customHeight: normalizeCustomSize(input?.customHeight, DEFAULT_VIDEO.customHeight),
@@ -1116,9 +1231,12 @@ window.__ModuleLoader__.load({
           zh: `成片规格已定：${spec}，目标平台是${text(frame.preset.platforms)}；安全区：${text(frame.preset.safe)}。${scaffold}，${verify}。`,
           en: `Frame spec is set: ${spec} for ${text(frame.preset.platforms)}; safe area: ${text(frame.preset.safe)}. Write "width": ${frame.width}, "height": ${frame.height} at the top of scenes.json for scaffold-video.py, and verify the export with --expect-w ${frame.width} --expect-h ${frame.height}.`,
         })
+      const engine = engineEntry(normalized.engine)
+      // 引擎也写进指令：tts.py 的 spec 里 provider 决定走哪家 API，只写 voice 会在豆包上
+      // 收到一个 edge 的 id（或者反过来），所以要一起给。
       const spoken = text({
-        zh: `旁白音色已定：${text(voice.name)}·${text(voice.tag)}（${voice.id}）；tts 的 spec 里 voice 写这个 id，不要再问音色。`,
-        en: `Voice-over is set: ${text(voice.name)} / ${text(voice.tag)} (${voice.id}); put this id in the tts spec's voice field and do not ask about the voice again.`,
+        zh: `旁白音色已定：引擎 ${engine.id}（${text(engine.name)}），音色 ${text(voice.name)}·${text(voice.tag)}（${voice.id}）；tts 的 spec 里 provider 写 "${engine.id}"、voice 写这个 id，不要再问音色。`,
+        en: `Voice-over is set: engine ${engine.id} (${text(engine.name)}), voice ${text(voice.name)} / ${text(voice.tag)} (${voice.id}); put provider "${engine.id}" and this voice id in the tts spec, and do not ask about the voice again.`,
       })
       return [size, spoken]
     }
@@ -1427,7 +1545,11 @@ window.__ModuleLoader__.load({
           signal: hotTimeout(),
         }),
         // 能力探测也要超时：Host 侧最多要试 5–7 个 python 候选，卡住时不该让按钮一直悬着。
-        voiceCapability: () => request(apiUrl('api/voice/capability'), { signal: hotTimeout() }),
+        // 不带参数 = 当前引擎；传 {all:true} = 一次拿全部引擎的能力表（工作台开局用）。
+        voiceCapability: (options) => request(
+          apiUrl(options?.all === true ? 'api/voice/capability?all=1' : 'api/voice/capability'),
+          { signal: hotTimeout() },
+        ),
         setRoot: (path) => request(apiUrl('api/root'), {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
@@ -1447,7 +1569,9 @@ window.__ModuleLoader__.load({
         fileUrl: (id, rel) => apiUrl(`works/${encodeURIComponent(id)}/${String(rel).split('/').map(encodeURIComponent).join('/')}`),
         // 音色试听：样本地址直接交给 <audio>（浏览器自己做流式播放与 seek）；
         // 能不能试听由上面的能力探测决定。
-        voiceSampleUrl: (voice) => apiUrl(`api/voice/sample?voice=${encodeURIComponent(voice)}`),
+        voiceSampleUrl: (voice, provider) => apiUrl(
+          `api/voice/sample?voice=${encodeURIComponent(voice)}${provider ? `&provider=${encodeURIComponent(provider)}` : ''}`,
+        ),
       }
     }
 
@@ -3096,22 +3220,25 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
      * 两组都用 ChipGroup，和「页面风格」同一套键盘语义（radiogroup + 方向键 + roving tabIndex），
      * 不另造一种选择交互。只在含视频的档位渲染，所以不带视频的人不会被多问两句。
      */
-    function VideoPicker({ video = DEFAULT_VIDEO, onSize, onVoice, onCustomSize, text, baseId, api }) {
+    function VideoPicker({ video = DEFAULT_VIDEO, onSize, onVoice, onEngine, onCustomSize, text, baseId, api }) {
       const normalized = normalizeVideo(video)
       const frame = videoFrame(normalized)
-      const voice = VOICES.find((item) => item.id === normalized.voice) ?? VOICES[0]
-      // 试听：先问 Host 本机能不能生成（python + edge-tts），能才给可点的按钮。
-      // null = 还在探测；{available:false,reason} = 明确说缺什么，而不是画一个点了没反应的按钮。
-      // 不可用时的按钮文案是「重新检测」而不是死按钮：用户按 README 装完 edge-tts 后点一下就生效，
-      // 不用刷新页面（Host 侧负例结果只缓存 30 秒，连点也只会偶尔真探测一次）。
-      const [capability, setCapability] = useState(null)
-      const [preview, setPreview] = useState({ status: 'idle', voice: null })
+      const engine = engineEntry(normalized.engine)
+      const engineVoices = voicesOf(normalized.engine)
+      const voice = engineVoices.find((item) => item.id === normalized.voice)
+        ?? engineVoices[0]
+        ?? VOICES[0]
+      // 能力表：null = 还在探测；拿不到就是 {}，界面按「这个引擎不可用」说话。
+      // 一次问全部引擎（?all=1），工作台开局就知道「引擎」那一排该渲染几项。
+      const [capabilities, setCapabilities] = useState(null)
+      const [preview, setPreview] = useState({ status: 'idle', key: null })
       const audioRef = useRef(null)
       const aliveRef = useRef(true)
       const probeRef = useRef(null)
-      const settle = (status, voiceId) => {
+      const previewKey = `${normalized.engine}:${normalized.voice}`
+      const settle = (status, key) => {
         if (!aliveRef.current) return
-        setPreview({ status, voice: voiceId })
+        setPreview({ status, key })
       }
       const stopAudio = () => {
         const audio = audioRef.current
@@ -3132,20 +3259,34 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
       const probeCapability = () => {
         const probe = api?.voiceCapability
         if (typeof probe !== 'function') {
-          const value = { available: false, reason: 'no-api' }
-          if (aliveRef.current) setCapability(value)
+          // 宿主没有这个接口（老版本 / 侧栏降级）：每个引擎都标成不可用 + no-api，
+          // 界面据此说「没检测到」，而不是无限停在探测中。
+          const value = {}
+          for (const item of ENGINES) value[item.id] = { available: false, reason: 'no-api' }
+          if (aliveRef.current) setCapabilities(value)
           return Promise.resolve(value)
         }
         if (probeRef.current !== null) return probeRef.current
         const request = Promise.resolve()
-          .then(() => probe())
-          .then((info) => (info !== null && typeof info === 'object'
-            ? { available: info.available === true, reason: info.reason }
-            : { available: false, reason: 'unknown' }))
-          .catch(() => ({ available: false, reason: 'unknown' }))
+          .then(() => probe({ all: true }))
+          .then((info) => {
+            if (info !== null && typeof info === 'object' && info.providers !== undefined && info.providers !== null) {
+              const value = {}
+              for (const item of ENGINES) {
+                const entry = info.providers[item.id]
+                value[item.id] = entry !== null && typeof entry === 'object'
+                  ? { available: entry.available === true, reason: entry.reason }
+                  : { available: false, reason: 'unknown' }
+              }
+              return value
+            }
+            // 老 Host 只回当前引擎一项：按 edge 解释，其余引擎视为未知（不并列出来）。
+            return { edge: { available: info?.available === true, reason: info?.reason } }
+          })
+          .catch(() => ({ edge: { available: false, reason: 'unknown' } }))
           .then((value) => {
             probeRef.current = null
-            if (aliveRef.current) setCapability(value)
+            if (aliveRef.current) setCapabilities(value)
             return value
           })
         probeRef.current = request
@@ -3160,11 +3301,12 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
           stopAudio()
         }
       }, [])
-      // 换音色就停掉正在响的那一段：否则会继续放一个已经不是当前选择的音色。
+      // 换音色 / 换引擎就停掉正在响的那一段：否则会继续放一个已经不是当前选择的声音。
       useEffect(() => {
         stopAudio()
         settle('idle', null)
-      }, [normalized.voice])
+      }, [previewKey])
+      const capability = capabilities === null ? null : capabilities[normalized.engine] ?? null
       const capabilityKnown = capability !== null
       const canPreview = capabilityKnown && capability.available === true && typeof api?.voiceSampleUrl === 'function'
       const previewing = preview.status === 'playing' || preview.status === 'loading'
@@ -3179,16 +3321,17 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
         stopAudio()
         const AudioConstructor = typeof Audio === 'function' ? Audio : null
         if (AudioConstructor === null) {
-          settle('error', normalized.voice)
+          settle('error', previewKey)
           return
         }
-        settle('loading', normalized.voice)
-        const audio = new AudioConstructor(api.voiceSampleUrl(normalized.voice))
+        settle('loading', previewKey)
+        // 样本地址带 provider：同名的音色 id 在不同引擎上是不同声音，缓存也分家。
+        const audio = new AudioConstructor(api.voiceSampleUrl(normalized.voice, normalized.engine))
         audio.preload = 'auto'
         audioRef.current = audio
         const current = () => audioRef.current === audio
         const onPlaying = () => {
-          if (current()) settle('playing', normalized.voice)
+          if (current()) settle('playing', previewKey)
         }
         const onEnded = () => {
           if (!current()) return
@@ -3198,12 +3341,14 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
         const onError = () => {
           if (!current()) return
           audioRef.current = null
-          settle('error', normalized.voice)
+          settle('error', previewKey)
           // <audio> 的 error 事件不带状态码：再探一次能力，依赖掉了就换成依赖提示，
-          // 别让「没装 edge-tts」被说成「网络或上游限流」。
+          // 别让「没配 Key」被说成「网络或上游限流」。
           probeCapability().then((info) => {
-            if (!aliveRef.current || info.available === true) return
-            setCapability(info)
+            if (!aliveRef.current) return
+            const now = info[normalized.engine]
+            if (now === undefined || now.available === true) return
+            setCapabilities(info)
           }, () => {})
         }
         audio.addEventListener?.('playing', onPlaying)
@@ -3216,13 +3361,13 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
               // play() 被拒（自动播放策略 / 加载失败）：只报一次，别让 Promise 变成未捕获。
               if (!current()) return
               audioRef.current = null
-              settle('error', normalized.voice)
+              settle('error', previewKey)
             })
           }
         } catch {
           if (current()) {
             audioRef.current = null
-            settle('error', normalized.voice)
+            settle('error', previewKey)
           }
         }
       }
@@ -3235,9 +3380,9 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
           startPreview()
           return
         }
-        // 不可用：这一次点击当「重新检测」。装好 edge-tts 之后点一下就变成「试听」并直接播放。
+        // 不可用：这一次点击当「重新检测」。装好依赖 / 填好 Key 之后点一下就变成「试听」并直接播放。
         probeCapability().then((info) => {
-          if (!aliveRef.current || info.available !== true) return
+          if (!aliveRef.current || info[normalized.engine]?.available !== true) return
           startPreview()
         }, () => {})
       }
@@ -3249,16 +3394,20 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
           : canPreview || probing
             ? text(COPY.voicePreview)
             : text(COPY.voicePreviewRecheck)
-      // 原因分流：只有「确实没有 edge-tts」才让用户去装；未知原因不能把人引去 pip install。
+      // 原因分流：缺哪一项就说哪一项，别把人引去装一个已经装好的东西。
       const unavailableHint = !capabilityKnown
         ? ''
-        : capability.reason === 'no-python'
-          ? text(COPY.voicePreviewNoPython)
-          : capability.reason === 'no-edge-tts'
-            ? text(COPY.voicePreviewNoEdge)
-            : capability.reason === 'python-failed'
-              ? text(COPY.voicePreviewPythonFailed)
-              : text(COPY.voicePreviewUnknown)
+        : capability.reason === 'no-credentials'
+          ? text(COPY.voicePreviewNoKey)
+          : capability.reason === 'unauthorized'
+            ? text(COPY.voicePreviewUnauthorized)
+          : capability.reason === 'no-python'
+            ? text(COPY.voicePreviewNoPython)
+            : capability.reason === 'no-edge-tts'
+              ? text(COPY.voicePreviewNoEdge)
+              : capability.reason === 'python-failed'
+                ? text(COPY.voicePreviewPythonFailed)
+                : text(COPY.voicePreviewUnknown)
       const previewHint = !capabilityKnown
         ? text(COPY.voicePreviewHint)
         : !canPreview
@@ -3268,7 +3417,15 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
             : text(COPY.voicePreviewHint)
       const custom = normalized.size === VIDEO_SIZE_CUSTOM
       const sizeItems = VIDEO_SIZES.map((item) => ({ id: item.id, label: text(item.label) }))
-      const voiceItems = VOICES.map((item) => ({ id: item.id, label: `${text(item.name)} · ${text(item.tag)}` }))
+      const voiceItems = engineVoices.map((item) => ({ id: item.id, label: `${text(item.name)} · ${text(item.tag)}` }))
+      // 引擎只在「真的能选到两家以上」时才画：只装了 edge 的人不必为一个死选项多想一秒。
+      // 例外：当前选中的引擎已经不可用（Key 被删 / 换了机器）时，把它一起列出来——
+      // 否则引擎组消失，人就被卡在一个用不了的引擎上，连切回免费内置的入口都没有。
+      const usableEngines = ENGINES.filter((item) => capabilities !== null && capabilities[item.id]?.available === true)
+      const listedEngines = usableEngines.some((item) => item.id === normalized.engine)
+        ? usableEngines
+        : [...usableEngines, engineEntry(normalized.engine)]
+      const engineItems = listedEngines.map((item) => ({ id: item.id, label: text(item.name) }))
       // 说明行只用一句话写「多少像素 · 给谁 · 留多少空」，太长会把胶囊挤成三行。
       const safeLead = text({ zh: '安全区：', en: 'safe area: ' })
       const spec = frameLabel(text, frame)
@@ -3292,10 +3449,26 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
         custom
           ? h(VideoSizeInputs, { video: normalized, onChange: onCustomSize, text, baseId })
           : null,
+        engineItems.length > 1
+          ? h('div', null,
+            h('p', { className: 'mcs-video-label', id: `${baseId}-video-engine-title` }, text(COPY.engineLabel)),
+            h(ChipGroup, {
+              items: engineItems,
+              value: normalized.engine,
+              onChange: onEngine,
+              label: text(COPY.engineLabel),
+              describedBy: `${baseId}-video-engine-hint`,
+              className: 'mcs-styles',
+              chip: 'mcs-style',
+              baseId,
+              idPrefix: 'engine',
+            }),
+            h('p', { className: 'mcs-style-hint', id: `${baseId}-video-engine-hint` }, text(engine.note)))
+          : null,
         h('p', { className: 'mcs-video-label', id: `${baseId}-video-voice-title` }, text(COPY.voiceLabel)),
         h(ChipGroup, {
           items: voiceItems,
-          value: normalized.voice,
+          value: voice.id,
           onChange: onVoice,
           label: text(COPY.voiceLabel),
           describedBy: `${baseId}-video-voice-hint`,
@@ -3309,7 +3482,7 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
             type: 'button',
             className: 'mcs-voice-play',
             onClick: togglePreview,
-            // 不可用时不是死按钮：点击会重新检测（装好 edge-tts 后点一下就变成「试听」），
+            // 不可用时不是死按钮：点击会重新检测（装好依赖 / 填好 Key 后点一下就变成「试听」），
             // 所以这里不用 aria-disabled——那会让读屏认为它不可操作。
             'aria-pressed': previewing ? 'true' : 'false',
             'aria-busy': preview.status === 'loading' || probing ? 'true' : undefined,
@@ -3351,7 +3524,7 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
         entry.id === DEFAULT_WRITER ? null : h('p', { className: 'mcs-note' }, text(COPY.writerPinnedNote)))
     }
 
-    function StartPage({ preset, onPreset, choice = DEFAULT_CHOICE, onStyle, onTheme, onBrand, onStart, error, onRetry, busy, status, baseId, i18n, video = DEFAULT_VIDEO, onSize, onVoice, onCustomSize, api, writer = DEFAULT_WRITER, writerOptions: options = [], onWriter }) {
+    function StartPage({ preset, onPreset, choice = DEFAULT_CHOICE, onStyle, onTheme, onBrand, onStart, error, onRetry, busy, status, baseId, i18n, video = DEFAULT_VIDEO, onSize, onVoice, onEngine, onCustomSize, api, writer = DEFAULT_WRITER, writerOptions: options = [], onWriter }) {
       const t = i18n.text
       const current = PRESETS.find((item) => item.id === preset) ?? PRESETS[0]
       const style = findStyle(choice.style)
@@ -3394,6 +3567,7 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
             video,
             onSize,
             onVoice,
+            onEngine,
             onCustomSize,
             text: t,
             baseId,
@@ -5006,6 +5180,9 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
         }
 
         const chooseVoice = (next) => applyVideo({ ...normalizeVideo(video), voice: next })
+        // 换引擎不能只换 provider：上一家的音色 id 在另一家不存在，normalizeVideo 会把它
+        // 收敛成新引擎的第一个音色。
+        const chooseEngine = (next) => applyVideo({ ...normalizeVideo(video), engine: next, voice: '' })
         const chooseCustomSize = (size) => applyVideo({ ...normalizeVideo(video), ...size })
         const chooseWriter = (next) => {
           const value = normalizeWriter(next)
@@ -5150,6 +5327,7 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
           video,
           onSize: chooseSize,
           onVoice: chooseVoice,
+          onEngine: chooseEngine,
           onCustomSize: chooseCustomSize,
           writer,
           writerOptions: writerChoices,
@@ -5385,6 +5563,10 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
         VIDEO_SIZES,
         VIDEO_SIZE_CUSTOM,
         VIDEO_KEY,
+        ENGINES,
+        DEFAULT_ENGINE,
+        engineEntry,
+        voicesOf,
         VOICES,
         DEFAULT_VIDEO,
         CUSTOM_MIN,

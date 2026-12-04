@@ -2,7 +2,7 @@
   "generatedBy": "scripts/sync-assets.mjs",
   "sourceSkill": "multichannel-story",
   "files": {
-    "SKILL.md": "9047913c17a94793ed39cac3a027d016f99bf6497bbf739d2c9b09e9b4d349e2",
+    "SKILL.md": "90c2798e2a30c29e083d88d434cb3f528f152105719647387a63745e807f23c5",
     "references/cards.md": "28c8bcce0844e9a6c30c83f3a3371f066b042290eba5090a154e286712392026",
     "references/checklist.md": "2a70e15c10f726714e6a744073aec322cf620a6ddd0bd09f2c9c2b7ca988409a",
     "references/copy-and-images.md": "09864b43280881cda0a9ddcabff1223f5d8454abbd21deac9e2e2193121bf10f",
@@ -10,16 +10,16 @@
     "references/page.md": "785be795b12c8906ccf3edf3ad50995fe4817bee55b3df0e2011fc97df4856af",
     "references/setup.md": "f84018f8ddef60b81def7c27ae8a597911895b1b0f62765c9ab1e0e1a26b95c6",
     "references/video.md": "ebdb15279bb33ca7d93c07b8f0179d16eca3d7be2e9e80dec0b64e6492ef070b",
-    "references/voice.md": "ad72ef4674ceffee9984e16ddd3cc7516a27a922e7cc1af3481ef0522531b418",
+    "references/voice.md": "199a34fe7d47d3f3d388eeef5dcc73f4a1796650cffd333521f650c34c87738d",
     "scripts/brand-theme.sh": "e6523637a69a7c60d5f88848846f071a21fd12f4e39919342d6f9a17d207647e",
     "scripts/build-cards.sh": "6203f25a9f4fe69191da3ae1f8876ff90a05aed9c8032bd8aac8eb60796c1c84",
     "scripts/build-page.sh": "b6c2034b9b0cde718f6289e031f9559c009529931b29945a686c49f5bd21032a",
     "scripts/list-recipes.mjs": "939c7cf53460782e9e66249bb0085c8649274258d2b0a08a2c37e79025fce55c",
-    "scripts/mcs.mjs": "7958fd545764bc468eec13494a9c427685b37c6f11d128af6953cd531ab74f0f",
+    "scripts/mcs.mjs": "3069384bceb476bb89807aa2225a9fec2c53c2e107d0d3d27b5fe823bee02eaa",
     "scripts/page-post.mjs": "b9c8f3bd3422ae1d447d8c8b9e97160dc9d4c3de5b3f1213abfaca5708094d02",
     "scripts/preflight.sh": "5111c7f8fe41a641a9e92d28bfd5625a5e170289bf475934192eb723bfadb939",
     "scripts/scaffold-video.py": "bff542c57619a8d652a695ef962b8c2683f6f66370d7b62f21b32f81d32c654d",
-    "scripts/tts.py": "1cff72d9ac93e8acb2cae595d31ad1de7b02e6ed9cb7602992660104ea122d56",
+    "scripts/tts.py": "3e726ccf849b65baf5803a84c42084a531f6303f17a3a7f4be63f1379ff2e5c1",
     "scripts/verify-av.sh": "b2d6a9486f1124f563a815eccbeb6fe16ef3333c4ecdae8edef05c9f5394d7db",
     "scripts/video-fonts.mjs": "68c14da8bb4e1800376120e695555331c3aa4ceb7098508bbe1ecdbcd91fb27b"
   }

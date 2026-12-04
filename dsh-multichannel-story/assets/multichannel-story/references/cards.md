@@ -42,6 +42,7 @@ node "<base>/scripts/mcs.mjs" cards <任务目录>
 
 - 复用网页那批图（`assets/figs/`），横幅/竖幅分别指定 `object-position`，不要让人脸被裁。
 - 带截图的页面（推文、行情）用 `.frame-shot` 类，保留 UI 可读性；不要拉伸。
+- 引用社媒评价时做**深色帖子卡**（ink 底，可用 `.card-ink` 或自定义样式，不要写死色值）：字母头像 + 昵称 + @handle + 时间 + 中文译文，底部标「译自英文」或「据…转述整理」；不编互动数、不加认证标，规则见 `social-quotes.md`。
 - 素材许可写在 `assets/SOURCES.md`。
 
 ## 常见返工点

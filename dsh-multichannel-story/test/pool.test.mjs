@@ -31,6 +31,12 @@ function tempDir(t, prefix = 'mcs-pool-') {
   return dir
 }
 
+/**
+ * 这些错误码代表「这个平台/权限建不了符号链接」，可以跳过用例；
+ * 其它错误（ENOENT / EINVAL 之类）说明是测试自己的 setup 坏了，必须照抛，别让用例变成永久静默跳过。
+ */
+const SYMLINK_UNSUPPORTED = new Set(['EPERM', 'EACCES', 'ENOTSUP'])
+
 const put = (file, content = '') => {
   mkdirSync(dirname(file), { recursive: true })
   writeFileSync(file, content, 'utf8')
@@ -117,12 +123,24 @@ test('拷贝：符号链接与 node_modules 不进池子', (t) => {
   const dshHome = tempDir(t, 'mcs-dsh-')
   const source = makeSkill(join(tempDir(t, 'mcs-src-'), 'demo-skill'))
   put(join(source, 'node_modules', 'x', 'index.js'), 'module.exports = 1\n')
-  // 指到池子外面的链接：跟进去会把别人的文件拷进来。
-  symlinkSync(join(source, 'SKILL.md'), join(source, 'link.md'))
 
+  // 先拷一次、先断言 node_modules：这条与符号链接无关，不能因为建不了链接被一起跳过。
   addToPool({ name: 'demo-skill', sourcePath: source, dshHome })
-  assert.equal(existsSync(join(poolRoot(dshHome), 'demo-skill', 'link.md')), false, '符号链接不该被拷进来')
   assert.equal(existsSync(join(poolRoot(dshHome), 'demo-skill', 'node_modules')), false, 'node_modules 不该被拷进来')
+
+  // 指到池子外面的链接：跟进去会把别人的文件拷进来。
+  // Windows 默认不允许建**文件**符号链接（要开发者模式或管理员）；只有这类能力错误才跳过。
+  try {
+    symlinkSync(join(source, 'SKILL.md'), join(source, 'link.md'))
+  } catch (error) {
+    if (!SYMLINK_UNSUPPORTED.has(error?.code)) throw error
+    t.skip('当前环境不能创建文件符号链接（Windows 需开发者模式/管理员），node_modules 那条已单独断言')
+    return
+  }
+
+  // 链接就位后再覆盖拷一次：这次才谈得上链接有没有被带进来。
+  addToPool({ name: 'demo-skill', sourcePath: source, dshHome, force: true })
+  assert.equal(existsSync(join(poolRoot(dshHome), 'demo-skill', 'link.md')), false, '符号链接不该被拷进来')
 })
 
 test('拷贝：SKILL.md 是符号链接时判 no-skill，不崩、不留半个目录', (t) => {
@@ -132,7 +150,13 @@ test('拷贝：SKILL.md 是符号链接时判 no-skill，不崩、不留半个�
   // 真文件放别处，SKILL.md 只放一个链接指过去：拷贝逻辑会跳过链接，副本里就没有 SKILL.md。
   const real = join(source, 'real.md')
   put(real, '---\nname: linked-skill\ndescription: 链接\n---\n')
-  symlinkSync(real, join(source, 'SKILL.md'))
+  try {
+    symlinkSync(real, join(source, 'SKILL.md'))
+  } catch (error) {
+    if (!SYMLINK_UNSUPPORTED.has(error?.code)) throw error
+    t.skip('当前环境不能创建文件符号链接（Windows 需开发者模式/管理员）')
+    return
+  }
 
   const result = addToPool({ name: 'linked-skill', sourcePath: source, dshHome })
   assert.equal(result.error, 'no-skill')

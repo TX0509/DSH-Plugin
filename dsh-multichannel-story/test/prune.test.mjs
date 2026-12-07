@@ -6,7 +6,7 @@
  * 全部在临时 DSH_HOME 里跑。
  */
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import test from 'node:test'
@@ -55,7 +55,12 @@ test('预览：符号链接目录不算技能，不会被建议移出', (t) => {
   mkdirSync(skillsHome(dshHome), { recursive: true })
   const target = join(tempDir(t, 'mcs-real-'), 'real-skill')
   skill(dirname(target), 'real-skill')
-  symlinkSync(target, join(skillsHome(dshHome), 'linked'))
+  // 目录链接：Windows 用 junction（不需要管理员权限），其余平台用普通符号链接。
+  const link = join(skillsHome(dshHome), 'linked')
+  symlinkSync(target, link, process.platform === 'win32' ? 'junction' : 'dir')
+  // 钉住前提：本用例测的是「链接被当成链接」。若某个平台把 junction 当普通目录，
+  // 在这里先红并说明原因，好过 plan() 里莫名多出一项、看起来像产品 bug。
+  assert.equal(lstatSync(link).isSymbolicLink(), true, '目录链接在当前平台上要能被 lstat 认成符号链接')
   const file = planFile(t, { keep: [], scope: ['linked'] })
   assert.deepEqual(plan(dshHome, file).move, [], '链接不是真实目录，不搬')
 })

@@ -485,9 +485,12 @@ test('云端引擎：样本按 provider 前缀落盘，同一 id 在两个引擎
 })
 
 test('defaultSampleDir 跟随 DSH_HOME，与配置文件同一个插件目录', () => {
-  assert.equal(defaultSampleDir('/custom/dsh', '/home/x'), '/custom/dsh/multichannel-story/voice-samples')
-  assert.equal(defaultSampleDir('', '/home/x'), '/home/x/.dsh/multichannel-story/voice-samples')
-  assert.equal(defaultSampleDir('  /trim/me  ', '/home/x'), '/trim/me/multichannel-story/voice-samples')
+  // 期望值用 join 拼（实现是 path.join，Windows 上分隔符是反斜杠），但目录名仍写字面量：
+  // 它同时被 scripts/install.mjs 的卸载清理与 scripts/voice-smoke.mjs 写死，改名必须三处一起改，
+  // 用 SAMPLE_DIR_NAME 常量来断言会变成同源自证，改名时一个测试都不会红。
+  assert.equal(defaultSampleDir('/custom/dsh', '/home/x'), join('/custom/dsh', 'multichannel-story', 'voice-samples'))
+  assert.equal(defaultSampleDir('', '/home/x'), join('/home/x', '.dsh', 'multichannel-story', 'voice-samples'))
+  assert.equal(defaultSampleDir('  /trim/me  ', '/home/x'), join('/trim/me', 'multichannel-story', 'voice-samples'))
 })
 
 test('凭据：写入 0600、状态只回尾号、保留其它字段、可清除、非法输入早退', (t) => {
@@ -630,6 +633,6 @@ test('凭据路径：DSH_TTS_CONFIG 优先，否则 <DSH_HOME>/multichannel-stor
   assert.equal(defaultTtsConfigPath('/dsh', '/home/x'), '/tmp/custom-tts.json', 'DSH_TTS_CONFIG 要能整体换位置（与 tts.py 一致）')
 
   delete process.env.DSH_TTS_CONFIG
-  assert.equal(defaultTtsConfigPath('/dsh', '/home/x'), '/dsh/multichannel-story/tts.json')
-  assert.equal(defaultTtsConfigPath('', '/home/x'), '/home/x/.dsh/multichannel-story/tts.json', '没设 DSH_HOME 时退回 ~/.dsh')
+  assert.equal(defaultTtsConfigPath('/dsh', '/home/x'), join('/dsh', 'multichannel-story', TTS_CONFIG_FILE))
+  assert.equal(defaultTtsConfigPath('', '/home/x'), join('/home/x', '.dsh', 'multichannel-story', TTS_CONFIG_FILE), '没设 DSH_HOME 时退回 ~/.dsh')
 })

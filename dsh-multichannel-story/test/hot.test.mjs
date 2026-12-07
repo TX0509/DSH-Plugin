@@ -4,6 +4,7 @@
  * 全部不发真实网络请求：`fetchImpl` 由用例注入；时间用 `now` 注入固定值。
  */
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import test from 'node:test'
 
 import {
@@ -116,14 +117,21 @@ test('parseSourceLine：两种信源写法，缺字段也不抛', () => {
   assert.deepEqual(parseSourceLine('   来龙去脉：https://aihot.news/x'), { sources: [], sourceCount: 0, more: false, updated: '' })
 })
 
-test('parseSourceLine：信源名不在解析层截断（AIHOT 规则要求保留来源信息）', () => {
+test('parseSourceLine：信源名保留全量，只留一道防畸形的安全上限', () => {
   // 20 个名字：显示层会收敛到 12 个，但 payload 必须保留全量，不然悬浮提示里就少了来源。
   const names = Array.from({ length: 20 }, (_, index) => `源${index + 1}`)
   const parsed = parseSourceLine(`   信源：${names.join('、')}（20 个）`)
-  assert.equal(parsed.sources.length, 20, '解析层不能截断')
+  assert.equal(parsed.sources.length, 20, '真实量级（远小于上限）不能截断')
   assert.deepEqual(parsed.sources, names)
   assert.equal(parsed.sourceCount, 20)
   assert.equal(parsed.more, false, '没有「等」，总数与列出的名字数一致')
+
+  // 150 个名字不是 AIHOT 的真实输出，按畸形输入处理：留 100 个，别让它把 payload 放大几个量级。
+  const flood = Array.from({ length: 150 }, (_, index) => `某信源${index + 1}`)
+  const capped = parseSourceLine(`   信源：${flood.join('、')}`)
+  assert.equal(capped.sources.length, 100, '单条最多留 100 个信源名（防畸形输入，不是显示取舍）')
+  assert.equal(capped.sources[0], '某信源1')
+  assert.equal(capped.sources[99], '某信源100')
 })
 
 test('解析：标题里的控制字符被清掉（U+0000 / U+007F 等）', () => {
@@ -549,17 +557,40 @@ test('fetchSourceHot：RSS 源用 RSS Accept 与插件自己的 UA，payload 标
   assert.equal(result.items.length, 2)
 })
 
-test('fetchSourceHot：availableSources 只给画来源胶囊需要的字段', async () => {
+test('RSS 源的 UA 版本号与 package.json 同步（升版本忘了改就会红）', async () => {
+  // UA 里的版本是手写常量：升 package.json 时漏改，上游看到的就是错的版本。
+  // 拿假上游截请求头比对，别让这个字面量悄悄漂走。
+  const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
+  let seen
+  await fetchSourceHot({
+    source: sourceById('sspai'),
+    fetchImpl: async (url, init) => {
+      seen = init
+      return okResponse(RSS_SAMPLE)
+    },
+  })
+  assert.ok(
+    seen.headers['user-agent'].startsWith(`dsh-multichannel-story/${pkg.version} (+`),
+    `UA 要以 dsh-multichannel-story/${pkg.version} 开头，实际是 ${seen.headers['user-agent']}`,
+  )
+})
+
+test('fetchSourceHot：availableSources 只给画来源胶囊与「去 <来源>」需要的字段', async () => {
   const result = await fetchSourceHot({
     source: sourceById('aihot'),
     fetchImpl: async () => okResponse(SAMPLE),
   })
   assert.deepEqual(
     [...new Set(result.availableSources.flatMap((item) => Object.keys(item)))].sort(),
-    ['id', 'kind', 'label'],
-    '地址、白名单与 UA 一律不出 Host：切换来源只回传 id',
+    ['id', 'kind', 'label', 'site'],
+    '只出 id / label / kind / site：feed 地址与白名单不出 Host，切换来源只回传 id',
   )
   assert.equal(result.availableSources.some((item) => 'url' in item || 'allowedHosts' in item), false)
+  // site 是公开的站点首页：切源后即使这一版读失败，错误说明里的「去它的站点看」也点得到。
+  for (const source of HOT_SOURCES) {
+    const entry = result.availableSources.find((item) => item.id === source.id)
+    assert.equal(entry.site, source.site, `${source.id} 的 site 要跟登记表一致`)
+  }
 })
 
 test('fetchSourceHot：RSS 源失败同样归一成稳定错误码', async () => {

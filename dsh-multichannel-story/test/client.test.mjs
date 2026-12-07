@@ -3289,6 +3289,15 @@ test('草稿与复制：来源名跟着来源走，不再写死 AIHOT', () => {
   // 拉丁来源名（也是缺省值）两侧留空格，老文案保持不变。
   assert.ok(internals.hotPrompt(item, text, undefined, {}).includes('按这条 AIHOT 热点'))
 
+  // 参考行在草稿里是单独一行：行首不能有前导空格（句中那侧要空格，行首那侧不要）。
+  const latin = internals.hotPrompt(item, text, undefined, {})
+  assert.ok(latin.split('\n').includes('AIHOT 条目：https://sspai.com/post/1'), latin)
+  assert.ok(!/^ /mu.test(latin), '草稿里不该有一行以空格开头')
+  const latinMashup = internals.hotMashupPrompt([item, { ...item, title: '第二条' }], text, undefined, {})
+  assert.ok(latinMashup.split('\n').includes('   AIHOT 条目：https://sspai.com/post/1'), latinMashup)
+  const latinCopied = internals.geminiPrompt(item, text, {})
+  assert.ok(latinCopied.split('\n').includes('AIHOT 条目：https://sspai.com/post/1'), latinCopied)
+
   const copied = internals.geminiPrompt(item, text, { sourceLabel: '少数派' })
   assert.ok(copied.includes('少数派条目：https://sspai.com/post/1'), copied)
   assert.ok(!copied.includes('AIHOT'), '复制给外部模型的那份也不能写死来源')
@@ -3647,9 +3656,10 @@ test('面板：热点页换档后「做这条」按那一档写草稿，档位�
 })
 
 test('面板：来源胶囊可切换，latest 来源标「最新发布」并按 source 重新请求', async () => {
+  // 形状与 Host 的 availableSources 一致：id / label / kind / site（site 是公开的站点首页）。
   const sources = [
-    { id: 'aihot', label: 'AIHOT', kind: 'ranked' },
-    { id: 'sspai', label: '少数派', kind: 'latest' },
+    { id: 'aihot', label: 'AIHOT', kind: 'ranked', site: 'https://aihot.news' },
+    { id: 'sspai', label: '少数派', kind: 'latest', site: 'https://sspai.com' },
   ]
   const sspaiHot = () => sampleHot({
     source: 'sspai',
@@ -3729,9 +3739,10 @@ test('面板：来源胶囊可切换，latest 来源标「最新发布」并按 
 test('面板：切来源时晚到的旧响应不会把界面翻回上一个来源', async () => {
   // 竞态场景：先切到 少数派（请求挂住），再切回 AIHOT（立即返回），最后放行 少数派 的旧响应。
   // 没有请求序号的话，旧响应会把列表与来源一起改回 少数派。
+  // 形状与 Host 的 availableSources 一致：id / label / kind / site（site 是公开的站点首页）。
   const sources = [
-    { id: 'aihot', label: 'AIHOT', kind: 'ranked' },
-    { id: 'sspai', label: '少数派', kind: 'latest' },
+    { id: 'aihot', label: 'AIHOT', kind: 'ranked', site: 'https://aihot.news' },
+    { id: 'sspai', label: '少数派', kind: 'latest', site: 'https://sspai.com' },
   ]
   const release = {}
   const gate = (id) => new Promise((resolve) => { release[id] = resolve })
@@ -3788,6 +3799,12 @@ test('面板：切来源时晚到的旧响应不会把界面翻回上一个来�
       false,
       '加载期不该还挂着上一个来源的站点链接',
     )
+    // 反过来也要成立：加载期页头的「去 <来源>」已经指向新来源的站点。
+    // 这一版要是读失败，页面上就只剩这一个出口，不能连它也空着。
+    const siteLink = flatten(mounted.tree).find((element) => element.type === 'a'
+      && String(element.props.href ?? '') === 'https://sspai.com')
+    assert.ok(siteLink !== undefined, '加载期「去 少数派」要指向少数派站点')
+    assert.ok(texts(siteLink).includes(internals.COPY.hotSite.zh.replace('{label}', '少数派')), '按钮文字写成新来源名')
     // 再切回 AIHOT：这次立即返回。
     sourceRadios().find((radio) => texts(radio).includes('AIHOT')).props.onClick()
     await settle()
@@ -3800,6 +3817,46 @@ test('面板：切来源时晚到的旧响应不会把界面翻回上一个来�
     assert.ok(!texts(mounted.tree).some((line) => line.includes('一条少数派条目')), '晚到的旧响应不能覆盖当前来源')
     assert.ok(texts(mounted.tree).some((line) => line.includes(internals.COPY.hotTitle.zh)), '标题仍是「现在最热」')
     assert.ok(texts(mounted.tree).some((line) => line.includes('一条热点')), '列表仍是 AIHOT 的条目')
+  } finally {
+    delete globalThis.fetch
+  }
+})
+
+test('面板：切来源后这次读失败，页头仍能「去 <来源>」（错误说明不是死路）', async () => {
+  // 场景：从 AIHOT 切到少数派，这一次读失败。错误说明写的是「先直接去它的站点看」，
+  // 那就必须真的有一个能点的链接；切源时把 site 一起换过去，就是为了这条出口。
+  const sources = [
+    { id: 'aihot', label: 'AIHOT', kind: 'ranked', site: 'https://aihot.news' },
+    { id: 'sspai', label: '少数派', kind: 'latest', site: 'https://sspai.com' },
+  ]
+  globalThis.fetch = async (url) => {
+    const text = String(url)
+    if (text.includes('/api/hot')) {
+      if (text.includes('source=sspai')) return { ok: false, status: 502, json: async () => ({ error: 'network' }) }
+      return { ok: true, status: 200, json: async () => sampleHot({ availableSources: sources }) }
+    }
+    return { ok: true, status: 200, json: async () => ({ root: '/tmp/works', displayRoot: '/tmp/works', defaultRoot: '/tmp/works', exists: true, items: [], total: 0 }) }
+  }
+  try {
+    const mounted = mountPanel(fakeContext())
+    await settle()
+    navTo(mounted.tree, 'hot').props.onClick()
+    await settle()
+    const hotView = () => flatten(mounted.tree).find((element) => element.props.id === 'test-hot-view')
+    const sourceRadios = () => flatten(byRole(hotView(), 'radiogroup')
+      .find((group) => group.props['aria-label'] === internals.COPY.hotSourceLabel.zh))
+      .filter((element) => element.props.role === 'radio')
+    sourceRadios().find((radio) => texts(radio).includes('少数派')).props.onClick()
+    await settle()
+
+    assert.ok(texts(mounted.tree).some((line) => line.includes(internals.COPY.hotErrorTitle.zh)), '失败态要说「读不到热点」')
+    assert.ok(texts(mounted.tree).some((line) => line.includes(internals.COPY.hotErrors.network.zh)), '按稳定错误码给原因')
+    assert.deepEqual(texts(byClass(mounted.tree, 'mcs-hot-source-name')), ['少数派'], '页头来源名已是新来源')
+    const siteLink = flatten(mounted.tree).find((element) => element.type === 'a'
+      && String(element.props.href ?? '') === 'https://sspai.com')
+    assert.ok(siteLink !== undefined, '失败态也要能直接去来源站点，不能只留一句「去它的站点看」')
+    assert.ok(texts(siteLink).includes('去 少数派'), '按钮文字写成新来源名')
+    assert.ok(!texts(mounted.tree).some((line) => line.includes('一条热点')), '换源后不该留着上一个源的条目')
   } finally {
     delete globalThis.fetch
   }

@@ -91,6 +91,13 @@ export const HOT_FORCE_MIN_INTERVAL_MS = 20 * 1000
 const MAX_TITLE = 240
 /** 最多解析多少条：上游默认 Top 10，留一点余量，不跟着上游无限长。 */
 const MAX_ITEMS = 30
+/**
+ * 单条热点最多保留多少个信源名。**这不是显示取舍，是防畸形输入的硬上限**：
+ * AIHOT 规则要求保留响应里的来源信息，所以解析层不按显示宽度截断（悬浮提示那层才收敛到 12 个）；
+ * 但上游一旦给出一行由「、」连接的超长名单，名字数 × 每个 60 字符会把 512 KiB 的响应体
+ * 放大成几 MB 的 JSON 再发给客户端。真实输出远低于这个数（实测 Top 10 每条几个到十几个）。
+ */
+const MAX_SOURCE_NAMES = 100
 
 /**
  * AIHOT 要求 Agent 客户端用这个 User-Agent 标识自己（匿名、只读）。
@@ -101,7 +108,8 @@ const HOT_USER_AGENT = 'aihot-skill/2.0.0 (+https://aihot.news/aihot-skill/) dsh
 /**
  * 非 AIHOT 来源用的 UA：不能复用上面那个 Agent 标识（那是 AIHOT 自家通道的约定，
  * 发给别的站等于冒充别的客户端）。这里只标插件自己。
- * 注意：末尾的版本号与 `package.json` 的 `version` 手动同步（升版本时一起改）。
+ * 版本号要跟 `package.json` 的 `version` 同步：改版本时一起改，`test/hot.test.mjs` 有一条
+ * 防漂移断言盯着这件事（拿假上游截请求头，比对 package.json 的版本）。
  */
 const GENERIC_HOT_USER_AGENT = 'dsh-multichannel-story/1.19.0 (+https://github.com/TX0509/DSH-Plugin)'
 
@@ -176,12 +184,13 @@ export function parseSourceLine(line) {
   const counted = /^(.*?)(?:\s*等)?\s*（\s*(\d+)\s*个\s*）\s*$/u.exec(rawNames)
   const listPart = counted === null ? rawNames : (counted[1] ?? '')
   const total = counted === null ? undefined : Number(counted[2])
-  // 信源名**不在这里截断**：AIHOT 的规则要求保留响应里的来源信息，上层（客户端悬浮提示）
-  // 再按显示宽度收敛。单个名字仍限 60 字符，避免一条畸形输入把 payload 撑爆。
+  // 信源名不按显示宽度截断：AIHOT 的规则要求保留响应里的来源信息，显示层（客户端悬浮提示）
+  // 再收敛到 12 个。这里只留两道防畸形输入的闸：单个名字 60 字符、单条最多 MAX_SOURCE_NAMES 个。
   const names = listPart
     .split('、')
     .map((name) => cleanText(name, 60))
     .filter((name) => name !== '')
+    .slice(0, MAX_SOURCE_NAMES)
   const more = counted !== null && (total ?? 0) > names.length
   const sourceCount = Number.isFinite(total) && (total ?? 0) > 0 ? total : names.length
   return { sources: names, sourceCount, more, updated }
@@ -482,12 +491,15 @@ export async function fetchSourceHot({ source = HOT_SOURCES[0], fetchImpl = glob
       title: parsed.title,
       note: parsed.note,
       items: parsed.items,
-      // 界面用它画来源切换：只给画胶囊需要的字段。地址与白名单一律不出 Host——
+      // 界面用它画来源切换：只给画胶囊与「去 <来源>」需要的字段。
+      // `site` 是公开的站点首页（每次响应本来就带着它），切换来源后即使这一版读失败，
+      // 错误说明里的「去它的站点看」也点得到；`url`（feed 地址）与 `allowedHosts` 一律不出 Host，
       // 客户端拿到 id 就够了，切换时回传 id 由路由白名单校验。
       availableSources: HOT_SOURCES.map((item) => ({
         id: item.id,
         label: item.label,
         kind: item.kind === 'latest' ? 'latest' : 'ranked',
+        site: item.site,
       })),
       fetchedAt: new Date().toISOString(),
     }

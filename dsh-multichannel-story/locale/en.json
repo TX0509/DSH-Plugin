@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Content Workbench",
-    "description": "Turns one article into a long-form page, Xiaohongshu cards and a WeChat cover pair, plus an optional short video; output goes to ~/Documents/DSH/内容工作台, the Content Workbench sidebar entry launches it, and topics come from AIHOT.",
+    "description": "Turns one article into a long-form page, Xiaohongshu cards and a WeChat cover pair, plus an optional short video; output goes to ~/Documents/DSH/内容工作台, the Content Workbench sidebar entry launches it, and topics come from AIHOT (multi-select 2–5 into one mashup).",
     "detail": "docs/DETAIL.md"
   }
 }

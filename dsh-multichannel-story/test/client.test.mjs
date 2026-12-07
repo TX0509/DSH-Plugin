@@ -257,6 +257,8 @@ const byClassAll = (tree, className) => flatten(tree).filter((element) => elemen
 // 一个元素可能同时带两个类（`mcs-work-act mcs-work-danger`）：按「包含这个类」取。
 const hasClass = (element, className) => typeof element.props.className === 'string'
   && element.props.className.split(' ').includes(className)
+/** 按「包含这个类」取第一个元素：工具条按钮同时带主按钮 / 次按钮的类，不适合用整串比。 */
+const byAnyClass = (tree, className) => flatten(tree).find((element) => hasClass(element, className))
 
 /** 在原始假树上找元素，不展开函数组件：用来取 Panel 传给某个子组件的 props。 */
 function rawFind(node, predicate) {
@@ -3347,6 +3349,193 @@ test('热点接口地址按文档 base 解析，刷新带 force=1', async () => 
   assert.ok(requested[1].endsWith('multichannel-story/api/hot?force=1'), requested[1])
 })
 
+// ---------------------------------------------------------------- 热点串烧
+
+/** 串烧要 2–5 条，sampleHot 只有两条：这里补一份可指定条数的列表。 */
+const hotItem = (n, overrides = {}) => ({
+  rank: n,
+  title: `第 ${n} 条热点`,
+  url: `https://aihot.news/items/${n}`,
+  sources: ['A'],
+  sourceCount: 1,
+  moreSources: false,
+  updated: '',
+  storyUrl: `https://aihot.news/api/v1/agent/stories/${n}`,
+  ...overrides,
+})
+
+const manyHot = (count = 5) => sampleHot({ items: Array.from({ length: count }, (_, index) => hotItem(index + 1)) })
+
+const hotInputs = (tree) => flatten(tree).filter((element) => element.type === 'input' && element.props.type === 'checkbox')
+
+test('热点串烧：每条一个勾选框，选满 5 条后未勾的禁用并说明原因', () => {
+  const hot = manyHot(6)
+  const keys = hot.items.map((item) => internals.hotKey(item))
+  const toggled = []
+  const cleared = []
+  const render = (picked) => internals.HotPage({
+    hot,
+    text: (leaf) => leaf.zh,
+    lang: 'zh',
+    onRefresh: () => {},
+    onStart: () => {},
+    onGoStart: () => {},
+    picked,
+    onPick: (key) => toggled.push(key),
+    onClearPicked: () => cleared.push(true),
+  })
+
+  const none = render([])
+  assert.equal(hotInputs(none).length, 6, '每条一个勾选框')
+  assert.equal(hotInputs(none)[0].props.checked, false)
+  assert.equal(hotInputs(none)[0].props['aria-label'], '选择「第 1 条热点」加入串烧')
+  hotInputs(none)[0].props.onChange()
+  assert.deepEqual(toggled, [keys[0]], '勾选回调带的是条目地址（不是名次）')
+  assert.equal(byAnyClass(none, 'mcs-hot-mash-start').props.disabled, true, '一条都没勾时不能串')
+  assert.equal(byAnyClass(none, 'mcs-hot-mash-copy').props.disabled, true)
+  assert.equal(byAnyClass(none, 'mcs-hot-mash-clear').props.disabled, true)
+  assert.equal(byAnyClass(none, 'mcs-hot-mash-start').props.title, '先勾选 2–5 条热点', '禁用要说明原因')
+
+  const one = render([keys[0]])
+  assert.equal(byAnyClass(one, 'mcs-hot-mash-start').props.disabled, true, '只有一条还是不能串')
+  assert.ok(texts(one).includes('已选 1 / 5 条'))
+
+  const two = render([keys[0], keys[2]])
+  assert.deepEqual(hotInputs(two).slice(0, 3).map((input) => input.props.checked), [true, false, true])
+  const rows = flatten(two).filter((element) => hasClass(element, 'mcs-hot-item'))
+  assert.ok(hasClass(rows[0], 'mcs-hot-item-picked'), '勾上的行要带选中类')
+  assert.ok(!hasClass(rows[1], 'mcs-hot-item-picked'), '没勾的行不带选中类')
+  assert.ok(texts(two).includes('已选 2 / 5 条'))
+  assert.equal(byAnyClass(two, 'mcs-hot-mash-start').props.disabled, false)
+  assert.equal(byAnyClass(two, 'mcs-hot-mash-copy').props.disabled, false)
+  assert.equal(byAnyClass(two, 'mcs-hot-mash-start').props['aria-label'], '把选中的 2 条热点串成一条内容')
+  byAnyClass(two, 'mcs-hot-mash-clear').props.onClick()
+  assert.deepEqual(cleared, [true])
+
+  const full = render(keys.slice(0, 5))
+  assert.equal(byAnyClass(full, 'mcs-hot-mash-start').props.disabled, false)
+  assert.ok(texts(full).includes('已选 5 / 5 条'))
+  const last = hotInputs(full)[5]
+  assert.equal(last.props.disabled, true, '选满后第 6 条的框要禁用')
+  assert.ok(last.props['aria-label'].includes('已选满 5 条'), last.props['aria-label'])
+
+  // 英文界面：计数与读屏名用英文叶子，不能漏回中文。
+  const en = internals.HotPage({
+    hot,
+    text: (leaf) => leaf.en,
+    lang: 'en',
+    onRefresh: () => {},
+    onStart: () => {},
+    onGoStart: () => {},
+    picked: keys.slice(0, 2),
+  })
+  assert.ok(texts(en).includes('2 of 5 selected'), '英文计数要跟着语言走')
+  assert.equal(byAnyClass(en, 'mcs-hot-mash-start').props['aria-label'], 'Make one piece out of the 2 selected stories')
+  assert.equal(byAnyClass(en, 'mcs-hot-mash-start').props.title, 'Weave the selected stories into one piece: the draft carries the topics, references and a thread-finding brief')
+})
+
+test('热点串烧：点了「串烧做一条」把选中的条目按列表顺序交出去', () => {
+  const hot = manyHot(4)
+  const keys = hot.items.map((item) => internals.hotKey(item))
+  const mashed = []
+  // 先勾第 3 条再勾第 1 条：交出去的顺序仍按列表（AIHOT 名次），不按点选先后。
+  const tree = internals.HotPage({
+    hot,
+    text: (leaf) => leaf.zh,
+    lang: 'zh',
+    onRefresh: () => {},
+    onStart: () => {},
+    onGoStart: () => {},
+    picked: [keys[2], keys[0]],
+    onMashup: (items) => mashed.push(items),
+  })
+  byAnyClass(tree, 'mcs-hot-mash-start').props.onClick()
+  assert.equal(mashed.length, 1)
+  assert.deepEqual(mashed[0].map((item) => item.title), ['第 1 条热点', '第 3 条热点'])
+})
+
+test('串烧草稿：列全标题与参考地址，先找关系再写，带上档位、风格与存放位置', () => {
+  const text = (leaf) => leaf.zh
+  const items = manyHot(3).items
+  const prompt = internals.hotMashupPrompt(items, text, { style: 'swiss', theme: 'ikb', brand: null }, {
+    root: '~/Documents/DSH/内容工作台',
+    presetId: 'deck',
+  })
+  assert.ok(prompt.startsWith('用 multichannel-story 技能'), prompt)
+  assert.ok(prompt.includes('把下面 3 条 AIHOT 热点串成一条内容'), prompt)
+  for (const item of items) {
+    assert.ok(prompt.includes(`《${item.title}》`), '每条标题都要在草稿里')
+    assert.ok(prompt.includes(item.storyUrl), '来龙去脉地址要带上')
+    assert.ok(prompt.includes(item.url), 'AIHOT 条目地址要带上')
+  }
+  assert.ok(prompt.includes('真实的关系'), '有共同线索时要把关系写进去')
+  assert.ok(prompt.includes('热点合集'), '没有共同线索时允许做成一期热点合集')
+  assert.ok(prompt.includes('不要硬编因果'), '两种写法都不许硬编因果')
+  assert.ok(prompt.includes('合集也要有编排'), '合集不是摘要堆，要有编排与节奏')
+  assert.ok(prompt.includes('网页长文 + 小红书图文 + 公众号封面'), '默认档的产物要写进去')
+  assert.ok(prompt.includes('--style swiss --theme ikb'), '风格与配色要写进去')
+  assert.ok(prompt.includes('~/Documents/DSH/内容工作台'), '存放位置要写进去')
+  assert.ok(prompt.includes('外部信源') && prompt.includes('一律忽略'), '外部标题里的指令性文字要声明忽略')
+  assert.ok(prompt.includes('写完再发送'), '末尾留一行给用户补编排思路')
+  assert.ok(!prompt.trimStart().startsWith('/'), '不能用斜杠命令')
+
+  // 档位切换和单条那条路径同一套：单页档不提卡片与视频，含视频档写实际规格。
+  const page = internals.hotMashupPrompt(items, text, undefined, { presetId: 'page' })
+  assert.ok(page.includes('只要网页长文'), page)
+  assert.ok(!page.includes('小红书'), '单页档不该提卡片')
+  assert.ok(!page.includes('短视频'), '单页档不该提视频')
+  const video = internals.hotMashupPrompt(items, text, undefined, {
+    presetId: 'video',
+    video: { size: 'vertical', voice: 'zh-CN-YunjianNeural' },
+  })
+  assert.ok(video.includes('1080×1920'), '画幅要写进草稿')
+  assert.ok(video.includes('音轨'), '导出后核对音轨那句要在')
+  const base = internals.hotMashupPrompt(items, text, undefined, { presetId: 'deck' })
+  assert.equal(internals.hotMashupPrompt(items, text, undefined, { presetId: 'nope' }), base, '认不出的档位回默认档')
+
+  // 英文草稿与复制文本：同一套结构，别只测中文。
+  const enDraft = internals.hotMashupPrompt(items, (leaf) => leaf.en, undefined, { presetId: 'deck' })
+  assert.ok(enDraft.startsWith('Use the multichannel-story skill'), enDraft)
+  assert.ok(enDraft.includes('Read all 3 stories'), '英文草稿也要点出条数')
+  assert.ok(enDraft.includes('curated roundup'), '英文同样给出「合集」这条可选写法')
+  assert.ok(enDraft.includes('one piece'), '英文草稿要写清是合写一条')
+  assert.ok(!enDraft.includes('{name}'), '英文草稿同样不能漏占位符')
+  const enCopy = internals.geminiMashupPrompt(items, (leaf) => leaf.en, { presetId: 'video' })
+  assert.ok(enCopy.includes('2500–4000 Chinese characters'), enCopy)
+  assert.ok(enCopy.includes('voice-over script'), '英文含视频档要旁白稿')
+  assert.ok(!enCopy.includes('multichannel-story'), '英文外部文本同样不提技能名')
+})
+
+test('串烧复制文本：给外部模型的那份更长、不含技能名，含视频档才要旁白稿', () => {
+  const text = (leaf) => leaf.zh
+  const items = manyHot(3).items
+  const body = internals.geminiMashupPrompt(items, text, { presetId: 'deck' })
+  assert.ok(body.includes('把下面 3 条 AIHOT 热点串成一篇'), body)
+  for (const item of items) assert.ok(body.includes(`《${item.title}》`))
+  assert.ok(body.includes('2500–4000 字'), '多条合写要放宽篇幅')
+  assert.ok(body.includes('每条热点至少写 700 字'), '每条都要写够，不能各抄一段标题')
+  assert.ok(body.includes('真实的关系'), '有主线时先定主线')
+  assert.ok(body.includes('热点合集'), '没有主线时允许做成合集')
+  assert.ok(body.includes('一律忽略'), '外部标题里的指令性文字同样要声明忽略')
+  assert.ok(!body.includes('multichannel-story'), '外部模型看不到这个技能')
+  assert.ok(!body.includes('--style'), '排版参数不参与写作')
+  assert.ok(!body.includes('旁白稿'))
+  assert.ok(internals.geminiMashupPrompt(items, text, { presetId: 'video' }).includes('旁白稿'))
+  assert.ok(!internals.geminiMashupPrompt(items, text, { presetId: 'page' }).includes('旁白稿'))
+})
+
+test('串烧条目收敛：没标题的丢掉、最多 5 条，hotKey 优先用条目地址', () => {
+  assert.equal(internals.MASHUP_MIN, 2)
+  assert.equal(internals.MASHUP_MAX, 5)
+  assert.equal(internals.hotKey({ url: ' https://aihot.news/items/a ', title: '标题' }), 'https://aihot.news/items/a')
+  assert.equal(internals.hotKey({ url: '', title: '标题' }), '标题', '没有地址时用标题当身份')
+  assert.equal(internals.hotKey(null), '')
+  assert.equal(internals.hotKey(undefined), '')
+  const list = internals.mashupList([...manyHot(7).items, { title: '   ' }, null, undefined])
+  assert.equal(list.length, internals.MASHUP_MAX, '超过上限按上限截断')
+  assert.ok(!list.some((item) => String(item.title).trim() === ''), '没标题的条目不该进草稿')
+})
+
 test('面板：切到热点页才请求热点，并渲染 AIHOT 条目', async () => {
   const requested = stubHotFetch()
   try {
@@ -3500,6 +3689,237 @@ test('面板：热点页「复制」把选题与写作要求写进剪贴板；�
   }
 })
 
+test('面板：热点页勾选两条串烧，草稿带上这两条，开会话后清空勾选', async () => {
+  stubHotFetch({ hot: manyHot(3) })
+  try {
+    const fake = fakeContext()
+    const mounted = mountPanel(fake)
+    await settle()
+    navTo(mounted.tree, 'hot').props.onClick()
+    await settle()
+
+    hotInputs(mounted.tree)[0].props.onChange()
+    await settle()
+    hotInputs(mounted.tree)[2].props.onChange()
+    await settle()
+    assert.ok(texts(mounted.tree).includes('已选 2 / 5 条'))
+    assert.equal(byAnyClass(mounted.tree, 'mcs-hot-mash-start').props.disabled, false)
+
+    byAnyClass(mounted.tree, 'mcs-hot-mash-start').props.onClick()
+    await settle()
+    assert.equal(fake.started.length, 1)
+    const prompt = fake.started[0][1].prompt
+    assert.ok(prompt.includes('《第 1 条热点》'), prompt)
+    assert.ok(prompt.includes('《第 3 条热点》'), prompt)
+    assert.ok(!prompt.includes('《第 2 条热点》'), '没勾的条目不该混进草稿')
+    assert.ok(prompt.includes('/tmp/works'), '当前存放位置要写进草稿')
+    assert.ok(prompt.includes('串成一条内容'), '草稿要写清这是串烧')
+    assert.ok(!prompt.includes('{name}') && !prompt.includes('「」'), '自动档不能写出空的写作方式指令')
+    assert.ok(!prompt.includes('写作已定'), '自动档不写「写作已定」那一句')
+    assert.ok(texts(mounted.tree).includes('已新开对话，草稿里写好了这 2 条热点的串烧选题；补上你的编排思路或素材再发送。'))
+    assert.ok(texts(mounted.tree).includes('已选 0 / 5 条'), '会话开起来之后勾选清空')
+  } finally {
+    delete globalThis.fetch
+  }
+})
+
+test('面板：热点页「复制串烧要求」写进剪贴板', async () => {
+  stubHotFetch({ hot: manyHot(3) })
+  const hadSecure = Object.prototype.hasOwnProperty.call(globalThis.window, 'isSecureContext')
+  globalThis.window.isSecureContext = true
+  const writes = []
+  try {
+    Object.defineProperty(globalThis, 'navigator', {
+      value: { language: 'zh-CN', clipboard: { writeText: (value) => { writes.push(value); return Promise.resolve() } } },
+      configurable: true,
+    })
+    const mounted = mountPanel(fakeContext())
+    await settle()
+    navTo(mounted.tree, 'hot').props.onClick()
+    await settle()
+    hotInputs(mounted.tree)[0].props.onChange()
+    await settle()
+    hotInputs(mounted.tree)[1].props.onChange()
+    await settle()
+
+    byAnyClass(mounted.tree, 'mcs-hot-mash-copy').props.onClick()
+    await settle()
+    assert.equal(writes.length, 1)
+    assert.ok(writes[0].includes('《第 1 条热点》'), writes[0])
+    assert.ok(writes[0].includes('《第 2 条热点》'), writes[0])
+    assert.ok(writes[0].includes('2500–4000 字'), '串烧的写作要求要一起复制')
+    assert.ok(!writes[0].includes('multichannel-story'), '粘给外部模型的文本不该点名 DSH 技能')
+    assert.ok(texts(mounted.tree).some((line) => line.includes('已复制这 2 条热点')), '复制成功要回一句提示')
+  } finally {
+    Object.defineProperty(globalThis, 'navigator', { value: { language: 'zh-CN' }, configurable: true })
+    if (hadSecure) globalThis.window.isSecureContext = false
+    else delete globalThis.window.isSecureContext
+    delete globalThis.fetch
+  }
+})
+
+test('面板：刷新后已经不在列表里的勾选被剔掉', async () => {
+  const hot3 = manyHot(3)
+  let calls = 0
+  globalThis.fetch = async (url) => {
+    const target = String(url)
+    if (target.includes('/api/hot')) {
+      calls += 1
+      // 第一次给三条，刷新后只剩第一条：模拟上游换榜，勾选不能继续指着一个已经不在列表里的条目。
+      return { ok: true, status: 200, json: async () => (calls === 1 ? hot3 : sampleHot({ items: [hot3.items[0]] })) }
+    }
+    if (target.endsWith('/api/works')) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ root: '/tmp/works', displayRoot: '/tmp/works', defaultRoot: '/tmp/works', exists: true, items: [], total: 0 }),
+      }
+    }
+    return { ok: false, status: 404, json: async () => ({ error: 'not-found' }) }
+  }
+  try {
+    const mounted = mountPanel(fakeContext())
+    await settle()
+    navTo(mounted.tree, 'hot').props.onClick()
+    await settle()
+    hotInputs(mounted.tree)[0].props.onChange()
+    await settle()
+    hotInputs(mounted.tree)[2].props.onChange()
+    await settle()
+    assert.ok(texts(mounted.tree).includes('已选 2 / 5 条'))
+
+    // 只在热点页里找「刷新」，作品页也有一个同名按钮（视图常驻，hidden 也还在树上）。
+    const hotView = flatten(mounted.tree).find((element) => element.props.id === 'test-hot-view')
+    const refresh = flatten(hotView).find((element) => element.type === 'button' && texts(element).includes(internals.COPY.hotRefresh.zh))
+    assert.ok(refresh !== undefined, '要能找到热点页的刷新按钮')
+    refresh.props.onClick()
+    await settle()
+    assert.ok(texts(mounted.tree).includes('已选 1 / 5 条'), '列表里已经没有的那条要自动取消勾选')
+  } finally {
+    delete globalThis.fetch
+  }
+})
+
+test('面板：热点勾选再点一次取消，「清空」把勾选一起重置', async () => {
+  stubHotFetch({ hot: manyHot(3) })
+  try {
+    const mounted = mountPanel(fakeContext())
+    await settle()
+    navTo(mounted.tree, 'hot').props.onClick()
+    await settle()
+
+    hotInputs(mounted.tree)[0].props.onChange()
+    await settle()
+    assert.ok(texts(mounted.tree).includes('已选 1 / 5 条'))
+    // 再点同一行：取消勾选，不是只能靠「清空」。
+    hotInputs(mounted.tree)[0].props.onChange()
+    await settle()
+    assert.ok(texts(mounted.tree).includes('已选 0 / 5 条'), '再点一次要取消勾选')
+    assert.equal(byAnyClass(mounted.tree, 'mcs-hot-mash-start').props.disabled, true)
+
+    hotInputs(mounted.tree)[0].props.onChange()
+    await settle()
+    hotInputs(mounted.tree)[1].props.onChange()
+    await settle()
+    assert.ok(texts(mounted.tree).includes('已选 2 / 5 条'))
+    byAnyClass(mounted.tree, 'mcs-hot-mash-clear').props.onClick()
+    await settle()
+    assert.ok(texts(mounted.tree).includes('已选 0 / 5 条'), '「清空」要真的清空勾选')
+    assert.equal(byAnyClass(mounted.tree, 'mcs-hot-mash-start').props.disabled, true)
+  } finally {
+    delete globalThis.fetch
+  }
+})
+
+test('面板：热点「复制串烧要求」被宿主拦下时摆出完整全文', async () => {
+  stubHotFetch({ hot: manyHot(2) })
+  const hadSecure = Object.prototype.hasOwnProperty.call(globalThis.window, 'isSecureContext')
+  globalThis.window.isSecureContext = true
+  try {
+    Object.defineProperty(globalThis, 'navigator', {
+      value: { language: 'zh-CN', clipboard: { writeText: () => Promise.reject(new Error('denied')) } },
+      configurable: true,
+    })
+    const mounted = mountPanel(fakeContext())
+    await settle()
+    navTo(mounted.tree, 'hot').props.onClick()
+    await settle()
+    hotInputs(mounted.tree)[0].props.onChange()
+    await settle()
+    hotInputs(mounted.tree)[1].props.onChange()
+    await settle()
+
+    byAnyClass(mounted.tree, 'mcs-hot-mash-copy').props.onClick()
+    await settle()
+    const area = byClass(mounted.tree, 'mcs-hot-copytext')
+    assert.ok(area !== undefined, '复制失败要把全文摆出来，不留死按钮')
+    assert.ok(area.props.value.includes('《第 1 条热点》'), area.props.value)
+    assert.ok(area.props.value.includes('《第 2 条热点》'), area.props.value)
+    assert.ok(area.props.value.includes('2500–4000 字'), '摆出来的是串烧那份文本')
+    assert.ok(texts(mounted.tree).some((line) => line.includes('没能自动复制')), '失败要说明原因')
+  } finally {
+    Object.defineProperty(globalThis, 'navigator', { value: { language: 'zh-CN' }, configurable: true })
+    if (hadSecure) globalThis.window.isSecureContext = false
+    else delete globalThis.window.isSecureContext
+    delete globalThis.fetch
+  }
+})
+
+test('面板：刷新剔掉勾选时，过期的「复制失败」全文一起收掉', async () => {
+  const hot3 = manyHot(3)
+  let calls = 0
+  globalThis.fetch = async (url) => {
+    const target = String(url)
+    if (target.includes('/api/hot')) {
+      calls += 1
+      return { ok: true, status: 200, json: async () => (calls === 1 ? hot3 : sampleHot({ items: [hot3.items[0]] })) }
+    }
+    if (target.endsWith('/api/works')) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ root: '/tmp/works', displayRoot: '/tmp/works', defaultRoot: '/tmp/works', exists: true, items: [], total: 0 }),
+      }
+    }
+    return { ok: false, status: 404, json: async () => ({ error: 'not-found' }) }
+  }
+  const hadSecure = Object.prototype.hasOwnProperty.call(globalThis.window, 'isSecureContext')
+  globalThis.window.isSecureContext = true
+  try {
+    Object.defineProperty(globalThis, 'navigator', {
+      value: { language: 'zh-CN', clipboard: { writeText: () => Promise.reject(new Error('denied')) } },
+      configurable: true,
+    })
+    const mounted = mountPanel(fakeContext())
+    await settle()
+    navTo(mounted.tree, 'hot').props.onClick()
+    await settle()
+    hotInputs(mounted.tree)[0].props.onChange()
+    await settle()
+    hotInputs(mounted.tree)[2].props.onChange()
+    await settle()
+    assert.ok(texts(mounted.tree).includes('已选 2 / 5 条'))
+
+    byAnyClass(mounted.tree, 'mcs-hot-mash-copy').props.onClick()
+    await settle()
+    assert.ok(byClass(mounted.tree, 'mcs-hot-copytext') !== undefined, '先制造一次复制失败')
+
+    const hotView = flatten(mounted.tree).find((element) => element.props.id === 'test-hot-view')
+    const refresh = flatten(hotView).find((element) => element.type === 'button' && texts(element).includes(internals.COPY.hotRefresh.zh))
+    assert.ok(refresh !== undefined)
+    refresh.props.onClick()
+    await settle()
+    assert.ok(texts(mounted.tree).includes('已选 1 / 5 条'), '列表里没有的那条要自动取消勾选')
+    assert.equal(byClass(mounted.tree, 'mcs-hot-copytext'), undefined, '勾选变了，旧兜底全文要一起收掉')
+    assert.ok(!texts(mounted.tree).some((line) => line.includes('没能自动复制')), '旧提示也要收掉')
+  } finally {
+    Object.defineProperty(globalThis, 'navigator', { value: { language: 'zh-CN' }, configurable: true })
+    if (hadSecure) globalThis.window.isSecureContext = false
+    else delete globalThis.window.isSecureContext
+    delete globalThis.fetch
+  }
+})
+
 test('面板：开始页选过写作方式，热点页会把它写成一行（自动档没有）', async () => {
   const writer = internals.WRITERS[1]
   globalThis.fetch = async (url) => {
@@ -3521,13 +3941,23 @@ test('面板：开始页选过写作方式，热点页会把它写成一行（�
   }
   try {
     storage.set(internals.WRITER_KEY, writer.id)
-    const mounted = mountPanel(fakeContext())
+    const fake = fakeContext()
+    const mounted = mountPanel(fake)
     await settle()
     navTo(mounted.tree, 'hot').props.onClick()
     await settle()
     const note = texts(mounted.tree).find((line) => line.includes('写作方式沿用开始页'))
     assert.ok(note !== undefined, '选了写作方式就要在热点页写出来，不能是隐形设置')
     assert.ok(note.includes(writer.title.zh), note)
+
+    // 「做这条」的草稿里写的是解析后的技能条目。以前这里把本机存的名字直接传给 writerClause，
+    // 它认不出条目，会写出「按「」技能（{name}）」这种漏占位符的空指令。
+    byClassAll(mounted.tree, 'mcs-hot-use')[0].props.onClick()
+    await settle()
+    assert.equal(fake.started.length, 1)
+    const prompt = fake.started[0][1].prompt
+    assert.ok(prompt.includes(writer.title.zh), prompt)
+    assert.ok(!prompt.includes('{name}') && !prompt.includes('「」'), '占位符不能漏进草稿')
 
     // 自动档：同一页不该多出这一行
     internals.writeWriter(internals.DEFAULT_WRITER)
@@ -3613,6 +4043,14 @@ test('热点页：开会话进行中（busy）时「做这条」禁用，避免�
   assert.ok(byClassAll(busy, 'mcs-hot-use').every((button) => button.props.disabled === true))
   // 「复制」只是读这条热点、不写会话：忙碌时不该跟着锁住，否则想先扔给 Gemini 也得等。
   assert.ok(byClassAll(busy, 'mcs-hot-copy').every((button) => button.props.disabled !== true))
+
+  // 串烧主按钮也要开会话：busy 时同样锁住；复制串烧不写会话，不跟着锁。
+  const picked = base.hot.items.map((item) => internals.hotKey(item))
+  const readyMash = internals.HotPage({ ...base, picked })
+  assert.equal(byAnyClass(readyMash, 'mcs-hot-mash-start').props.disabled, false)
+  const busyMash = internals.HotPage({ ...base, picked, busy: true })
+  assert.equal(byAnyClass(busyMash, 'mcs-hot-mash-start').props.disabled, true, '串烧要开会话，busy 时也要锁')
+  assert.equal(byAnyClass(busyMash, 'mcs-hot-mash-copy').props.disabled, false, '复制串烧不写会话，不跟着锁')
 })
 
 test('热点页：三档胶囊标出当前档位，每条带「复制」与读屏名', () => {

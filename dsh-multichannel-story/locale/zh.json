@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "内容工作台",
-    "description": "把一篇文章做成网页长文、小红书图文和公众号封面，可选再加一条短视频；产物存到 ~/Documents/DSH/内容工作台，侧栏「内容工作台」一键开跑，热点取 AIHOT。",
+    "description": "把一篇文章做成网页长文、小红书图文和公众号封面，可选再加一条短视频；产物存到 ~/Documents/DSH/内容工作台，侧栏「内容工作台」一键开跑，热点取 AIHOT（可多选 2–5 条串成一条）。",
     "detail": "docs/DETAIL.zh.md"
   }
 }

@@ -14,9 +14,12 @@ import {
   HOT_TTL_MS,
   createHotService,
   fetchAihotHot,
+  fetchSourceHot,
   parseAihotHot,
+  parseRssHot,
   parseSourceLine,
   safeAihotUrl,
+  safeSourceUrl,
 } from '../hot.js'
 
 /** 一份和 AIHOT 实际返回同形状的样例（只留 3 条，覆盖三种信源写法）。 */
@@ -113,6 +116,16 @@ test('parseSourceLine：两种信源写法，缺字段也不抛', () => {
   assert.deepEqual(parseSourceLine('   来龙去脉：https://aihot.news/x'), { sources: [], sourceCount: 0, more: false, updated: '' })
 })
 
+test('parseSourceLine：信源名不在解析层截断（AIHOT 规则要求保留来源信息）', () => {
+  // 20 个名字：显示层会收敛到 12 个，但 payload 必须保留全量，不然悬浮提示里就少了来源。
+  const names = Array.from({ length: 20 }, (_, index) => `源${index + 1}`)
+  const parsed = parseSourceLine(`   信源：${names.join('、')}（20 个）`)
+  assert.equal(parsed.sources.length, 20, '解析层不能截断')
+  assert.deepEqual(parsed.sources, names)
+  assert.equal(parsed.sourceCount, 20)
+  assert.equal(parsed.more, false, '没有「等」，总数与列出的名字数一致')
+})
+
 test('解析：标题里的控制字符被清掉（U+0000 / U+007F 等）', () => {
   const raw = `# 热点\n\n第 1 名：[标题${String.fromCharCode(0)}带${String.fromCharCode(127)}控制字符](https://aihot.news/items/a)\n   信源：A（1 个）\n`
   const parsed = parseAihotHot(raw)
@@ -154,6 +167,8 @@ test('fetchAihotHot：带压缩与 Agent UA，返回结构化结果', async () =
   assert.equal(result.source, 'aihot')
   assert.equal(result.label, 'AIHOT')
   assert.equal(result.site, 'https://aihot.news')
+  assert.equal(result.kind, 'ranked', 'AIHOT 是多信源聚合的热度榜')
+  assert.equal(result.availableSources.length, HOT_SOURCES.length, 'payload 要带上可切换的来源清单')
   assert.equal(result.items.length, 3)
   assert.ok(!Number.isNaN(Date.parse(result.fetchedAt)))
 })
@@ -384,4 +399,200 @@ test('解析：超过 MAX_ITEMS 时截断，最后一条不会吃到下一条的
   assert.equal(parsed.items.length, 30)
   assert.deepEqual(parsed.items[29].sources, ['S30'])
   assert.ok(parsed.items[29].storyUrl.endsWith('/stories/30'))
+})
+
+// ---------------------------------------------------------------- 多来源
+
+/**
+ * 和 少数派 实际返回同形状：CDATA 标题与链接、带时区的 pubDate。
+ * 只登记两家：AIHOT + 少数派。InfoQ 的 robots 明确 Disallow `/feed/`，Solidot 的条款要求
+ * 复制/转发需事先书面同意，两者都不接（见 README「来源与版权」）。
+ */
+const RSS_SAMPLE = `<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0"><channel>
+<title>少数派</title>
+<item>
+<title><![CDATA[古腾堡项目下线两周后重新上线]]></title>
+<link><![CDATA[https://sspai.com/post/86101]]></link>
+<description><![CDATA[正文不进界面]]></description>
+<pubDate>Mon, 07 Dec 2026 18:52:56 +0800</pubDate>
+</item>
+<item>
+<title>LibreOffice &amp; 周下载量 &#39;破百万&#39;</title>
+<link>https://sspai.com/post/86100</link>
+<pubDate>Mon, 07 Dec 2026 18:29:55 +0800</pubDate>
+</item>
+</channel></rss>`
+
+const sourceById = (id) => HOT_SOURCES.find((item) => item.id === id)
+
+test('HOT_SOURCES：登记表自洽，只有 AIHOT 是热度榜且只登记两家', () => {
+  assert.deepEqual(HOT_SOURCES.map((item) => item.id), ['aihot', 'sspai'], '只剩 AIHOT 与少数派：InfoQ 因 robots 禁止 feed 不接入，Solidot 已移除')
+  assert.equal(new Set(HOT_SOURCES.map((item) => item.id)).size, HOT_SOURCES.length, 'id 不能重复')
+  for (const source of HOT_SOURCES) {
+    assert.ok(source.url.startsWith('https://'), `${source.id} 的地址必须是 https`)
+    assert.ok(source.site.startsWith('https://'), `${source.id} 的站点必须是 https`)
+    assert.ok(Array.isArray(source.allowedHosts) && source.allowedHosts.length > 0, `${source.id} 要有自己的链接白名单`)
+    assert.ok(['ranked', 'latest'].includes(source.kind), `${source.id} 的语义要标明`)
+    assert.ok(['aihot', 'rss'].includes(source.format), `${source.id} 的解析格式要标明`)
+    assert.equal(typeof source.label, 'string')
+    assert.notEqual(source.label, '')
+  }
+  assert.deepEqual(HOT_SOURCES.filter((item) => item.kind === 'ranked').map((item) => item.id), ['aihot'],
+    '编辑制媒体的 feed 是发布时间倒序，不能标成热度榜')
+})
+
+test('parseRssHot：CDATA、实体与时间都能解，条目形状与 AIHOT 一致', () => {
+  const parsed = parseRssHot(RSS_SAMPLE, sourceById('sspai'))
+  assert.equal(parsed.title, '少数派')
+  assert.equal(parsed.note, '', 'RSS 没有 AIHOT 那种说明段，不要编一句出来')
+  assert.deepEqual(parsed.items.map((item) => item.rank), [1, 2])
+  assert.equal(parsed.items[0].title, '古腾堡项目下线两周后重新上线')
+  assert.equal(parsed.items[0].url, 'https://sspai.com/post/86101')
+  assert.equal(parsed.items[1].title, "LibreOffice & 周下载量 '破百万'", 'CDATA 与 &amp; / &#39; 都要解回字符')
+  assert.deepEqual(parsed.items[0].sources, [], '单个编辑制来源没有「几个信源」这回事')
+  assert.equal(parsed.items[0].sourceCount, 0)
+  assert.equal(parsed.items[0].moreSources, false)
+  assert.equal(parsed.items[0].storyUrl, '', '没有来龙去脉页就别造一个')
+  assert.equal(parsed.items[0].updated, '12-07 18:52', '按北京时间显示成 MM-DD HH:mm')
+})
+
+test('parseRssHot：Atom 的 <link href> 与 <updated> 也认', () => {
+  const xml = `<feed><title>少数派</title><entry>
+    <title>一条 Atom 条目</title>
+    <link href="https://sspai.com/post/1"/>
+    <updated>2026-12-07T19:00:32Z</updated>
+  </entry></feed>`
+  const parsed = parseRssHot(xml, sourceById('sspai'))
+  assert.equal(parsed.title, '少数派', 'Atom 没有 channel 时退回登记名')
+  assert.equal(parsed.items.length, 1)
+  assert.equal(parsed.items[0].url, 'https://sspai.com/post/1')
+  assert.equal(parsed.items[0].updated, '12-08 03:00', 'UTC 19:00 = 北京时间次日 03:00')
+})
+
+test('parseRssHot：外部域名、明文 http、空标题都不进列表', () => {
+  const xml = `<rss><channel><title>少数派</title>
+    <item><title>正常一篇</title><link>https://sspai.com/post/1</link></item>
+    <item><title>外链</title><link>https://evil.com/x</link></item>
+    <item><title>明文</title><link>http://sspai.com/post/2</link></item>
+    <item><title>子域</title><link>https://m.sspai.com/post/3</link></item>
+    <item><title>   </title><link>https://sspai.com/post/4</link></item>
+  </channel></rss>`
+  const parsed = parseRssHot(xml, sourceById('sspai'))
+  assert.deepEqual(parsed.items.map((item) => item.title), ['正常一篇', '外链', '明文', '子域'], '空标题条目跳过')
+  assert.equal(parsed.items[0].url, 'https://sspai.com/post/1')
+  assert.equal(parsed.items[1].url, '', '外部域名不进面板')
+  assert.equal(parsed.items[2].url, '', '明文 http 不认')
+  assert.equal(parsed.items[3].url, 'https://m.sspai.com/post/3', '该来源的子域放行')
+})
+
+test('parseRssHot：超过 30 条时截断，不跟着上游无限长', () => {
+  const items = Array.from({ length: 40 }, (_, index) => `<item><title>第 ${index + 1} 条</title><link>https://sspai.com/post/${index + 1}</link></item>`).join('')
+  const parsed = parseRssHot(`<rss><channel><title>S</title>${items}</channel></rss>`, sourceById('sspai'))
+  assert.equal(parsed.items.length, 30)
+  assert.equal(parsed.items[29].rank, 30)
+})
+
+test('parseRssHot：超范围数字实体不抛错，也不拖垮同批其它条目', () => {
+  // String.fromCodePoint 对 > 0x10FFFF 的码点会抛 RangeError；一条标题就能把整个 feed 打成
+  // 「解析失败」，还会被上层归一成「网络错误」——所以越界实体必须丢掉而不是抛。
+  const xml = `<rss><channel><title>S</title>
+    <item><title>坏实体 &#99999999999; 与 &#x110000; 残留</title><link>https://sspai.com/post/1</link></item>
+    <item><title>正常一条</title><link>https://sspai.com/post/2</link></item>
+  </channel></rss>`
+  const parsed = parseRssHot(xml, sourceById('sspai'))
+  assert.equal(parsed.items.length, 2, '一条坏标题不能把整份 feed 判成解析失败')
+  assert.equal(parsed.items[0].title, '坏实体 与 残留', '越界码点丢掉，其余文字保留')
+  assert.equal(parsed.items[1].title, '正常一条')
+})
+
+test('parseRssHot：没有时区的时间串不编时间（避免按机器本地时区猜）', () => {
+  const xml = `<rss><channel><title>S</title>
+    <item><title>无时区一条</title><link>https://sspai.com/post/1</link><pubDate>Mon, 07 Dec 2026 18:52:56</pubDate></item>
+    <item><title>带时区一条</title><link>https://sspai.com/post/2</link><pubDate>Mon, 07 Dec 2026 18:52:56 +0800</pubDate></item>
+  </channel></rss>`
+  const parsed = parseRssHot(xml, sourceById('sspai'))
+  assert.equal(parsed.items[0].updated, '', '没有时区就不显示时间，不按本地时区猜')
+  assert.equal(parsed.items[1].updated, '12-07 18:52')
+})
+
+test('safeSourceUrl：每个来源只放行自己的域名（含子域）', () => {
+  const sspai = sourceById('sspai')
+  const aihot = sourceById('aihot')
+  assert.equal(safeSourceUrl('https://sspai.com/post/1', sspai), 'https://sspai.com/post/1')
+  assert.equal(safeSourceUrl('https://m.sspai.com/post/1', sspai), 'https://m.sspai.com/post/1')
+  assert.equal(safeSourceUrl('https://aihot.news/items/a', sspai), null, '别的源的白名单不能串用')
+  assert.equal(safeSourceUrl('https://sspai.com/post/1', aihot), null)
+  assert.equal(safeSourceUrl('https://sspai.com.evil.com/x', sspai), null, '域名后缀不能冒充')
+  assert.equal(safeSourceUrl('https://sspai.com/post/1', { allowedHosts: [] }), null, '没登记白名单的来源一个链接都不放')
+  assert.equal(safeSourceUrl('javascript:alert(1)', sspai), null)
+  assert.equal(safeSourceUrl('https://user:pass@sspai.com/post/1', sspai), null)
+})
+
+test('fetchSourceHot：RSS 源用 RSS Accept 与插件自己的 UA，payload 标明「最新」', async () => {
+  let seen
+  const result = await fetchSourceHot({
+    source: sourceById('sspai'),
+    fetchImpl: async (url, init) => {
+      seen = { url, init }
+      return okResponse(RSS_SAMPLE)
+    },
+  })
+  assert.equal(seen.url, 'https://sspai.com/feed')
+  assert.match(seen.init.headers['accept'], /application\/rss\+xml/u)
+  assert.match(seen.init.headers['accept-encoding'], /gzip/u)
+  assert.match(seen.init.headers['user-agent'], /dsh-multichannel-story/u)
+  assert.ok(!/aihot-skill/u.test(seen.init.headers['user-agent']), 'AIHOT 的 Agent 标识不能发给别的站')
+  assert.equal(result.source, 'sspai')
+  assert.equal(result.label, '少数派')
+  assert.equal(result.kind, 'latest', '编辑制媒体的 feed 是「最新」，不是「最热」')
+  assert.equal(result.items.length, 2)
+})
+
+test('fetchSourceHot：availableSources 只给画来源胶囊需要的字段', async () => {
+  const result = await fetchSourceHot({
+    source: sourceById('aihot'),
+    fetchImpl: async () => okResponse(SAMPLE),
+  })
+  assert.deepEqual(
+    [...new Set(result.availableSources.flatMap((item) => Object.keys(item)))].sort(),
+    ['id', 'kind', 'label'],
+    '地址、白名单与 UA 一律不出 Host：切换来源只回传 id',
+  )
+  assert.equal(result.availableSources.some((item) => 'url' in item || 'allowedHosts' in item), false)
+})
+
+test('fetchSourceHot：RSS 源失败同样归一成稳定错误码', async () => {
+  const call = async (fetchImpl) => {
+    try {
+      await fetchSourceHot({ source: sourceById('sspai'), fetchImpl })
+      return 'ok'
+    } catch (error) {
+      return error.code
+    }
+  }
+  assert.equal(await call(async () => ({ ok: false, status: 503, text: async () => '' })), 'http-503')
+  assert.equal(await call(async () => okResponse('<rss><channel></channel></rss>')), 'parse-failed', '一条都解析不出来时明确报错')
+})
+
+test('缓存：两个来源各存各的，互不串也不重复取', async () => {
+  let aihotRequests = 0
+  let sspaiRequests = 0
+  const service = createHotService({
+    fetchImpl: async (url) => {
+      if (String(url).includes('sspai')) {
+        sspaiRequests += 1
+        return okResponse(RSS_SAMPLE)
+      }
+      aihotRequests += 1
+      return okResponse(SAMPLE)
+    },
+  })
+  assert.equal((await service.get({ source: 'sspai' })).source, 'sspai')
+  assert.equal((await service.get({ source: 'aihot' })).source, 'aihot')
+  assert.equal(sspaiRequests, 1)
+  assert.equal(aihotRequests, 1)
+  assert.equal((await service.get({ source: 'sspai' })).cached, true, '各自 TTL 内走缓存')
+  assert.equal(sspaiRequests, 1)
+  assert.equal(aihotRequests, 1)
 })

@@ -13,11 +13,13 @@
  *    inside it, and "delete" (which moves a work folder into `<root>/.trash/`
  *    instead of destroying it — see works.js). Without a web server the panel
  *    degrades to a hint and the skill keeps working.
- * 3. Feeds the workbench's 热点 page from AIHOT (`https://aihot.news`): one
- *    anonymous, read-only GET of its "now trending" endpoint, parsed into
- *    structured items and cached in-process for a few minutes (see hot.js).
- *    This is the plugin's only outbound request; it is fixed to that one URL,
+ * 3. Feeds the workbench's 热点 page from a fixed allowlist of sources
+ *    (`HOT_SOURCES` in hot.js: AIHOT's "now trending" plus the 少数派 RSS feed):
+ *    one anonymous, read-only GET per source, parsed into structured items and
+ *    cached in-process per source for a few minutes.
+ *    The outbound URLs are fixed; the page never takes a user-supplied address,
  *    fails softly with a retryable error, and never writes anything.
+ *    Only titles and links are taken — no article body, no images.
  *
  * Deliberately narrow elsewhere:
  * - no `ctx.tools.register`, no prompt section, no event listener, so the
@@ -445,8 +447,9 @@ export function createWorksRouter({ store, requestRejection, hot = createHotServ
       return notFound(res)
     }
 
-    // 热点页的数据：默认来源是 AIHOT（hot.js 里固定登记的只读接口），
-    // `force=1` 表示用户点了「刷新」、绕开进程内 5 分钟缓存。
+    // 热点页的数据：来源登记在 hot.js 的 `HOT_SOURCES`（AIHOT + 少数派的 RSS），
+    // `source` 必须是登记过的 id（不拿用户输入拼地址），`force=1` 表示用户点了「刷新」、
+    // 绕开该来源的进程内 5 分钟缓存。
     if (rest === '/api/hot') {
       if (req.method !== 'GET') return sendJson(res, 405, { error: 'method' })
       const requested = url.searchParams.get('source') ?? DEFAULT_HOT_SOURCE
@@ -455,7 +458,7 @@ export function createWorksRouter({ store, requestRejection, hot = createHotServ
         const result = await hot.get({ source: requested, force: url.searchParams.get('force') === '1' })
         return sendJson(res, 200, result)
       } catch (error) {
-        // 上游（AIHOT）失败统一回 502：界面按 code 说明原因，并给一个「重试」。
+        // 上游失败统一回 502：界面按 code 说明原因，并给一个「重试」。
         // 不在 Host 侧重试或改请求别的地址——热点只是工作台的一个入口。
         const code = typeof error?.code === 'string' ? error.code : 'upstream'
         return sendJson(res, 502, { error: code, source: requested })

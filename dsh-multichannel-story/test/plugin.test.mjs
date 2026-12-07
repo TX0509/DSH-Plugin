@@ -26,6 +26,7 @@ import {
   readJson,
   withWorksRoot,
 } from '../index.js'
+import { HOT_SOURCES } from '../hot.js'
 import { POOL_PROVIDER_NAME } from '../pool-provider.js'
 import { createWorksStore, defaultWorksRoot } from '../works.js'
 
@@ -753,6 +754,22 @@ test('热点路由：默认拉 aihot，refresh 透传 force，形状原样给客
   await router(fakeReq({ url: `${WORKS_BASE}/api/hot?force=1`, headers: { host: '127.0.0.1:1' } }), second)
   assert.equal(second.status, 200)
   assert.equal(hot.calls[1].force, true, '「刷新」必须绕开缓存')
+
+  // 来源 id 原样交给热点服务：路由不拼地址、也不做任何来源相关的分支。
+  const third = fakeRes()
+  await router(fakeReq({ url: `${WORKS_BASE}/api/hot?source=sspai&force=1`, headers: { host: '127.0.0.1:1' } }), third)
+  assert.equal(third.status, 200)
+  assert.deepEqual(hot.calls[2], { source: 'sspai', force: true }, '切换来源要透传到 Host 的热点服务')
+
+  // 白名单跟着登记表走：登记过的每个 id 都放行（新增来源不会只在前端可见）。
+  for (const source of HOT_SOURCES) {
+    const ok = fakeRes()
+    await router(
+      fakeReq({ url: `${WORKS_BASE}/api/hot?source=${source.id}`, headers: { host: '127.0.0.1:1' } }),
+      ok,
+    )
+    assert.equal(ok.status, 200, `登记过的来源 ${source.id} 必须放行`)
+  }
 })
 
 test('热点路由：方法、来源与上游失败都回明确的错误码', async (t) => {

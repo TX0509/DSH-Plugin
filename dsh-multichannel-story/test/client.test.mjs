@@ -3276,6 +3276,28 @@ test('复制给外部模型：只带选题、参考与写作要求，不带 DSH 
   assert.ok(!internals.geminiPrompt(sampleHot().items[0], text, { presetId: 'page' }).includes('旁白稿'))
 })
 
+test('草稿与复制：来源名跟着来源走，不再写死 AIHOT', () => {
+  const text = (leaf) => leaf.zh
+  const item = { title: '一条少数派条目', url: 'https://sspai.com/post/1' }
+
+  // 全中文来源名两侧不加空格。
+  const prompt = internals.hotPrompt(item, text, undefined, { sourceLabel: '少数派' })
+  assert.ok(prompt.includes('按这条少数派热点'), prompt)
+  assert.ok(prompt.includes('少数派条目：https://sspai.com/post/1'), prompt)
+  assert.ok(!prompt.includes('AIHOT'), '来源名不能写死成 AIHOT')
+
+  // 拉丁来源名（也是缺省值）两侧留空格，老文案保持不变。
+  assert.ok(internals.hotPrompt(item, text, undefined, {}).includes('按这条 AIHOT 热点'))
+
+  const copied = internals.geminiPrompt(item, text, { sourceLabel: '少数派' })
+  assert.ok(copied.includes('少数派条目：https://sspai.com/post/1'), copied)
+  assert.ok(!copied.includes('AIHOT'), '复制给外部模型的那份也不能写死来源')
+
+  const mashup = internals.hotMashupPrompt([item, { ...item, title: '第二条' }], text, undefined, { sourceLabel: '少数派' })
+  assert.ok(mashup.includes('把下面 2 条少数派热点串成一条内容'), mashup)
+  assert.ok(mashup.includes('少数派条目：https://sspai.com/post/1'), mashup)
+})
+
 test('复制文本：安全上下文走 Clipboard API，被拒时用 execCommand 兜底，都不行就返回 false', async () => {
   const written = []
   const secure = await internals.copyText('hello', {
@@ -3589,8 +3611,13 @@ test('面板：热点页换档后「做这条」按那一档写草稿，档位�
 
     // 热点页自己那一排档位胶囊（开始页那一组单选在另一个视图里，这里只看热点页）。
     const hotView = () => flatten(mounted.tree).find((element) => element.props.id === 'test-hot-view')
+    // 热点页现在有两个单选组：来源（在档位之前）与产物档位。按 aria-label 取，不按顺序取——
+    // 按下标取的话，以后再加一组就会悄悄测到别的组。
+    const groupByLabel = (label) => byRole(hotView(), 'radiogroup')
+      .find((group) => group.props['aria-label'] === label)
     // 按标题取档，不按下标：PRESETS 顺序变了也不该悄悄测到别的档。
-    const modeRadios = () => flatten(byRole(hotView(), 'radiogroup')[0]).filter((element) => element.props.role === 'radio')
+    const modeRadios = () => flatten(groupByLabel(internals.COPY.hotModeLabel.zh))
+      .filter((element) => element.props.role === 'radio')
     const radioOf = (presetId) => {
       const title = internals.PRESETS.find((preset) => preset.id === presetId).title.zh
       return modeRadios().find((radio) => texts(radio).includes(title))
@@ -3616,6 +3643,182 @@ test('面板：热点页换档后「做这条」按那一档写草稿，档位�
   } finally {
     delete globalThis.fetch
     storage.delete(internals.HOT_KEY)
+  }
+})
+
+test('面板：来源胶囊可切换，latest 来源标「最新发布」并按 source 重新请求', async () => {
+  const sources = [
+    { id: 'aihot', label: 'AIHOT', kind: 'ranked' },
+    { id: 'sspai', label: '少数派', kind: 'latest' },
+  ]
+  const sspaiHot = () => sampleHot({
+    source: 'sspai',
+    kind: 'latest',
+    label: '少数派',
+    site: 'https://sspai.com',
+    title: '少数派',
+    note: '',
+    availableSources: sources,
+    items: [{
+      rank: 1,
+      title: '一条少数派条目',
+      url: 'https://sspai.com/story?sid=1',
+      sources: [],
+      sourceCount: 0,
+      moreSources: false,
+      updated: '12-07 18:52',
+      storyUrl: '',
+    }],
+  })
+  const requested = []
+  globalThis.fetch = async (url) => {
+    const text = String(url)
+    requested.push(text)
+    if (text.includes('/api/hot')) {
+      return { ok: true, status: 200, json: async () => (text.includes('source=sspai') ? sspaiHot() : sampleHot({ availableSources: sources })) }
+    }
+    return { ok: true, status: 200, json: async () => ({ root: '/tmp/works', displayRoot: '/tmp/works', defaultRoot: '/tmp/works', exists: true, items: [], total: 0 }) }
+  }
+  try {
+    const mounted = mountPanel(fakeContext())
+    await settle()
+    navTo(mounted.tree, 'hot').props.onClick()
+    await settle()
+
+    const hotView = () => flatten(mounted.tree).find((element) => element.props.id === 'test-hot-view')
+    const groups = () => byRole(hotView(), 'radiogroup')
+    const sourceGroup = () => groups().find((group) => group.props['aria-label'] === internals.COPY.hotSourceLabel.zh)
+    assert.ok(sourceGroup() !== undefined, '多个来源时要画「来源」单选组')
+    const sourceRadios = () => flatten(sourceGroup()).filter((element) => element.props.role === 'radio')
+    assert.deepEqual(sourceRadios().map((radio) => texts(radio)[0]), ['AIHOT', '少数派'], '来源名按登记表顺序列出')
+    assert.equal(byRole(hotView(), 'radiogroup').find((group) => group.props['aria-label'] === internals.COPY.hotModeLabel.zh) !== undefined, true,
+      '来源胶囊插进来之后，产物档位那一组仍然要在')
+
+    // 先勾一条 AIHOT 条目：换源后勾选必须清空（条目完全不同，旧 key 指向的是别的源的条目）。
+    const checkboxes = () => flatten(hotView()).filter((element) => element.type === 'input' && element.props.type === 'checkbox')
+    checkboxes()[0].props.onChange()
+    await settle()
+    assert.ok(texts(mounted.tree).some((line) => line.includes('已选 1 / 5 条')), '勾一条后计数要变')
+
+    const sspaiRadio = sourceRadios().find((radio) => texts(radio).includes('少数派'))
+    assert.ok(sspaiRadio !== undefined)
+    sspaiRadio.props.onClick()
+    await settle()
+
+    assert.equal(checkboxes().filter((element) => element.props.checked === true).length, 0, '换来源后不该还勾着上一个源的条目')
+    assert.ok(texts(mounted.tree).some((line) => line.includes('已选 0 / 5 条')), '换来源要把勾选清空')
+    assert.ok(requested.some((url) => url.includes('/api/hot?') && url.includes('source=sspai')), '切换来源要按新来源请求')
+    assert.ok(texts(mounted.tree).some((line) => line.includes(internals.COPY.hotTitleLatest.zh)), 'latest 来源的页面标题是「最新发布」')
+    assert.ok(texts(mounted.tree).some((line) => line.includes(internals.COPY.hotSourceHintLatest.zh)), '要说明这是发布时间倒序，不是热度榜')
+    assert.ok(texts(mounted.tree).some((line) => line.includes('一条少数派条目')), '新来源的条目要渲染出来')
+    assert.ok(texts(mounted.tree).some((line) => line.includes('发布于 12-07 18:52')), 'latest 来源的时间要说「发布于」')
+    assert.ok(!texts(mounted.tree).some((line) => line.includes('最新进展 12-07 18:52')), '不能把它说成「最新进展」')
+    assert.ok(!texts(mounted.tree).some((line) => line.includes('8 个信源')), '换了来源就不该留着上一个源的条目')
+
+    // 再切回 AIHOT：语义要回到「现在最热」，时间说法回到「最新进展」。
+    sourceRadios().find((radio) => texts(radio).includes('AIHOT')).props.onClick()
+    await settle()
+    assert.ok(texts(mounted.tree).some((line) => line.includes(internals.COPY.hotTitle.zh)), 'ranked 来源恢复「现在最热」')
+    assert.ok(texts(mounted.tree).some((line) => line.includes('一条热点')), '切回后渲染 AIHOT 的条目')
+    assert.ok(texts(mounted.tree).some((line) => line.includes('最新进展 12-01 07:55')), 'ranked 来源的时间说「最新进展」')
+  } finally {
+    delete globalThis.fetch
+  }
+})
+
+test('面板：切来源时晚到的旧响应不会把界面翻回上一个来源', async () => {
+  // 竞态场景：先切到 少数派（请求挂住），再切回 AIHOT（立即返回），最后放行 少数派 的旧响应。
+  // 没有请求序号的话，旧响应会把列表与来源一起改回 少数派。
+  const sources = [
+    { id: 'aihot', label: 'AIHOT', kind: 'ranked' },
+    { id: 'sspai', label: '少数派', kind: 'latest' },
+  ]
+  const release = {}
+  const gate = (id) => new Promise((resolve) => { release[id] = resolve })
+  globalThis.fetch = async (url) => {
+    const text = String(url)
+    if (text.includes('/api/hot')) {
+      const sspai = text.includes('source=sspai')
+      if (sspai) await gate('sspai')
+      return {
+        ok: true,
+        status: 200,
+        json: async () => (sspai
+          ? sampleHot({
+            source: 'sspai',
+            kind: 'latest',
+            label: '少数派',
+            site: 'https://sspai.com',
+            availableSources: sources,
+            items: [{
+              rank: 1,
+              title: '一条少数派条目',
+              url: 'https://sspai.com/story?sid=1',
+              sources: [],
+              sourceCount: 0,
+              moreSources: false,
+              updated: '12-07 18:52',
+              storyUrl: '',
+            }],
+          })
+          : sampleHot({ availableSources: sources })),
+      }
+    }
+    return { ok: true, status: 200, json: async () => ({ root: '/tmp/works', displayRoot: '/tmp/works', defaultRoot: '/tmp/works', exists: true, items: [], total: 0 }) }
+  }
+  try {
+    const mounted = mountPanel(fakeContext())
+    await settle()
+    navTo(mounted.tree, 'hot').props.onClick()
+    await settle()
+
+    const hotView = () => flatten(mounted.tree).find((element) => element.props.id === 'test-hot-view')
+    const sourceRadios = () => flatten(byRole(hotView(), 'radiogroup')
+      .find((group) => group.props['aria-label'] === internals.COPY.hotSourceLabel.zh))
+      .filter((element) => element.props.role === 'radio')
+
+    // 切到 少数派：请求被挂住，界面进入加载态。
+    sourceRadios().find((radio) => texts(radio).includes('少数派')).props.onClick()
+    await settle()
+    // 加载态也要对得上：页头来源名已切到 少数派、标题是「最新发布」，不能出现「AIHOT · 最新发布」。
+    assert.deepEqual(texts(byClass(mounted.tree, 'mcs-hot-source-name')), ['少数派'], '加载期页头来源名已经是新来源')
+    assert.ok(texts(mounted.tree).some((line) => line.includes(internals.COPY.hotTitleLatest.zh)), '加载期标题是「最新发布」')
+    assert.equal(
+      flatten(mounted.tree).some((element) => element.type === 'a' && String(element.props.href ?? '').includes('aihot.news')),
+      false,
+      '加载期不该还挂着上一个来源的站点链接',
+    )
+    // 再切回 AIHOT：这次立即返回。
+    sourceRadios().find((radio) => texts(radio).includes('AIHOT')).props.onClick()
+    await settle()
+    assert.ok(texts(mounted.tree).some((line) => line.includes('一条热点')), 'AIHOT 的数据已经落地')
+    assert.ok(texts(mounted.tree).some((line) => line.includes(internals.COPY.hotTitle.zh)), '标题是「现在最热」')
+
+    // 放行晚到的 少数派 响应：它应该被丢弃，界面不能被翻回去。
+    release.sspai()
+    await settle()
+    assert.ok(!texts(mounted.tree).some((line) => line.includes('一条少数派条目')), '晚到的旧响应不能覆盖当前来源')
+    assert.ok(texts(mounted.tree).some((line) => line.includes(internals.COPY.hotTitle.zh)), '标题仍是「现在最热」')
+    assert.ok(texts(mounted.tree).some((line) => line.includes('一条热点')), '列表仍是 AIHOT 的条目')
+  } finally {
+    delete globalThis.fetch
+  }
+})
+
+test('面板：只有一个来源时不画来源胶囊（与加来源之前一样）', async () => {
+  // sampleHot 不带 availableSources：Host 没回可切清单，页面应退化成固定一个源。
+  stubHotFetch()
+  try {
+    const mounted = mountPanel(fakeContext())
+    await settle()
+    navTo(mounted.tree, 'hot').props.onClick()
+    await settle()
+    const hotView = flatten(mounted.tree).find((element) => element.props.id === 'test-hot-view')
+    assert.equal(byRole(hotView, 'radiogroup').some((group) => group.props['aria-label'] === internals.COPY.hotSourceLabel.zh), false,
+      '一个来源时整行不画，免得占地方又点不出第二种选择')
+    assert.ok(texts(hotView).some((line) => line.includes(internals.COPY.hotTitle.zh)), '默认仍是「现在最热」')
+  } finally {
+    delete globalThis.fetch
   }
 })
 
@@ -3662,7 +3865,8 @@ test('面板：热点页「复制」把选题与写作要求写进剪贴板；�
     // 换档位时把兜底文本与那句失败提示一起收掉，不留一句指向已撤掉文本区的话。
     const hotView = () => flatten(mounted.tree).find((element) => element.props.id === 'test-hot-view')
     const deckTitle = internals.PRESETS[0].title.zh
-    const deckRadio = flatten(byRole(hotView(), 'radiogroup')[0])
+    const deckRadio = flatten(byRole(hotView(), 'radiogroup')
+      .find((group) => group.props['aria-label'] === internals.COPY.hotModeLabel.zh))
       .filter((element) => element.props.role === 'radio')
       .find((radio) => texts(radio).includes(deckTitle))
     assert.ok(deckRadio !== undefined)
@@ -3985,7 +4189,9 @@ test('面板：热点页刷新用 force=1；失败时保留列表并说明原因
     assert.ok(refresh !== undefined)
     refresh.props.onClick()
     await settle()
-    assert.ok(requested.some((url) => url.includes('/api/hot?force=1')), '手动刷新要绕开宿主缓存')
+    assert.ok(requested.some((url) => url.includes('/api/hot?')
+    && url.includes('source=aihot')
+    && url.includes('force=1')), '手动刷新要绕开宿主缓存，并按当前来源取')
     assert.equal(byClassAll(mounted.tree, 'mcs-hot-item').length, 2, '刷新失败前列表还在')
   } finally {
     delete globalThis.fetch

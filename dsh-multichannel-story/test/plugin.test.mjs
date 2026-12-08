@@ -1214,13 +1214,23 @@ test('音色试听：和作品路由同一套围栏（跨站与未登录都拒�
 // ---------------------------------------------------------------- 文字语气库路由
 
 /** 一套隔离的语气库路由：内置那份仍读包里的真实文件（随包分发的那 6 条），个人库写临时 DSH_HOME。 */
-function toneRouterFixture(t) {
+function toneRouterFixture(t, options = {}) {
   const home = tempDir(t, 'mcs-home-')
   const dshHome = tempDir(t, 'mcs-dsh-')
   const store = createWorksStore({ dshHome, home })
   const tones = createToneStore({ dshHome })
-  return { dshHome, tones, router: createWorksRouter({ store, tones }) }
+  return {
+    dshHome,
+    tones,
+    router: createWorksRouter({ store, tones, toneExtractor: options.toneExtractor ?? null }),
+  }
 }
+
+/** 假的模型抽取器：不联网、不调模型，只验证路由那一层的契约。 */
+const fakeExtractor = (run) => ({
+  capability: () => ({ available: true, provider: 'deepseek-official', model: 'deepseek-v4-flash' }),
+  run,
+})
 
 const postJson = (url, payload) => fakeReq({
   method: 'POST',
@@ -1314,6 +1324,72 @@ test('语气路由：读完之后文件被别处改过，回 409 且不落盘', 
   assert.equal(listed.json().personal.some((tone) => tone.name === '新的一条'), false, '冲突的这次没有落盘')
 })
 
+test('语气路由：GET 带上「能不能用模型抽取」，没有抽取器时说不具备', async (t) => {
+  const { router } = toneRouterFixture(t, { toneExtractor: fakeExtractor(async () => ({ name: 'x' })) })
+  const listed = fakeRes()
+  await router(fakeReq({ url: `${WORKS_BASE}/api/tones`, headers: { host: '127.0.0.1:1' } }), listed)
+  assert.equal(listed.status, 200)
+  assert.deepEqual(listed.json().extract, { available: true, provider: 'deepseek-official', model: 'deepseek-v4-flash' })
+
+  const plain = toneRouterFixture(t)
+  const listed2 = fakeRes()
+  await plain.router(fakeReq({ url: `${WORKS_BASE}/api/tones`, headers: { host: '127.0.0.1:1' } }), listed2)
+  assert.deepEqual(listed2.json().extract, { available: false })
+})
+
+test('语气路由：链接抽取成功回 7 个字段；参数不合法回 400', async (t) => {
+  const { router } = toneRouterFixture(t, {
+    toneExtractor: fakeExtractor(async ({ url }) => ({
+      name: 'AI 语气',
+      hint: '从链接学来的',
+      sections: { voice: '- a', sentence: '- b', words: '- c', structure: '- d', never: '- e' },
+      model: `deepseek-official/${url.includes('example') ? 'yes' : 'no'}`,
+    })),
+  })
+  const ok = fakeRes()
+  await router(postJson(`${WORKS_BASE}/api/tones`, { action: 'extract', url: 'https://example.com/a' }), ok)
+  assert.equal(ok.status, 200)
+  assert.equal(ok.json().ok, true)
+  assert.equal(ok.json().name, 'AI 语气')
+  assert.equal(ok.json().model, 'deepseek-official/yes')
+  assert.equal(ok.json().sections.never, '- e')
+
+  for (const payload of [{ action: 'extract' }, { action: 'extract', url: 'ftp://x/y' }]) {
+    const bad = fakeRes()
+    await router(postJson(`${WORKS_BASE}/api/tones`, payload), bad)
+    assert.equal(bad.status, 400, JSON.stringify(payload))
+  }
+})
+
+test('语气路由：抽取失败按码回 503 / 502，不透出内部错误', async (t) => {
+  const cases = [
+    ['llm-unavailable', 503],
+    ['model-unavailable', 503],
+    ['fetch-unavailable', 503],
+    ['fetch-failed', 502],
+    ['model-failed', 502],
+    ['timeout', 502],
+    ['bad-output', 422],
+  ]
+  for (const [code, status] of cases) {
+    const { router } = toneRouterFixture(t, {
+      toneExtractor: fakeExtractor(async () => {
+        throw Object.assign(new Error(code), { code })
+      }),
+    })
+    const res = fakeRes()
+    await router(postJson(`${WORKS_BASE}/api/tones`, { action: 'extract', url: 'https://example.com/a' }), res)
+    assert.equal(res.status, status, code)
+    assert.equal(res.json().error, code)
+  }
+  // 没有抽取器（宿主没 llm）：503，而不是假装成功或 500。
+  const { router } = toneRouterFixture(t)
+  const res = fakeRes()
+  await router(postJson(`${WORKS_BASE}/api/tones`, { action: 'extract', url: 'https://example.com/a' }), res)
+  assert.equal(res.status, 503)
+  assert.equal(res.json().error, 'llm-unavailable')
+})
+
 test('语气路由：删内置条目 / 删不存在的 / 不认的动作分别回 400、404、400', async (t) => {
   const { router } = toneRouterFixture(t)
   const builtin = fakeRes()
@@ -1383,7 +1459,8 @@ test('语气路由：坏 JSON 回 400，内置文件读不到时 GET 仍回 200 
   const listed = fakeRes()
   await router(fakeReq({ url: `${WORKS_BASE}/api/tones`, headers: { host: '127.0.0.1:1' } }), listed)
   assert.equal(listed.status, 200, '内置读不到是「少一组选项」，不是 500')
-  assert.deepEqual(listed.json(), { builtin: [], personal: [] })
+  // 清单为空，但「能不能用模型抽取」照样回答（没有抽取器就是不具备）。
+  assert.deepEqual(listed.json(), { builtin: [], personal: [], extract: { available: false } })
 })
 
 test('语气路由：文件读不出来时拒绝写入（400 + 错误码），绝不覆盖', async (t) => {

@@ -60,6 +60,7 @@ import {
 import { createWorksStore, resolveWorkFile, scanWorks, trashWork } from './works.js'
 import { createToneStore } from './tones.js'
 import { SAMPLE_MAX_CHARS, analyzeToneSample } from './tones-analyze.js'
+import { createToneExtractor } from './tone-llm.js'
 
 /** Plugin identity for cordis rows / diagnostics. */
 export const name = 'dsh-multichannel-story'
@@ -422,7 +423,7 @@ export function parseRange(header, size) {
  *   `togglePool` 是池内技能的开关（见 pool.js / pool-provider.js），默认回 unsupported。
  * @returns {(req: object, res: object) => Promise<void>}
  */
-export function createWorksRouter({ store, requestRejection, hot = createHotService(), voice = createVoiceService(), skills = async () => ({ ...EMPTY_INVENTORY }), togglePool = async () => ({ error: 'unsupported' }), tones = createToneStore(), ttsConfigPath = defaultTtsConfigPath() }) {
+export function createWorksRouter({ store, requestRejection, hot = createHotService(), voice = createVoiceService(), skills = async () => ({ ...EMPTY_INVENTORY }), togglePool = async () => ({ error: 'unsupported' }), tones = createToneStore(), toneExtractor = null, ttsConfigPath = defaultTtsConfigPath() }) {
   const route = async (req, res) => {
     // 宿主自己的 Host/Origin 围栏 + 浏览器认证。这一步同时挡住 DNS rebinding
     // （那种场景下 Origin 与 Host 会一起变成攻击者的域名，只比这两者没用）。
@@ -621,10 +622,13 @@ export function createWorksRouter({ store, requestRejection, hot = createHotServ
     // 界面不会出现「存了但还显示旧的」。语气库是增强项：内置文件坏了只少一组选项，不回 500。
     if (rest === '/api/tones') {
       if (req.method === 'GET') {
+        // 顺带回一句「能不能用模型抽取」：界面据此决定链接来源是「让 AI 读」还是退回 Agent。
+        // 能力是现问的（宿主可能后配模型），不缓存。
+        const extract = toneExtractor === null ? { available: false } : toneExtractor.capability()
         try {
-          return sendJson(res, 200, tones.list())
+          return sendJson(res, 200, { ...tones.list(), extract })
         } catch {
-          return sendJson(res, 200, { builtin: [], personal: [] })
+          return sendJson(res, 200, { builtin: [], personal: [], extract })
         }
       }
       if (req.method !== 'POST') return sendJson(res, 405, { error: 'method' })
@@ -641,6 +645,31 @@ export function createWorksRouter({ store, requestRejection, hot = createHotServ
         return sendJson(res, status, { error: String(error?.code ?? error?.message ?? 'bad-json') })
       }
       const action = typeof body?.action === 'string' ? body.action : ''
+
+      // 链接 → 一整条语气：抓取走宿主的 web 服务，模型走宿主的 llm 服务。
+      // 插件自己不联网、不读 Key；这两个服务缺一个就回 503，界面退回「让 Agent 读」。
+      if (action === 'extract') {
+        if (toneExtractor === null) return sendJson(res, 503, { error: 'llm-unavailable' })
+        const url = typeof body?.url === 'string' ? body.url.trim() : ''
+        const text = typeof body?.text === 'string' ? body.text : ''
+        if (url === '' && text.trim() === '') return sendJson(res, 400, { error: 'bad-request' })
+        if (url !== '' && !/^https?:\/\//iu.test(url)) return sendJson(res, 400, { error: 'bad-url' })
+        try {
+          const extracted = await toneExtractor.run({ url, text })
+          return sendJson(res, 200, { ok: true, ...extracted })
+        } catch (error) {
+          const code = typeof error?.code === 'string' ? error.code : 'model-failed'
+          const status = code === 'bad-request' || code === 'bad-url'
+            ? 400
+            : code === 'bad-output' || code === 'empty-source'
+              ? 422
+              : code === 'llm-unavailable' || code === 'model-unavailable' || code === 'fetch-unavailable'
+                ? 503
+                : 502
+          return sendJson(res, status, { error: code })
+        }
+      }
+
       try {
         const result = action === 'remove'
           ? tones.remove(typeof body?.id === 'string' ? body.id : '')
@@ -852,6 +881,23 @@ export function apply(ctx) {
       }
     }
     const voice = createVoiceService()
+    // 语气抽取（可选能力）：宿主有 llm + web + 默认模型时才真正可用。
+    // 三个都**现取**：它们可能在插件加载之后才就绪，也可能被停用；缺了只是界面退回 Agent 那条路。
+    const readService = (key) => {
+      try {
+        return scope?.get?.(key) ?? ctx.get?.(key)
+      } catch {
+        return undefined
+      }
+    }
+    const toneExtractor = createToneExtractor({
+      getLlm: () => readService('llm'),
+      getWeb: () => readService('web'),
+      getModel: () => {
+        const service = readService('agentDefaultModel')
+        return typeof service?.currentSelection === 'function' ? service.currentSelection() : undefined
+      },
+    })
     // 技能清单每次请求现读注册表（不缓存）：用户装/卸技能后刷新面板就该看到变化，
     // 而 list() 本身只是把已注册的名字摆出来，没有扫描磁盘的开销。
     const registryInventory = createSkillInventory(ctx.skills, { logger: ctx.logger })
@@ -862,6 +908,7 @@ export function apply(ctx) {
       requestRejection,
       voice,
       tones: toneStore,
+      toneExtractor,
       skills: async () => {
         const inventory = await registryInventory()
         try {

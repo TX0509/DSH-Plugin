@@ -36,6 +36,26 @@ test('charCount：标点、空白、括号引号、Markdown 记号都不算字',
   assert.equal(charCount('甲——乙……丙'), 3)
 })
 
+test('charCount：Markdown 结构字符 = _ < > / % 也不算字（回归：以前算成字）', () => {
+  // 早先只剥了 # * > 这几个：setext 标题的等号、加粗的下划线、HTML 标签的尖括号都进了字数，
+  // 抬高句长、又压低所有 per1000 的分母。
+  assert.equal(charCount('标题\n===='), 2, 'setext 标题的等号不算字')
+  assert.equal(charCount('__加粗__'), 2, '加粗的下划线不算字')
+  assert.equal(charCount('<甲>'), 1, 'HTML 尖括号不算字')
+  assert.equal(charCount('甲/乙'), 2, '斜杠不算字')
+  assert.equal(charCount('50%'), 2, '百分号不算字')
+  // 只补这几个：+ & @ 既可能是正文也可能是记号，不改，避免既有口径漂移。
+  assert.equal(charCount('甲+乙'), 3)
+  assert.equal(charCount('甲&乙'), 3)
+})
+
+test('analyzeToneSample：setext 标题的 ==== 不进字数（以前会一起抬高句长与 per1000 分母）', () => {
+  const { stats } = analyzeToneSample('标题\n====\n\n正文在这里。')
+  // 「标题」2 字 + 「正文在这里」5 字；`====` 与换行都不算。
+  assert.equal(stats.sample.chars, 7)
+  assert.equal(stats.sentence.longest, 7)
+})
+
 test('charCount：emoji 按一个字符算（.length 会算成两个）', () => {
   assert.equal(charCount('甲乙'), 2)
   assert.equal(charCount('🙂'), 1)
@@ -57,6 +77,22 @@ test('splitSentences：只有标点/空白的碎片不算句子', () => {
   assert.deepEqual(splitSentences('。。。甲。！！'), ['甲'])
   assert.deepEqual(splitSentences('   '), [])
   assert.deepEqual(splitSentences(undefined), [])
+})
+
+test('splitSentences：ASCII 句点也算句末（回归：英文样本以前整段只算 1 句）', () => {
+  assert.deepEqual(splitSentences('First one. Second one. Third. Fourth.'),
+    ['First one', 'Second one', 'Third', 'Fourth'])
+  // 句点后跟换行同样断句。
+  assert.deepEqual(splitSentences('Line one.\nLine two.'), ['Line one', 'Line two'])
+})
+
+test('splitSentences：句点前是数字或后面不是空白时不切（小数点、版本号）', () => {
+  // 前面是数字：`3.5`、`v1.20.0` 里的点不是句末。
+  assert.deepEqual(splitSentences('3.5 元。下一句。'), ['3.5 元', '下一句'])
+  assert.deepEqual(splitSentences('我装了 v1.20.0。然后呢。'), ['我装了 v1.20.0', '然后呢'])
+  // 后面不是空白也不是结尾：行内点不切。
+  assert.deepEqual(splitSentences('a.b.c'), ['a.b.c'])
+  assert.deepEqual(splitSentences('Hello.Next'), ['Hello.Next'])
 })
 
 test('splitParagraphs：优先按空行分段，没有空行时退回按换行', () => {
@@ -130,6 +166,38 @@ test('analyzeToneSample：感叹句与疑问句占比按句子数算', () => {
   assert.equal(stats.sentence.questionRatio, 25)
 })
 
+test('analyzeToneSample：英文样本按句点切句（回归：以前 4 句算成 1 句、平均句长虚高一倍）', () => {
+  // 74 个字 / 4 句 = 18.5；早先整段被当成 1 句，avg 直接是 74。
+  const { stats } = analyzeToneSample('The first sentence is here. The second one is a bit longer. Third. And the fourth one closes it.')
+  assert.equal(stats.sample.sentences, 4)
+  assert.equal(stats.sentence.avg, 18.5)
+  assert.equal(stats.sentence.longRatio, 0, '没有一句到 40 字')
+})
+
+test('analyzeToneSample：英文感叹/疑问占比与切句口径一致（句末标点串定义只有一份）', () => {
+  // 3 句：一句 ! 收尾、一句 ? 收尾、一句 . 收尾 → 各 1/3。
+  const { stats } = analyzeToneSample('Wow! Really? It is fine.')
+  assert.equal(stats.sample.sentences, 3)
+  assert.equal(stats.sentence.exclaimRatio, 33.3)
+  assert.equal(stats.sentence.questionRatio, 33.3)
+})
+
+test('analyzeToneSample：只剩标点的碎片不会把感叹/疑问占比推到 100% 以上', () => {
+  // 回归：以前分子数「全文标点串」、分母数「过滤后的句子」，`「走吗？」\n「？」\n「？」`
+  // 只有 1 个真句子却有 3 个问号串，questionRatio 会算成 300%，再写进用户保存的规范。
+  const { stats } = analyzeToneSample('「走吗？」\n「？」\n「？」')
+  assert.equal(stats.sample.sentences, 1)
+  assert.equal(stats.sentence.questionRatio, 100)
+  assert.ok(stats.sentence.exclaimRatio <= 100)
+})
+
+test('splitSentences：有序列表记号「1.」不被当成句末', () => {
+  // `1. 第一点` 里的点前面是数字：按句末切会把它变成一句「1」，把长短句配比带偏。
+  assert.deepEqual(splitSentences('1. 先量句长。2. 再看配比。'), ['1. 先量句长', '2. 再看配比'])
+  // 英文句子里的句点照常断句（数字收尾的句子例外，取舍写在 SENTENCE_END_PERIOD 注释里）。
+  assert.deepEqual(splitSentences('One thing. Another thing.'), ['One thing', 'Another thing'])
+})
+
 test('analyzeToneSample：一句里连打多个感叹号，比例也不会超过 100%', () => {
   // 回归：以前用「感叹号字符数 ÷ 句数」，这句能算出 300%，并原样写进用户保存的规范。
   const { stats } = analyzeToneSample('真的！！！太棒了！！！我服了！！！这也能行！！！')
@@ -189,10 +257,38 @@ test('analyzeToneSample：人称按每千字报，我 / 我们 / 你 分开计',
   assert.equal(stats.person.collective, 0)
 })
 
+test('analyzeToneSample：人称单次扫描取最长匹配，复数不再被重复算进单数', () => {
+  // 回归：以前每档各自数子串，`我们` 同时命中 `我` 与 `我们`；下游把 first + firstPlural 相加
+  // 写进规范，等于复数被算了两遍。
+  const { stats } = analyzeToneSample('我们。我们。我。')
+  // 5 个字：我们（2）我们（2）我（1）。
+  assert.equal(stats.sample.chars, 5)
+  assert.equal(stats.person.firstPlural, 400, '两次「我们」')
+  assert.equal(stats.person.first, 200, '只剩一次裸「我」')
+  // 「我」实际出现 3 次（我们×2 + 我×1）：两档之和必须正好是 3 次的密度，不是 5 次的。
+  assert.equal(stats.person.first + stats.person.firstPlural, 600)
+})
+
+test('analyzeToneSample：你们 / 你 / 您 / 大家 / 各位 各自归自己的档，互不重叠', () => {
+  // 10 个字：你们好(3) 你好(2) 您好(2) 大家好(3)。
+  const { stats } = analyzeToneSample('你们好。你好。您好。大家好。')
+  assert.equal(stats.person.secondPlural, 100, '「你们」只算复数')
+  assert.equal(stats.person.second, 200, '「你」「您」各一次')
+  assert.equal(stats.person.collective, 100, '「大家」一次')
+  assert.equal(stats.person.first, 0)
+  assert.equal(stats.person.firstPlural, 0)
+})
+
 test('analyzeToneSample：数字密度按每千字报', () => {
   // 5 个字（4 个数字 + 「年」，空格不算）→ 4/5*1000 = 800
   const { stats } = analyzeToneSample('2024 年')
   assert.equal(stats.digitsPer1000, 800)
+})
+
+test('analyzeToneSample：全角数字与半角一起计入数字密度（回归：以前全角算 0）', () => {
+  assert.equal(analyzeToneSample('２０２４ 年').stats.digitsPer1000, 800)
+  // 混排也按一次扫描数：全角 ２ ０ + 半角 2 4，共 4 个。
+  assert.equal(analyzeToneSample('２０24 年').stats.digitsPer1000, 800)
 })
 
 // ---------------------------------------------------------------- 口头禅

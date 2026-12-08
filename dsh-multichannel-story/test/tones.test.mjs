@@ -476,3 +476,87 @@ test('个人库里更新一条：保留原有 updatedAt 之外的字段以本次
   assert.equal(updated.body.length, 300)
   assert.notEqual(updated.updatedAt, '')
 })
+
+// ---------------------------------------------------------------- 边界与并发（回归）
+
+test('BOM：Windows 记事本另存的合法库能读、也能继续写', (t) => {
+  const { store } = storeFor(t)
+  put(store.file, `\uFEFF${JSON.stringify({ version: 1, tones: [rawTone('p-00000000', { name: '带 BOM 的' })] })}`)
+  const listed = store.list()
+  assert.equal(listed.error, undefined)
+  assert.deepEqual(listed.personal.map((tone) => tone.id), ['p-00000000'])
+  // 能写：否则用户只能按界面提示把文件删掉，等于丢数据
+  const saved = store.save({ name: '新的一条', body: goodBody() })
+  assert.equal(saved.error, undefined)
+  assert.equal(JSON.parse(readFileSync(store.file, 'utf8')).tones.length, 2)
+})
+
+test('控制字符：一个字段里的多个都要删掉，不是只删第一个', (t) => {
+  const parsed = validateToneInput({
+    name: 'a\u0001b\u0002c\u007fd',
+    hint: 'x\u0003y\u0004z',
+    body: `${'语'.repeat(40)}\u0005${'语'.repeat(40)}\u0006`,
+  })
+  assert.equal(parsed.error, undefined)
+  assert.equal(parsed.tone.name, 'abcd')
+  assert.equal(parsed.tone.hint, 'xyz')
+  assert.equal(parsed.tone.body.includes('\u0005'), false)
+  assert.equal(parsed.tone.body.includes('\u0006'), false)
+})
+
+test('写回保留信封里不认识的顶层键，也不会把 version 改回 1', (t) => {
+  const { store } = storeFor(t)
+  put(store.file, JSON.stringify({ version: 2, note: 'keep-me', deleted: [], tones: [] }, null, 2))
+  store.save({ name: 'A', body: goodBody() })
+  const onDisk = JSON.parse(readFileSync(store.file, 'utf8'))
+  assert.equal(onDisk.version, 2)
+  assert.equal(onDisk.note, 'keep-me')
+  assert.deepEqual(onDisk.deleted, [])
+  assert.equal(onDisk.tones.length, 1)
+})
+
+test('并发写：读完之后文件被别处改过，保存/删除都拒绝写并回 conflict', (t) => {
+  const dshHome = tempDir(t, 'mcs-tones-home-')
+  const dir = builtinDir(t, [])
+  const seed = createToneStore({ dshHome, builtinDir: dir })
+  const mine = seed.save({ name: 'A', body: goodBody() }).tone
+  // 模拟另一个实例在本次「读」与「写」之间落了盘：beforeWrite 正好落在这个窗口里。
+  let fired = 0
+  const store = createToneStore({
+    dshHome,
+    builtinDir: dir,
+    beforeWrite: (file) => {
+      if (fired > 0) return
+      fired += 1
+      const parsed = JSON.parse(readFileSync(file, 'utf8'))
+      parsed.tones.push(rawTone('p-deadbeef', { name: '别处写的' }))
+      writeFileSync(file, JSON.stringify(parsed), 'utf8')
+    },
+  })
+
+  const saved = store.save({ name: 'B', body: goodBody() })
+  assert.equal(saved.error, 'conflict')
+  const afterSave = JSON.parse(readFileSync(store.file, 'utf8')).tones
+  // 别处那条要还在，本进程那条不能以「整份写回」的形式把它压掉
+  assert.deepEqual(afterSave.map((tone) => tone.id).sort(), [mine.id, 'p-deadbeef'].sort())
+  assert.equal(afterSave.some((tone) => tone.name === 'B'), false)
+
+  fired = 0
+  const removed = store.remove(mine.id)
+  assert.equal(removed.error, 'conflict')
+  // 冲突时一个字节都不改：要删的那条还在（外部刚加的那条也在）
+  assert.equal(
+    JSON.parse(readFileSync(store.file, 'utf8')).tones.some((tone) => tone.id === mine.id),
+    true,
+  )
+
+  // 冲突是一次性的：重读之后（没有新的外部改动）就该成功
+  fired = 1
+  const retried = store.save({ name: 'C', body: goodBody() })
+  assert.equal(retried.error, undefined)
+  assert.equal(
+    JSON.parse(readFileSync(store.file, 'utf8')).tones.some((tone) => tone.name === 'C'),
+    true,
+  )
+})
+

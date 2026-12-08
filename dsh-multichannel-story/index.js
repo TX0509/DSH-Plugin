@@ -652,9 +652,13 @@ export function createWorksRouter({ store, requestRejection, hot = createHotServ
               : { error: 'bad-action' }
         if (result.error !== undefined) {
           // 校验类错误都是「用户能自己改」的，回 4xx；只有未预期异常才 500。
+          // `conflict` 单独回 409：文件在这一次读与写之间被别的实例改过，客户端该重读后重试，
+          // 既不是请求写错了（400），也不是服务端坏了（500）。
           const status = result.error === 'not-found'
             ? 404
-            : /^(?:bad-|name-too-long|hint-too-long|body-too-(?:short|long)|too-many|file-(?:unreadable|too-large)|empty|too-long)/u.test(result.error) ? 400 : 500
+            : result.error === 'conflict'
+              ? 409
+              : /^(?:bad-|name-too-long|hint-too-long|body-too-(?:short|long)|too-many|file-(?:unreadable|too-large)|empty|too-long)/u.test(result.error) ? 400 : 500
           return sendJson(res, status, { error: result.error })
         }
         return sendJson(res, 200, result)

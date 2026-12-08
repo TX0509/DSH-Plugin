@@ -15,7 +15,7 @@
  * 内置文件只读——它是包里的文件，运行时改它会在升级重装时丢掉，也会让 MANIFEST 失配。
  */
 
-import { closeSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, statSync, writeSync } from 'node:fs'
+import { closeSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { defaultDshHome } from './works.js'
@@ -63,8 +63,13 @@ const PERSONAL_ID = /^p-[a-z0-9]{8}$/u
 
 const builtinDirectory = dirname(fileURLToPath(import.meta.url))
 
-/** 控制字符（含 U+0000–U+001F、U+007F）与换行以外的空白：写进草稿会被模型当成排版去执行。 */
-const CONTROL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/u
+/**
+ * 控制字符（含 U+0000–U+001F、U+007F）与换行以外的空白：写进草稿会被模型当成排版去执行。
+ *
+ * 必须带 `g`：少了它 `.replace()` 只删掉**第一个**控制字符，其余原样留在 name / body 里
+ * （不是安全问题，但「清洗过」这句话就成了假的）。
+ */
+const CONTROL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/gu
 
 /**
  * 单行字段（name / hint）的清洗：折叠空白、去掉控制字符与两侧空格。
@@ -201,9 +206,12 @@ function newId(existing) {
 
 /**
  * 语气库读写口。传入 `dshHome` / `builtinDir` 便于测试，不给就用真实位置。
- * @param {{ dshHome?: string, builtinDir?: string }} [options]
+ *
+ * `beforeWrite` 也是测试用（见 `commit`）：单测没法在同一线程里把读写拆开，
+ * 只能靠它在写盘前制造一次「别人刚改过文件」。
+ * @param {{ dshHome?: string, builtinDir?: string, beforeWrite?: (file: string) => void }} [options]
  */
-export function createToneStore({ dshHome = defaultDshHome(), builtinDir = builtinDirectory } = {}) {
+export function createToneStore({ dshHome = defaultDshHome(), builtinDir = builtinDirectory, beforeWrite = null } = {}) {
   const directory = join(dshHome, 'multichannel-story')
   const file = join(directory, PERSONAL_FILE)
 
@@ -211,33 +219,89 @@ export function createToneStore({ dshHome = defaultDshHome(), builtinDir = built
    * 读**原始**文件内容，不做任何裁剪。
    *
    * 三种结果：
-   *   - `{ entries: [] }`：文件不存在（还没建过）或空文件 —— 空库，不是错误；
-   *   - `{ entries }`：解析成功的原始数组，**逐条原样保留**，包括我们认不出来的那些；
+   *   - `{ envelope: null, entries: [], stamp: null }`：文件不存在（还没建过）或空文件 —— 空库，不是错误；
+   *   - `{ envelope, entries, stamp }`：解析成功的原始数组，**逐条原样保留**，包括我们认不出来的那些；
+   *     `envelope` 是整个 JSON 对象（写回时要原样带上我们不认识的顶层键），
+   *     `stamp` 是读那一刻的文件指纹（并发写检测用，见 `unchanged`）。
    *   - `{ error }`：读不出来（超大 / 坏 JSON / 结构不对 / 条数超硬上限）。
    *
    * 第三种一律**不允许写回**：看不见内容却拿空数组去覆盖，就是删库。
-   * @returns {{ entries: unknown[] } | { error: string }}
+   * @returns {{ envelope: object | null, entries: unknown[], stamp: object | null } | { error: string }}
    */
   const readRaw = () => {
-    let size
+    let stats
     try {
-      size = statSync(file).size
-    } catch {
-      return { entries: [] }
+      stats = statSync(file)
+    } catch (cause) {
+      // 只有「真的没有这个文件 / 父路径不是目录」才算空库。
+      // 权限不足、符号链接成环、IO 错误这些**不能**当成空库：那会让下一次保存
+      // 以「空库」为底写回去，等于把用户的文件换成一份空清单。
+      const code = String(cause?.code ?? '')
+      return code === 'ENOENT' || code === 'ENOTDIR'
+        ? { envelope: null, entries: [], stamp: null }
+        : { error: 'file-unreadable' }
     }
     // 空文件（上次写到一半留下的、或被 touch 出来的）没有内容可丢，当空库处理。
-    if (size === 0) return { entries: [] }
-    if (size > MAX_FILE_BYTES) return { error: 'file-too-large' }
+    // 注意它仍然要带上 stamp：文件是存在的，`stamp === null` 只表示「读的时候没有这个文件」。
+    if (stats.size === 0) {
+      return {
+        envelope: null,
+        entries: [],
+        stamp: { ino: stats.ino, size: stats.size, mtimeMs: stats.mtimeMs },
+      }
+    }
+    if (stats.size > MAX_FILE_BYTES) return { error: 'file-too-large' }
+    let raw
+    try {
+      raw = readFileSync(file, 'utf8')
+    } catch {
+      return { error: 'file-unreadable' }
+    }
+    // BOM：Windows 记事本、部分编辑器另存时会写 U+FEFF，`JSON.parse` 直接抛。
+    // 不剥它的话，一个合法的语气库会永久变成「读不出来也写不进去」，而界面只会
+    // 建议用户把文件删掉——那正好是丢数据的路子。
     let parsed
     try {
-      parsed = JSON.parse(readFileSync(file, 'utf8'))
+      parsed = JSON.parse(raw.replace(/^\uFEFF/u, ''))
     } catch {
       return { error: 'file-unreadable' }
     }
     const entries = Array.isArray(parsed?.tones) ? parsed.tones : null
     if (entries === null) return { error: 'file-unreadable' }
     if (entries.length > MAX_STORE_ENTRIES) return { error: 'file-too-large' }
-    return { entries }
+    return {
+      envelope: parsed,
+      entries,
+      stamp: { ino: stats.ino, size: stats.size, mtimeMs: stats.mtimeMs },
+    }
+  }
+
+  /**
+   * 文件在这之后有没有被别人改过。
+   *
+   * 语气库是「读整份、改一条、写整份」，中间没有锁。同一台机器上 Web 与 Desktop
+   * 共用同一个 `$DSH_HOME`，两边同时保存时后写的那份会把先写的那条覆盖掉。
+   * 写之前比一次指纹（inode + 大小 + mtime），不一致就拒绝写、让客户端重读后重试。
+   *
+   * 这不是锁：两边恰好同时通过检查时仍可能互相覆盖，只是把窗口从「一整次保存」
+   * 缩到「检查到 rename 之间」。FAT / 部分网络盘上 inode 恒为 0、mtime 粒度又粗，
+   * 同尺寸的原地改写也可能漏检——真要做到无竞争得上锁文件，这里只求挡住常见的跨端同时保存。
+   *
+   * `stamp === null` 表示读的时候文件不存在：现在存在了就算被别人建过。
+   * @param {{ ino: number, size: number, mtimeMs: number } | null} stamp
+   * @returns {boolean}
+   */
+  const unchanged = (stamp) => {
+    let stats
+    try {
+      stats = statSync(file)
+    } catch (cause) {
+      const code = String(cause?.code ?? '')
+      // 读的时候也没有 → 没人改过；读的时候有、现在没了 → 被删了，算改动。
+      return code === 'ENOENT' || code === 'ENOTDIR' ? stamp === null : false
+    }
+    if (stamp === null) return false
+    return stats.ino === stamp.ino && stats.size === stamp.size && stats.mtimeMs === stamp.mtimeMs
   }
 
   /**
@@ -285,22 +349,63 @@ export function createToneStore({ dshHome = defaultDshHome(), builtinDir = built
   }
 
   /**
-   * 原子写回：临时名带 pid + 随机后缀（预先放一个同名符号链接替换不到），
+   * 原子写回：临时名带 pid + 随机后缀，用 `wx` 打开（目标已存在就失败，符号链接也替换不到），
    * 先 fsync 再 rename——中途失败不会留下一个空文件把用户的语气库清空。
+   *
+   * 信封里我们不认识的顶层键要原样带回去：今天是 `version`，明天可能是迁移标记或墓碑字段；
+   * 每次写回都重建 `{ version: 1, tones }` 等于把未来版本写下的信息静默抹掉。
+   *
+   * @param {object | null} envelope readRaw 读到的整个 JSON 对象
    * @param {unknown[]} entries 完整原始数组
    */
-  const writeRaw = (entries) => {
-    mkdirSync(directory, { recursive: true })
-    const payload = { version: 1, tones: entries }
-    const tmp = `${file}.${process.pid}-${Math.random().toString(36).slice(2, 10)}`
-    const handle = openSync(tmp, 'w', 0o600)
-    try {
-      writeSync(handle, `${JSON.stringify(payload, null, 2)}\n`)
-      fsyncSync(handle)
-    } finally {
-      closeSync(handle)
+  const writeRaw = (envelope, entries) => {
+    mkdirSync(directory, { recursive: true, mode: 0o700 })
+    const payload = {
+      ...(envelope !== null && typeof envelope === 'object' && !Array.isArray(envelope) ? envelope : {}),
+      tones: entries,
     }
-    renameSync(tmp, file)
+    if (!('version' in payload)) payload.version = 1
+    const tmp = `${file}.${process.pid}-${Math.random().toString(36).slice(2, 10)}`
+    let handle
+    try {
+      handle = openSync(tmp, 'wx', 0o600)
+      try {
+        writeSync(handle, `${JSON.stringify(payload, null, 2)}\n`)
+        fsyncSync(handle)
+      } finally {
+        closeSync(handle)
+        handle = undefined
+      }
+      renameSync(tmp, file)
+    } catch (error) {
+      // 失败（ENOSPC、权限、被抢占的临时名）时不留半截文件：
+      // 不然每失败一次就在用户目录里积一份含正文的残片。
+      if (handle !== undefined) {
+        try {
+          closeSync(handle)
+        } catch {
+          // 已经关了
+        }
+      }
+      try {
+        unlinkSync(tmp)
+      } catch {
+        // 临时文件可能根本没建起来
+      }
+      throw error
+    }
+    // rename 之后 fsync 目录，让「文件已经在那儿」这件事也落到盘上（崩溃后不会回退成旧版本）。
+    // Windows 不允许 open 目录，失败就算了：那里 rename 本身已是原子的。
+    try {
+      const dir = openSync(directory, 'r')
+      try {
+        fsyncSync(dir)
+      } finally {
+        closeSync(dir)
+      }
+    } catch {
+      // 平台不支持目录 fsync
+    }
   }
 
   /**
@@ -315,6 +420,22 @@ export function createToneStore({ dshHome = defaultDshHome(), builtinDir = built
     if (raw.error !== undefined) return { builtin, personal: [], error: raw.error }
     const { tones, dropped } = project(raw.entries)
     return dropped > 0 ? { builtin, personal: tones, dropped } : { builtin, personal: tones }
+  }
+
+  /**
+   * 落盘前的一次提交：先比指纹，再写。
+   *
+   * `beforeWrite` 是**测试用**的钩子（和 `builtinDir` 同一类）：单测没法在同一线程里
+   * 把「读」与「写」拆开，只能用它在写之前去改一下磁盘，证明并发改动会被挡下。
+   * @param {{ envelope: object | null, stamp: object | null }} raw
+   * @param {unknown[]} entries
+   * @returns {{ error: string } | undefined}
+   */
+  const commit = (raw, entries) => {
+    if (typeof beforeWrite === 'function') beforeWrite(file)
+    if (!unchanged(raw.stamp)) return { error: 'conflict' }
+    writeRaw(raw.envelope, entries)
+    return undefined
   }
 
   /**
@@ -337,9 +458,12 @@ export function createToneStore({ dshHome = defaultDshHome(), builtinDir = built
     if (id === '') {
       // 上限管的是「新建」：文件里原本就超量时，用户仍然可以删掉，只是不能再加。
       if (tones.length >= MAX_PERSONAL_TONES) return { error: 'too-many' }
-      const next = { id: newId(new Set(tones.map((tone) => tone.id))), ...checked.tone, updatedAt }
-      writeRaw([...raw.entries, next])
-      return { tone: next, ...list() }
+      // 认不出来（dropped）但 id 形状合法的条目也在文件里，一起算进已用 id：
+      // 否则新 id 可能撞上一条界面上看不见的条目。
+      const used = new Set(raw.entries.map((entry) => (typeof entry?.id === 'string' ? entry.id.trim() : '')))
+      const next = { id: newId(used), ...checked.tone, updatedAt }
+      const failure = commit(raw, [...raw.entries, next])
+      return failure ?? { tone: next, ...list() }
     }
     if (!PERSONAL_ID.test(id)) return { error: 'bad-id' }
     const index = positions.get(id)
@@ -349,8 +473,8 @@ export function createToneStore({ dshHome = defaultDshHome(), builtinDir = built
     const next = { id, ...checked.tone, updatedAt }
     const entries = raw.entries.slice()
     entries[index] = next
-    writeRaw(entries)
-    return { tone: next, ...list() }
+    const failure = commit(raw, entries)
+    return failure ?? { tone: next, ...list() }
   }
 
   /**
@@ -368,8 +492,8 @@ export function createToneStore({ dshHome = defaultDshHome(), builtinDir = built
     if (index === undefined) return { error: 'not-found' }
     const entries = raw.entries.slice()
     entries.splice(index, 1)
-    writeRaw(entries)
-    return { removed: target, ...list() }
+    const failure = commit(raw, entries)
+    return failure ?? { removed: target, ...list() }
   }
 
   return { list, save, remove, directory, file }

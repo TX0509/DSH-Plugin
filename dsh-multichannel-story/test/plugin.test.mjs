@@ -1281,6 +1281,39 @@ test('语气路由：校验失败回 400 且带上能对到界面文案的错误
   }
 })
 
+test('语气路由：读完之后文件被别处改过，回 409 且不落盘', async (t) => {
+  const home = tempDir(t, 'mcs-home-')
+  const dshHome = tempDir(t, 'mcs-dsh-')
+  const store = createWorksStore({ dshHome, home })
+  // 先放一条基线，确保文件已经存在（否则 compare 的是「文件从无到有」，不是并发改动）
+  createToneStore({ dshHome }).save({ name: '基线', body: '语'.repeat(120) })
+  let fired = 0
+  const tones = createToneStore({
+    dshHome,
+    beforeWrite: (file) => {
+      if (fired > 0) return
+      fired += 1
+      const parsed = JSON.parse(readFileSync(file, 'utf8'))
+      parsed.tones.push({ id: 'p-deadbeef', name: '别处写的', hint: '', body: '语'.repeat(120), updatedAt: 'x' })
+      writeFileSync(file, JSON.stringify(parsed), 'utf8')
+    },
+  })
+  const router = createWorksRouter({ store, tones })
+
+  const res = fakeRes()
+  await router(postJson(`${WORKS_BASE}/api/tones`, { action: 'save', name: '新的一条', body: '语'.repeat(120) }), res)
+  // 409 而不是 400/500：请求本身没写错，服务端也没坏，是文件在这一次读写之间变了
+  assert.equal(res.status, 409)
+  assert.equal(res.json().error, 'conflict')
+  assert.equal(fired, 1, '写之前确实比过指纹')
+
+  const listed = fakeRes()
+  await router(fakeReq({ url: `${WORKS_BASE}/api/tones`, headers: { host: '127.0.0.1:1' } }), listed)
+  const ids = listed.json().personal.map((tone) => tone.id)
+  assert.ok(ids.includes('p-deadbeef'), '别处写的那条还在，没有被整份写回压掉')
+  assert.equal(listed.json().personal.some((tone) => tone.name === '新的一条'), false, '冲突的这次没有落盘')
+})
+
 test('语气路由：删内置条目 / 删不存在的 / 不认的动作分别回 400、404、400', async (t) => {
   const { router } = toneRouterFixture(t)
   const builtin = fakeRes()

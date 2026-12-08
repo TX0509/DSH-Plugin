@@ -179,11 +179,22 @@ window.__ModuleLoader__.load({
         en: 'No voices of your own yet. Write one, or pick a built-in and use “Save as mine” to start from it.',
       },
       tonesEmptySearch: { zh: '没有匹配的条目。', en: 'No matching voices.' },
+      // 搜索只查当前栏：另一栏有命中时要说出来，否则用户会以为这条根本不存在。
+      tonesSearchOther: {
+        zh: '当前这栏没有匹配的条目；「{tab}」里有 {n} 条。',
+        en: 'No match in this tab; {n} found under “{tab}”.',
+      },
+      tonesSwitchTab: { zh: '去那一栏看', en: 'Show those' },
       tonesBadgeSystem: { zh: '内置', en: 'Built-in' },
       tonesBadgePersonal: { zh: '自建', en: 'Mine' },
       tonesChars: { zh: '{n} 字', en: '{n} chars' },
       // 计数器要带上区间，否则用户只有被拒绝时才知道上下限。
       tonesBodyRange: { zh: '{min}–{max} 字', en: '{min}–{max} characters' },
+      // 越界时的播报文案：句子里不放数字，保证「只是越界了」这件事只说一次。
+      tonesCountBad: {
+        zh: '正文合计不在允许的区间内，保存会先被本地拦下。',
+        en: 'The combined body length is outside the allowed range; saving is blocked before it is sent.',
+      },
       tonesDroppedNote: {
         zh: '文件里有 {n} 条读不出来（格式不对或超长）。它们不会被删掉——保存时会原样写回；想修就手动改那一份文件。',
         en: '{n} entries in the file cannot be read (bad shape or too long). They are not deleted — they are written back untouched on save; edit the file by hand to fix them.',
@@ -328,12 +339,24 @@ window.__ModuleLoader__.load({
         'bad-id': { zh: '内置语气不能直接改或删：先「另存为我的」，再改自己那份。', en: 'Built-in voices cannot be edited or deleted; use “Save as mine” and edit your copy.' },
         'bad-request': { zh: '这次提交缺少必填内容。', en: 'The request is missing required fields.' },
         'bad-action': { zh: '不支持的操作。', en: 'Unsupported action.' },
+        // 文件在这一次读与写之间被另一个实例（Web / Desktop 两个 profile 共用同一份语气库）改过。
+        // 不是用户写错了，也不该重试同一个旧快照：界面会顺手重读清单，让用户再点一次。
+        conflict: {
+          zh: '语气库刚在别处被改过（另一个窗口或另一个端）。已经重新读取最新内容，请再点一次。',
+          en: 'The voice library was just changed elsewhere (another window or another app). The latest version has been reloaded; try again.',
+        },
+        // 请求体超过路由上限（见 index.js 的 samples 路由）：正常粘贴撞不到，
+        // 只有带大量控制字符的样本会被 JSON 转义撑大。别让它落到「再试一次」那种没法执行的提示上。
+        'too-large': {
+          zh: '这次提交的内容太大（约 1 MB 上限）。把样本截短一些再试。',
+          en: 'This submission is too large (about 1 MB max). Trim the sample and try again.',
+        },
         'read-failed': { zh: '读不到语气库，先确认宿主在运行。', en: 'The voice library could not be read; check that the host is running.' },
         // 样本分析的两个输入限制（见 tones-analyze.js）。
         empty: { zh: '先粘一段文字再分析。', en: 'Paste some text before analysing.' },
         'too-long': { zh: '样本太长了（上限 26 万字），截一段再试。', en: 'That sample is too long (260k characters max); trim it first.' },
         // 这两种是「文件在、但读不出可信内容」：不允许写，免得拿空清单把用户的内容覆盖掉。
-        'file-unreadable': { zh: '语气库文件读不出来（可能被手改坏了）。为了不覆盖里面可能还有的内容，现在不允许写入——先把 $DSH_HOME/multichannel-story/tones.json 备份或删掉，再刷新这一页。', en: 'The voice library file cannot be parsed (it may have been hand-edited). Writing is disabled so nothing inside is overwritten — back up or delete $DSH_HOME/multichannel-story/tones.json, then reload this page.' },
+        'file-unreadable': { zh: '语气库文件读不出来。为了不覆盖里面可能还有的内容，现在不允许写入。先确认它能被正常读写（权限、以及有没有别的程序占着它）；确实是被改坏了，再备份后删掉 $DSH_HOME/multichannel-story/tones.json，然后刷新这一页。', en: 'The voice library file cannot be read. Writing is disabled so nothing inside is overwritten. First check that it is readable and writable (permissions, or another program holding it); if it really is corrupt, back it up and delete $DSH_HOME/multichannel-story/tones.json, then reload this page.' },
         'file-too-large': { zh: '语气库文件太大了（超过 200 条或 4 MB），没法安全读写。先手工清理 $DSH_HOME/multichannel-story/tones.json。', en: 'The voice library file is too large (over 200 entries or 4 MB) to read or write safely. Clean up $DSH_HOME/multichannel-story/tones.json by hand first.' },
         failed: { zh: '没有成功，请再试一次。', en: 'That did not work; try again.' },
       },
@@ -1525,6 +1548,12 @@ window.__ModuleLoader__.load({
     const TONE_BODY_MIN = 80
     const TONE_BODY_MAX = 2000
     /**
+     * 名称 / 一句说明的上限，与 Host 的 `tones.js`（NAME_MAX / HINT_MAX）同一组数字。
+     * 输入框的 maxLength 与提交前的本地校验都读这里，不各写一个字面量。
+     */
+    const TONE_NAME_MAX = 40
+    const TONE_HINT_MAX = 120
+    /**
      * 样本分析的字符上限与文件大小上限。
      * 字符上限与 Host 的 `tones-analyze.js`（SAMPLE_MAX_CHARS）是同一个数（有防漂移断言）；
      * 文件上限是浏览器侧自己卡的——超过这个大小就不必读进内存了。
@@ -2675,6 +2704,22 @@ window.__ModuleLoader__.load({
     }
 
     /**
+     * 语气库写失败的统一收尾。
+     *
+     * 唯一有副作用的分支是 `conflict`：文件在这一次读与写之间被另一个实例改过，
+     * 用户手里那份快照已经过期，必须重读一次再让他点，否则第二次点还是同一个冲突。
+     * 其它错误只回报，不重读——重读既解决不了问题，又会把用户刚看到的清单刷掉一遍。
+     * @param {unknown} cause 抛出来的错误（带 code）
+     * @param {(() => void) | null} reload 重读清单；面板已卸载时传 null
+     * @returns {{ ok: false, error: string }}
+     */
+    function toneFailure(cause, reload) {
+      const error = String(cause?.code ?? cause?.message ?? 'failed')
+      if (error === 'conflict' && typeof reload === 'function') reload()
+      return { ok: false, error }
+    }
+
+    /**
      * 服务端错误码 → 本地化文案。
      * 认不出的码（代理返回的 http-502、断网时的 Failed to fetch）统一给一句通用说明：
      * 原始码只适合进日志，直接拼进中文句子会让用户看到 'http-502' 这种内部说法。
@@ -3235,6 +3280,8 @@ window.__ModuleLoader__.load({
 .mcs-tone-manage { margin-top: 12px; }
 .mcs-tones-top { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 16px; }
 .mcs-tones-search { flex: 1 1 220px; min-width: 0; max-width: 320px; margin-left: auto; font-family: inherit; }
+/* 页头常驻的「新建语气」：和 36px 的搜索框同高，不参与搜索框的伸缩。 */
+.mcs-tones-new { flex: none; }
 .mcs-tones { display: grid; grid-template-columns: repeat(auto-fill, minmax(264px, 1fr)); gap: 14px; margin-top: 16px; }
 .mcs-tone {
   display: flex;
@@ -3321,6 +3368,20 @@ window.__ModuleLoader__.load({
   resize: vertical;
 }
 .mcs-tone-count { margin-top: 4px; color: var(--ink3); font-size: calc(var(--mcs-fs) - 2.5px); line-height: 18px; text-align: right; font-variant-numeric: tabular-nums; }
+/* 合计不在 80–2000 之间：数字变红。颜色只是加速识别，真正的告知靠 role="status" 与保存前的本地拦截。 */
+.mcs-tone-count-bad { color: var(--danger); }
+/* 只给读屏看的行（越界播报）：视觉上不占位，所以计数器不会因为多一行而跳动。 */
+.mcs-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  border: 0;
+  white-space: nowrap;
+}
 .mcs-tone-form-acts { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .mcs-tone-ok { margin-top: 7px; color: var(--ink2); font-size: calc(var(--mcs-fs) - 2px); line-height: 20px; }
 /* 从素材提炼：一块浅底区把自己和「五节正文」分开，免得看起来像第六节。 */
@@ -3655,6 +3716,8 @@ a.mcs-hot-title:hover { color: var(--accent); text-decoration: underline; text-u
 .mcs-root.mcs-compact { --thumb-w: 64px; --thumb-h: 64px; }
 /* 作品卡片在窄面板里仍保持两列以上会挤：改成单列，封面按 4:3 撑满宽度。 */
 .mcs-root.mcs-compact .mcs-works { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+/* 语气卡片同理：264px 的最小列宽在很窄的面板里会把内容顶出横向滚动条（兄弟网格 mcs-works 已有这条）。 */
+.mcs-root.mcs-compact .mcs-tones { grid-template-columns: minmax(0, 1fr); gap: 10px; }
 .mcs-root.mcs-compact .mcs-works-actions { margin-left: 0; width: 100%; }
 .mcs-root.mcs-compact .mcs-viewer-bar { padding: 8px 10px; }
 .mcs-root.mcs-compact .mcs-viewer-title { flex-basis: 100%; order: -1; }
@@ -5775,7 +5838,10 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
       // null = 不在编辑；{ id: '', ... } = 新建；{ id: 'p-…', ... } = 改自己那条。
       const [editing, setEditing] = useState(null)
       const [saving, setSaving] = useState(false)
+      // 页面级失败（删除、整库读不出来那类）与**表单内**失败分开放：
+      // 表单有一千多像素高，「保存」在最底下，错误却画在页面顶部等于没提示（用户会以为点了没反应）。
       const [problem, setProblem] = useState('')
+      const [formProblem, setFormProblem] = useState('')
       const [notice, setNotice] = useState('')
       // 删除要二次确认，且只确认一条（与作品卡的「确认删除」同一套交互，不用 window.confirm）。
       const [confirming, setConfirming] = useState('')
@@ -5802,12 +5868,33 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
       const deleteRefs = useRef({})
       // 上一次处于确认态的条目 id：用来知道「该把焦点还给谁」。
       const wasConfirming = useRef('')
+      // 页头的「新建语气」：表单关掉、或者保存成功之后，焦点回到它身上
+      // （表单整块卸载时，焦点会掉到 body；见下面的 closeForm）。
+      const newButtonRef = useRef(null)
+      // 打开这张表单的那个按钮：取消时把焦点还给它，而不是扔给 body。
+      const openerRef = useRef(null)
+      // 异步回来的分析结果要用**当前**表单判断落点，不能用点击那一刻的闭包：
+      // 中间可能又打开了另一条语气，把它当成目标就会静默覆盖别人的正文。
+      const editingRef = useRef(null)
+      const formSeqRef = useRef(0)
+      editingRef.current = editing
+      formSeqRef.current = formSeq
+      // 关表单时要聚焦的目标：编辑态里页头的新建按钮根本不渲染，只能等这一帧提交完再聚焦。
+      const pendingFocusRef = useRef('')
+      // 样本分析的请求序号：换表单会作废在途的那次，晚到的结果不该再写进新表单的提示行。
+      const sampleSeqRef = useRef(0)
 
       // 打开表单时把焦点交给「名称」；确认删除时把焦点交给确认按钮。
       // 不用 autoFocus 属性：React 在热重载与多次挂载时对它的行为不一致。
       useEffect(() => {
         if (formSeq > 0) nameRef.current?.focus?.()
       }, [formSeq])
+      // 表单关掉之后再把焦点交给页头（见 closeForm）：提交前它还没挂载。
+      useEffect(() => {
+        if (editing !== null || pendingFocusRef.current !== 'header') return
+        pendingFocusRef.current = ''
+        newButtonRef.current?.focus?.()
+      }, [editing])
       useEffect(() => {
         if (confirming !== '') {
           wasConfirming.current = confirming
@@ -5832,11 +5919,27 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
         })
 
       const openEditor = (seed) => {
+        // 记住「是谁打开的表单」：取消时焦点要还给它。点按钮打开时 activeElement 就是那颗按钮；
+        // 拿不到、或者拿到的是 body（Safari 点按钮不聚焦）/ documentElement 就退到页头的「新建语气」——
+        // body 自己也有 focus()，把它当 opener 会让兜底失效、焦点照样掉回 body。
+        const active = typeof document === 'undefined' ? null : document.activeElement
+        const usable = active !== null
+          && active !== undefined
+          && active !== document?.body
+          && active !== document?.documentElement
+          && typeof active?.focus === 'function'
+        openerRef.current = usable ? active : newButtonRef.current
         setEditing(seed)
         setFormSeq((prev) => prev + 1)
         setProblem('')
+        setFormProblem('')
         setNotice('')
         setConfirming('')
+        // 换一张表单就是新的一轮：上一张的保存/分析还没回来时，别让它的忙碌态与焦点安排落到这张上。
+        pendingFocusRef.current = ''
+        setSaving(false)
+        setSampleBusy(false)
+        sampleSeqRef.current += 1
         // 换了一张表单就把上一份样本清掉：留着别人（或上一条语气）的样本在框里，
         // 下一步「分析」就会把语料搞错对象。
         setSample('')
@@ -5855,7 +5958,12 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
           return { id, name, hint, mode: 'sections', sections: emptyToneSections(), extra: '', plain: '' }
         }
         const parsed = parseToneSections(body)
-        if (parsed === null) {
+        // 只有小节标题、没有任何正文（手改过的文件才会出现）：分节模式下 5 节都是空的，
+        // 一保存就把原文拼成空串。退回纯文本模式，让用户看到文件里到底写了什么。
+        const empty = parsed !== null
+          && parsed.extra === ''
+          && TONE_SECTIONS.every(([key]) => parsed.sections[key] === '')
+        if (parsed === null || empty) {
           return { id, name, hint, mode: 'plain', plain: body, sections: emptyToneSections(), extra: '' }
         }
         return { id, name, hint, mode: 'sections', sections: parsed.sections, extra: parsed.extra, plain: '' }
@@ -5880,6 +5988,33 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
         }))
       }
 
+      /**
+       * 关掉表单，并把焦点还回去。
+       *
+       * 表单整块卸载时浏览器会把焦点扔到 body：键盘 / 读屏用户存完一条就丢位置。
+       * 打开表单的按钮通常还在页面上（取消时就是它），直接 focus 回去；
+       * 它已经不在了（例如「另存为我的」把栏切走了）就退到页头的「新建语气」。
+       * @param {boolean} [toHeader] 保存成功后统一回到页头：那时列表刚换了内容，
+       *   回到页头同时能把「已保存」那行提示带进视口。
+       */
+      const closeForm = (toHeader = false) => {
+        const opener = toHeader ? null : openerRef.current
+        openerRef.current = null
+        // 先清掉上一次没消费掉的聚焦安排：否则它会在下一次开/关表单时抢焦点。
+        pendingFocusRef.current = ''
+        setEditing(null)
+        setFormProblem('')
+        setSaving(false)
+        if (opener !== null && opener !== undefined && opener?.isConnected !== false) {
+          opener.focus?.()
+          return
+        }
+        // 页头那颗按钮在编辑态不渲染：表单还在时只能等这一帧提交完，由上面的 effect 聚焦；
+        // 表单已经关了（保存响应迟到这种）它就在 DOM 里，直接聚焦，别把标记留在那儿。
+        if (editingRef.current !== null) pendingFocusRef.current = 'header'
+        else newButtonRef.current?.focus?.()
+      }
+
       /** 分节 ⇄ 纯文本：两个方向都显式切换，切换本身不改存储格式（保存时才拼）。 */
       const editingBody = (draft) => (draft.mode === 'sections'
         ? serializeToneSections(draft.sections, draft.extra)
@@ -5892,8 +6027,13 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
       const toSections = () => setEditing((prev) => {
         if (prev === null) return prev
         const parsed = parseToneSections(prev.plain)
+        // 只有标题、没有正文时 `parseToneSections` 也能拆出 5 个空节（extra 也是空）：
+        // 照它走会把用户刚粘的东西变成空串，保存必然被拒。这种情况退回「整段放进声音」。
+        const empty = parsed !== null
+          && parsed.extra === ''
+          && TONE_SECTIONS.every(([key]) => parsed.sections[key] === '')
         // 没有已知小节标题：整段先放进「声音」（按钮文案已经写明），由用户自己挪。
-        return parsed !== null
+        return parsed !== null && !empty
           ? { ...prev, mode: 'sections', sections: parsed.sections, extra: parsed.extra }
           : { ...prev, mode: 'sections', sections: { ...emptyToneSections(), voice: prev.plain.trim() }, extra: '' }
       })
@@ -5902,40 +6042,87 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
         sections: { ...prev.sections, [key]: value },
       })))
 
+      /**
+       * 提交前先按 Host 的同一套规则查一遍。
+       *
+       * 分节模式下 5 个框都没有 `maxLength`（单节不该被卡），合计是否合格只有这里的计数器知道；
+       * 不先查就等于让用户跑到 1000px 外的按钮上点一下、再由服务端回一句「太短了」。
+       *
+       * 客户端不剥控制字符、也不折叠空白，所以长度只会 **≥** Host 算出来的（Host 会 trim / 折叠 / 剥控制字符）：
+       * 这里的拦截方向是「宁可本地先拦」，不会出现「本地放过、服务端拒绝」。
+       * 返回错误码，合格回空串。
+       */
+      const validateEditing = (draft) => {
+        const name = typeof draft.name === 'string' ? draft.name.trim() : ''
+        const hint = typeof draft.hint === 'string' ? draft.hint.trim() : ''
+        const body = editingBody(draft)
+        // 纯文本模式可能是用户手写的带首尾空白的正文；Host 会 trim，比长度时也按 trim 后的算，
+        // 免得「客户端说超了、服务端其实收得下」。
+        const bodyLength = (draft.mode === 'sections' ? body : body.trim()).length
+        if (name === '') return 'bad-name'
+        if (name.length > TONE_NAME_MAX) return 'name-too-long'
+        if (hint.length > TONE_HINT_MAX) return 'hint-too-long'
+        if (bodyLength === 0) return 'bad-body'
+        if (bodyLength < TONE_BODY_MIN) return 'body-too-short'
+        if (bodyLength > TONE_BODY_MAX) return 'body-too-long'
+        return ''
+      }
+
       const submit = () => {
         if (saving || editing === null) return
+        const seqAtSubmit = formSeq
+        const invalid = validateEditing(editing)
+        if (invalid !== '') {
+          setFormProblem(toneProblem(invalid, text))
+          return
+        }
         const payload = { name: editing.name, hint: editing.hint, body: editingBody(editing) }
         if (editing.id !== '') payload.id = editing.id
         setSaving(true)
         setProblem('')
+        setFormProblem('')
         setNotice('')
         Promise.resolve()
           .then(() => onSave(payload))
           .then((result) => {
-            setSaving(false)
             if (result?.ok === true) {
-              setEditing(null)
+              // 这条确实存下来了：不管当前停在哪张表单，提示都给。
+              setNotice(fill(text(COPY.tonesSaved), { title: payload.name.trim() }))
+              // 发起它的那张表单已经被换掉 / 关掉了：只留提示，不碰当前表单的
+              // formProblem / saving / 焦点——那是另一张表单（另一次保存）的状态。
+              if (formSeqRef.current !== seqAtSubmit || editingRef.current === null) return
               // 存完切到「个人」：新建的东西在自己的那栏里，不然会以为没存上。
               setTab('personal')
-              setNotice(fill(text(COPY.tonesSaved), { title: payload.name.trim() }))
+              // 成功时焦点回页头：列表刚换了内容，落在页头既能看到「已保存」，也不会掉到 body。
+              closeForm(true)
               return
             }
-            setProblem(toneProblem(result?.error, text))
-          }, (error) => {
+            // 失败只贴给发起它的那张表单。
+            if (formSeqRef.current !== seqAtSubmit || editingRef.current === null) return
             setSaving(false)
-            setProblem(toneProblem(String(error?.code ?? error?.message ?? 'failed'), text))
+            setFormProblem(toneProblem(result?.error, text))
+          }, (error) => {
+            if (formSeqRef.current !== seqAtSubmit || editingRef.current === null) return
+            setSaving(false)
+            setFormProblem(toneProblem(String(error?.code ?? error?.message ?? 'failed'), text))
           })
       }
 
       const remove = (item) => {
         setConfirming('')
         setProblem('')
+        // 不动 formProblem：删的是卡片，别把用户正在看的保存错误顺手抹掉
+        // （删的正好是正在编辑那条时，closeForm 会清）。
         setNotice('')
         Promise.resolve()
           .then(() => onRemove(item.id))
           .then((result) => {
             if (result?.ok === true) {
               if (openId === item.id) setOpenId('')
+              // 正在编的那条被删掉了：表单不能留着指向一个已经不在的 id，
+              // 否则下一次保存只会拿回 not-found。
+              const wasEditing = editingRef.current !== null && editingRef.current.id === item.id
+              if (wasEditing) closeForm(true)
               setNotice(text(COPY.tonesRemoved))
               return
             }
@@ -6073,18 +6260,28 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
         setSampleBusy(true)
         setSampleNote('')
         setPendingDraft(null)
+        // 记下「点分析时是哪一张表单」：结果回来时表单可能已经被换掉（换了条目、关了又开）。
+        // 用点击那一刻的闭包判断落点，会把统计结果写进**另一条语气**的两节里。
+        const seqAtStart = formSeq
+        const sampleSeq = (sampleSeqRef.current += 1)
         Promise.resolve()
           .then(() => onAnalyze(value))
           .then((result) => {
+            // 已经被更新的一次分析取代（换表单会作废在途那次）：整个结果连忙碌态一起让给新的那次。
+            if (sampleSeq !== sampleSeqRef.current) return
             setSampleBusy(false)
             if (result?.ok !== true) {
               setSampleNote(toneProblem(result?.error, text))
               return
             }
+            const current = editingRef.current
+            // 表单换了 / 关了：这份结果没有落点，直接丢掉。新表单有自己的样本框与提示行，
+            // 写一句「已丢弃」进去只会让人以为刚贴的样本出了问题。
+            if (current === null || formSeqRef.current !== seqAtStart) return
             const draft = draftFromStats(result.stats)
-            const target = editing.sections
-            const occupied = target.sentence.trim() !== '' || target.words.trim() !== ''
+            const occupied = current.sections.sentence.trim() !== '' || current.sections.words.trim() !== ''
             // 两节里已经有内容：先问一句，不直接覆盖用户写的东西。
+            // 判定必须用**当前**表单的内容：请求在途时用户完全可能刚往「句式」里写了一行。
             if (occupied) {
               setPendingDraft({ draft, stats: result.stats })
               setSampleNote(text(COPY.tonesSampleConfirm))
@@ -6092,6 +6289,7 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
             }
             applyDraft(draft, result.stats)
           }, (error) => {
+            if (sampleSeq !== sampleSeqRef.current) return
             setSampleBusy(false)
             setSampleNote(toneProblem(String(error?.code ?? error?.message ?? 'failed'), text))
           })
@@ -6155,10 +6353,24 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
         ? text(COPY.tonesEmptySearch)
         : tab === 'personal' ? text(COPY.tonesEmptyPersonal) : text(COPY.tonesEmptySystem)
 
-      // 计数器算的是**将要保存的正文长度**：分节模式下就是 5 节拼起来的那段。
-      const counter = editing === null ? 0 : editingBody(editing).length
+      // 计数器算的是**将要保存的正文长度**：分节模式下就是 5 节拼起来的那段；
+      // 纯文本模式按 trim 后的算，与提交前的校验（以及 Host 的写入）同一把尺子，
+      // 免得「计数器说超了、保存却成功」。
+      const counter = editing === null
+        ? 0
+        : (editing.mode === 'sections' ? editingBody(editing).length : editingBody(editing).trim().length)
+      // 空表不标红：刚打开就一个红 0 字，像是已经出错了。越界只算「写了东西但不够/超了」。
+      const counterOut = editing !== null && counter > 0 && (counter < TONE_BODY_MIN || counter > TONE_BODY_MAX)
       const bodyRange = fill(text(COPY.tonesBodyRange), { min: TONE_BODY_MIN, max: TONE_BODY_MAX })
       const sectionTotal = fill(text(COPY.tonesSectionTotal), { n: counter, min: TONE_BODY_MIN, max: TONE_BODY_MAX })
+      // 搜索只查当前栏：另一栏有命中时要说出来，否则用户会以为这条根本不存在。
+      const otherTab = tab === 'personal' ? 'system' : 'personal'
+      const otherList = otherTab === 'personal' ? personal : builtin
+      const matchCount = (items) => items.filter((item) => {
+        const hint = typeof item.hint === 'string' ? item.hint : text(item.hint)
+        return `${text(item.name)} ${hint} ${item.body}`.toLowerCase().includes(needle)
+      }).length
+      const otherMatches = needle === '' || list.length > 0 ? 0 : matchCount(otherList)
       return h('div', { className: 'mcs-page' },
         h('header', { className: 'mcs-head' },
           h('h1', { className: 'mcs-title' }, text(COPY.tonesPageTitle))),
@@ -6174,6 +6386,8 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
             onChange: (next) => {
               setTab(next)
               setConfirming('')
+              setProblem('')
+              setNotice('')
             },
             label: text(COPY.tonesTabsLabel),
             className: 'mcs-styles',
@@ -6181,6 +6395,16 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
             baseId,
             idPrefix: 'tone-tab',
           }),
+          // 新建入口常驻页头，而不是只在「自建」栏里画一张卡：
+          // 停在「内置」栏的人（尤其是 0 条自建时）否则会找不到任何新建入口。
+          canWrite && editing === null
+            ? h('button', {
+              type: 'button',
+              className: 'mcs-ghost mcs-ghost-inline mcs-tones-new',
+              ref: newButtonRef,
+              onClick: startNew,
+            }, text(COPY.tonesNew))
+            : null,
           h('input', {
             type: 'search',
             className: 'mcs-input mcs-tones-search',
@@ -6215,7 +6439,7 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
                 ref: nameRef,
                 className: 'mcs-input mcs-tone-input',
                 value: editing.name,
-                maxLength: 40,
+                maxLength: TONE_NAME_MAX,
                 placeholder: text(COPY.tonesNamePlaceholder),
                 onChange: (event) => setEditing({ ...editing, name: event.target.value }),
               })),
@@ -6225,7 +6449,7 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
                 id: `${baseId}-tone-hint`,
                 className: 'mcs-input mcs-tone-input',
                 value: editing.hint,
-                maxLength: 120,
+                maxLength: TONE_HINT_MAX,
                 placeholder: text(COPY.tonesHintPlaceholder),
                 onChange: (event) => setEditing({ ...editing, hint: event.target.value }),
               })),
@@ -6310,13 +6534,25 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
                     className: 'mcs-tone-textarea mcs-tone-section',
                     value: editing.sections[key],
                     // 单节不单独卡上限（合计才受约束）：卡单节会让用户以为每节都能写 2000 字。
-                    'aria-describedby': `${baseId}-tone-${key}-hint`,
+                    // 合计计数器挂在这里：长度不合格时它是唯一的提示来源，读屏也得听得到。
+                    'aria-describedby': `${baseId}-tone-${key}-hint ${baseId}-tone-body-count`,
                     onChange: (event) => setSection(key, event.target.value),
                   }),
                   // 提示是整句人话，用 note 样式；`mcs-tone-count` 是给数字用的（右对齐 + 等宽）。
                   h('p', { className: 'mcs-note', id: `${baseId}-tone-${key}-hint` },
                     text(TONE_SECTION_COPY[key].hint)))),
-                h('p', { className: 'mcs-tone-count', id: `${baseId}-tone-body-count` }, sectionTotal),
+                h('p', {
+                  className: `mcs-tone-count${counterOut ? ' mcs-tone-count-bad' : ''}`,
+                  id: `${baseId}-tone-body-count`,
+                }, sectionTotal),
+                // 播报交给一句**文字不变**的隐藏 live region：计数器每次按键都在变，
+                // 直接给它 role="status" 会让读屏跟着每个字播报一遍。
+                counterOut
+                  ? h('p', {
+                    className: 'mcs-sr-only',
+                    role: 'status',
+                  }, fill(text(COPY.tonesCountBad), { min: TONE_BODY_MIN, max: TONE_BODY_MAX }))
+                  : null,
                 h('div', { className: 'mcs-tone-form-acts' },
                   h('button', {
                     type: 'button',
@@ -6337,8 +6573,16 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
                   onChange: (event) => setEditing((prev) => (prev === null ? prev : ({ ...prev, plain: event.target.value }))),
                 }),
                 h('p', { className: 'mcs-note', id: `${baseId}-tone-body-help` }, text(COPY.tonesBodyHelp)),
-                h('p', { className: 'mcs-tone-count', id: `${baseId}-tone-body-count` },
-                  `${fill(text(COPY.tonesChars), { n: counter })} / ${bodyRange}`),
+                h('p', {
+                  className: `mcs-tone-count${counterOut ? ' mcs-tone-count-bad' : ''}`,
+                  id: `${baseId}-tone-body-count`,
+                }, `${fill(text(COPY.tonesChars), { n: counter })} / ${bodyRange}`),
+                counterOut
+                  ? h('p', {
+                    className: 'mcs-sr-only',
+                    role: 'status',
+                  }, fill(text(COPY.tonesCountBad), { min: TONE_BODY_MIN, max: TONE_BODY_MAX }))
+                  : null,
                 h('div', { className: 'mcs-tone-form-acts' },
                   h('button', {
                     type: 'button',
@@ -6346,6 +6590,9 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
                     title: text(COPY.tonesModeSplitTip),
                     onClick: toSections,
                   }, text(COPY.tonesModeSplit)))),
+            // 保存类失败就画在按钮上方：表单一千多像素高，把错误放到页面顶部等于没提示。
+            // 用 alert：它在键盘焦点就在附近的情况下也能被读屏读到。
+            formProblem === '' ? null : h('p', { className: 'mcs-error', role: 'alert' }, formProblem),
             h('div', { className: 'mcs-tone-form-acts' },
               h('button', {
                 type: 'button',
@@ -6358,17 +6605,32 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
               h('button', {
                 type: 'button',
                 className: 'mcs-ghost',
-                onClick: () => {
-                  setEditing(null)
-                  setProblem('')
-                },
+                onClick: () => closeForm(),
               }, text(COPY.tonesCancel)))),
 
         list.length === 0
           // 只有「读完了、且文件没问题」才谈得上空态：idle / loading 是在读，error 是读不出来，
           // 三种情况下都不该显示「还没自建语气」或「内置文件缺失」。
           ? (tones.status === 'ready' && problemText === ''
-            ? h('p', { className: 'mcs-note' }, emptyNote)
+            ? [h('p', { className: 'mcs-note', key: 'empty' }, emptyNote),
+              // 搜索只查当前栏。另一栏有命中时给一条出口，别让用户以为这条语气不存在。
+              otherMatches > 0
+                ? h('p', { className: 'mcs-note', key: 'other' },
+                  fill(text(COPY.tonesSearchOther), {
+                    // 页签名本身是 `{n} 条…` 模板：这里要先自己的 n 填掉，
+                    // 外层 fill 只替换一遍，不回头扫插入进来的占位符。
+                    tab: otherTab === 'personal'
+                      ? fill(text(COPY.tonesCountPersonal), { n: personal.length })
+                      : fill(text(COPY.tonesCountSystem), { n: builtin.length }),
+                    n: otherMatches,
+                  }),
+                  ' ',
+                  h('button', {
+                    type: 'button',
+                    className: 'mcs-tone-act',
+                    onClick: () => setTab(otherTab),
+                  }, text(COPY.tonesSwitchTab)))
+                : null]
             : null)
           : h('div', { className: 'mcs-tones' },
             tab === 'personal' && editing === null && canWrite
@@ -6386,11 +6648,9 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
         // 内置栏补一句为什么这里没有「编辑」：用户第一反应会是「为什么不让我改」。
         tab !== 'system' || list.length === 0 ? null : h('p', { className: 'mcs-note' }, text(COPY.tonesCopyHint)),
 
-        // 空列表时「新建」仍要给一个入口：否则「还没自建」这条说明没有下一步。
-        list.length !== 0 || tab !== 'personal' || !canWrite
-          ? null
-          : h('div', { className: 'mcs-tone-manage' },
-            h('button', { type: 'button', className: 'mcs-ghost', onClick: startNew }, text(COPY.tonesNew))))
+        // 「新建」入口在页头常驻（见上面 .mcs-tones-top）：这里不再画第二个按钮，
+        // 否则同一动作在空态/非空态有两种形态，空态反而更难找。
+        null)
     }
 
     function SettingsPage({ store, i18n, onEntryChange, baseId, works, api, reveal, pickDirectory, onRootSaved, onReveal, skills = EMPTY_SKILLS, poolBusy = '', onPoolToggle }) {
@@ -6706,6 +6966,13 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
         // 文字语气：记的是条目 id。清单会变（新建 / 删除 / 插件升级换了内置条目），
         // 所以真不真存在由下面读到的清单决定——选中那条被删掉时渲染会回落成「自动」。
         const [tone, setTone] = useState(readTone)
+        // 异步回调里要读「现在选的是哪条」：用渲染那一刻的闭包会读到旧值，
+        // 删除一条语气在途时用户改选了另一条，回来就会把新选择覆盖成旧结论。
+        const toneRef = useRef(tone)
+        toneRef.current = tone
+        // 语气库请求的序号：进页面会重读，保存/删除成功也会直接换掉清单。
+        // 没有序号时，一个早发出的 load 晚回来会把刚存好的清单盖回旧版本。
+        const tonesSeq = useRef(0)
         // 语气清单：内置随包 + 个人自建。读不到就是空清单（开始页不画这一组），不报错。
         const [tones, setTones] = useState(EMPTY_TONES)
         // 本机已装技能：开始页的「写作方式」与设置页的「技能」总览共用这一份。
@@ -6809,15 +7076,19 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
           })
         }
         const loadTones = () => {
-          setTones((prev) => ({ ...prev, status: 'loading' }))
+          const seq = (tonesSeq.current += 1)
+          // 已经有可用清单时静默刷新：把 status 打回 loading 会让页头的「新建语气」闪一下
+          // （canWrite 依赖 status === 'ready'）。首次读、上次失败才显示「正在读取」。
+          setTones((prev) => (prev.status === 'ready' ? prev : { ...prev, status: 'loading' }))
           Promise.resolve()
             .then(() => api.tones())
             .then((data) => {
-              if (!alive.current) return
+              // 期间发生过一次写入（序号变了）：这份响应比本地状态旧，丢掉。
+              if (!alive.current || seq !== tonesSeq.current) return
               applyTones(data)
             })
             .catch((cause) => {
-              if (!alive.current) return
+              if (!alive.current || seq !== tonesSeq.current) return
               setTones((prev) => ({ ...prev, status: 'error', error: String(cause?.code ?? cause?.message ?? '') }))
             })
         }
@@ -6827,28 +7098,39 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
          * 不把 Promise 异常甩到控制台。成功后用响应里的清单直接换掉本地状态（Host 现读过，
          * 不会出现「存了但还显示旧的」），选中那条被删掉时顺手回落成「自动」。
          */
+        /**
+         * 写失败的统一收尾：`conflict` 说明文件刚被另一个实例改过（Host 拒绝整份写回），
+         * 这时先重读清单再让用户重试（见 `toneFailure`）。
+         */
+        const failTone = (cause) => toneFailure(cause, alive.current ? loadTones : null)
+
         const saveTone = (payload) => Promise.resolve()
           .then(() => api.saveTone(payload))
           .then((data) => {
-            if (alive.current) applyTones(data)
+            if (alive.current) {
+              tonesSeq.current += 1
+              applyTones(data)
+            }
             return { ok: true, tone: data?.tone }
           })
-          .catch((cause) => ({ ok: false, error: String(cause?.code ?? cause?.message ?? 'failed') }))
+          .catch(failTone)
 
         const removeTone = (id) => Promise.resolve()
           .then(() => api.removeTone(id))
           .then((data) => {
             // 删掉的正是当前选中的那条：选择必须跟着回落，否则指令里会引用一个不存在的条目。
-            // 先算再写：setTone 的 updater 里不能带副作用，写偏好要在这里一起做掉。
-            const next = tone === id ? DEFAULT_TONE : tone
+            // 用 ref 读「现在」的选择：请求在途时用户可能已经改选了别的条目。
+            const current = toneRef.current
+            const next = current === id ? DEFAULT_TONE : current
             if (alive.current) {
+              tonesSeq.current += 1
               applyTones(data)
               setTone(next)
               writeTone(next)
             }
             return { ok: true }
           })
-          .catch((cause) => ({ ok: false, error: String(cause?.code ?? cause?.message ?? 'failed') }))
+          .catch(failTone)
 
         /** 把一次热点响应落成界面状态。条目字段在 Host 侧已经归一过，这里只做防御性兜底。 */
         const applyHot = (data) => {
@@ -7885,6 +8167,7 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
         writeTone,
         toneClause,
         toneProblem,
+        toneFailure,
         TONE_SECTIONS,
         TONE_SAMPLE_MAX_CHARS,
         emptyToneSections,

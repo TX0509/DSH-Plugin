@@ -5401,6 +5401,17 @@ test('技能总览：没有同名全局技能时开关照常可用', () => {
 const zhLeaf = (leaf) => (typeof leaf === 'string' ? leaf : leaf.zh)
 
 /** 一份固定的语气清单：两条内置 + 一条自建（个人 id 用真实的 `p-` 形状）。 */
+/** 过 80 字下限的正文填充：客户端现在会先本地校验，太短的提交发不出去。 */
+const VOICE_LONG = '一个写字的人，只交代发生了什么、谁说的、什么时候。'.repeat(3)
+
+/** 把新建表单填成一条能通过本地校验的语气（名称 + 80 字以上正文）。 */
+const fillValidTone = (mounted) => {
+  const setField = (id, value) => flatten(mounted.tree)
+    .find((element) => element.props.id === id).props.onChange({ target: { value } })
+  setField('t-tone-name', '一条能存的语气')
+  setField('t-tone-voice', VOICE_LONG)
+}
+
 const toneFixture = () => ({
   status: 'ready',
   builtin: [
@@ -5647,7 +5658,8 @@ test('语气库页：新建 → 保存成功回传 payload 并给出成功提示
   setField('t-tone-name', '  新语气  ')
   setField('t-tone-hint', '自用')
   // 只填两节：空节不写标题，拼出来的正文就是这两段。
-  setField('t-tone-voice', '一个写字的人。')
+  // 正文必须过 80 字：客户端现在先本地拦一道（见下一条用例），不合格的提交根本不会发出去。
+  setField('t-tone-voice', VOICE_LONG)
   setField('t-tone-sentence', '平均句长 14 字。')
   buttonWith(mounted.tree, internals.COPY.tonesSave.zh).props.onClick()
   await settle()
@@ -5657,7 +5669,7 @@ test('语气库页：新建 → 保存成功回传 payload 并给出成功提示
   assert.deepEqual(calls[0], {
     name: '  新语气  ',
     hint: '自用',
-    body: '## 声音\n一个写字的人。\n\n## 句式\n平均句长 14 字。',
+    body: `## 声音\n${VOICE_LONG}\n\n## 句式\n平均句长 14 字。`,
   })
   assert.ok(!('id' in calls[0]), '新建不该带 id')
   // 提示里的名字收过两侧空白（Host 也会再收一次），与存下来的那条一致。
@@ -5665,24 +5677,58 @@ test('语气库页：新建 → 保存成功回传 payload 并给出成功提示
   mounted.unmount()
 })
 
-test('语气库页：保存失败按错误码给原因，表单不关（免得白写一遍）', async () => {
+test('语气库页：保存失败的原因画在表单里（按钮上方），不在页面顶部', async () => {
   const mounted = mount(internals.TonesPage, tonePageProps({
-    onSave: async () => ({ ok: false, error: 'body-too-short' }),
+    // 一个客户端预检不了的失败：文件被手改坏了，Host 拒绝写入
+    onSave: async () => ({ ok: false, error: 'file-unreadable' }),
   }))
   gotoPersonalTab(mounted)
   newCard(mounted.tree).props.onClick()
-  const body = flatten(mounted.tree).find((element) => element.props.id === 't-tone-voice')
-  body.props.onChange({ target: { value: '太短' } })
+  fillValidTone(mounted)
   buttonWith(mounted.tree, internals.COPY.tonesSave.zh).props.onClick()
   await settle()
 
-  const problem = byClass(mounted.tree, 'mcs-error')
-  assert.ok(problem !== undefined, '要有 role=alert 的错误行')
+  const form = byClass(mounted.tree, 'mcs-tone-form')
+  assert.ok(form !== undefined, '表单要留着')
+  const problem = flatten(form).find((element) => hasClass(element, 'mcs-error'))
+  assert.ok(problem !== undefined, '错误要画在表单内部：表单一千多像素高，放到页顶等于没提示')
   assert.equal(problem.props.role, 'alert')
-  assert.ok(texts(problem).some((line) => line.includes('至少 80 字')), '用人话解释怎么改')
+  assert.ok(texts(problem).some((line) => line.includes('读不出来')), '要说清发生了什么')
+  // 文案不能一上来就劝人删文件：优先让用户确认权限 / 占用，删是最后一步。
+  assert.ok(texts(problem).some((line) => line.includes('读写') && line.includes('备份')), '要给出可执行的下一步')
   // 表单还在、输入的内容没丢。
   const voice = flatten(mounted.tree).find((element) => element.props.id === 't-tone-voice')
-  assert.equal(voice.props.value, '太短')
+  assert.equal(voice.props.value, VOICE_LONG)
+  mounted.unmount()
+})
+
+test('语气库页：正文不合规在本地就拦下，不白跑一次请求', async () => {
+  const calls = []
+  const mounted = mount(internals.TonesPage, tonePageProps({
+    onSave: async (payload) => {
+      calls.push(payload)
+      return { ok: true }
+    },
+  }))
+  gotoPersonalTab(mounted)
+  newCard(mounted.tree).props.onClick()
+  const setField = (id, value) => flatten(mounted.tree)
+    .find((element) => element.props.id === id).props.onChange({ target: { value } })
+  setField('t-tone-name', '太短的一条')
+  setField('t-tone-voice', '太短')
+  buttonWith(mounted.tree, internals.COPY.tonesSave.zh).props.onClick()
+  await settle()
+
+  assert.equal(calls.length, 0, '本地已经知道不合格，不该发出去')
+  const form = byClass(mounted.tree, 'mcs-tone-form')
+  const problem = flatten(form).find((element) => hasClass(element, 'mcs-error'))
+  assert.ok(problem !== undefined)
+  assert.ok(texts(problem).some((line) => line.includes('至少 80 字')))
+  // 预算过的正文当场就能存：证明拦的是长度，不是把保存按钮弄坏了
+  setField('t-tone-voice', VOICE_LONG)
+  buttonWith(mounted.tree, internals.COPY.tonesSave.zh).props.onClick()
+  await settle()
+  assert.equal(calls.length, 1)
   mounted.unmount()
 })
 
@@ -5788,6 +5834,39 @@ test('面板：语气接口有数据时开始页出语气选择，点了「开�
     storage.delete(internals.TONE_KEY)
     storage.delete(internals.CHOICE_KEY)
   }
+})
+
+
+test('语气库页：保存遇到 conflict 时说明是并发冲突，而不是笼统的「再试一次」', async () => {
+  const mounted = mount(internals.TonesPage, tonePageProps({
+    onSave: async () => ({ ok: false, error: 'conflict' }),
+  }))
+  gotoPersonalTab(mounted)
+  newCard(mounted.tree).props.onClick()
+  fillValidTone(mounted)
+  buttonWith(mounted.tree, internals.COPY.tonesSave.zh).props.onClick()
+  await settle()
+
+  const form = byClass(mounted.tree, 'mcs-tone-form')
+  const problem = flatten(form).find((element) => hasClass(element, 'mcs-error'))
+  assert.ok(problem !== undefined, '冲突的原因要画在表单里')
+  assert.ok(texts(problem).some((line) => line.includes('别处被改过')), '要说清是另一个窗口/端改了库')
+  mounted.unmount()
+})
+
+test('toneFailure：只有 conflict 触发重读清单，其它错误只回报不重读', () => {
+  let reloads = 0
+  const reload = () => {
+    reloads += 1
+  }
+  assert.deepEqual(internals.toneFailure({ code: 'conflict' }, reload), { ok: false, error: 'conflict' })
+  assert.equal(reloads, 1, '冲突后要重读，否则用户对着旧快照再点一次还是同一个冲突')
+  assert.deepEqual(internals.toneFailure({ code: 'http-500' }, reload), { ok: false, error: 'http-500' })
+  assert.equal(reloads, 1, '普通失败不重读：那只是把同一个失败多跑一遍')
+  assert.deepEqual(internals.toneFailure(new Error('Failed to fetch'), reload).error, 'Failed to fetch')
+  assert.equal(reloads, 1)
+  // 清单已经不在（面板卸载）：照样回报错误，不调空的 loadTones
+  assert.deepEqual(internals.toneFailure({ code: 'conflict' }, null), { ok: false, error: 'conflict' })
 })
 
 test('面板：语气条目被删掉后，存过的选择在渲染时回落成「自动」', async () => {
@@ -5899,6 +5978,131 @@ test('语气库页：正文输入框限长，计数器显示上下限', () => {
   buttonWith(mounted.tree, internals.COPY.tonesModePlain.zh).props.onClick()
   const body = flatten(mounted.tree).find((element) => element.props.id === 't-tone-body')
   assert.equal(body.props.maxLength, internals.TONE_BODY_MAX)
+  mounted.unmount()
+})
+
+test('语气库页：停在「内置」栏也能看到「新建语气」，不用先点自建栏', () => {
+  const mounted = mount(internals.TonesPage, tonePageProps())
+  // 默认在「内置」栏；这时页头就该有新建入口。以前它只在「自建」栏（且只在空态）出现，
+  // 0 条自建的人在这一页找不到任何新建入口。
+  const button = buttonWith(mounted.tree, internals.COPY.tonesNew.zh)
+  assert.ok(button !== undefined, '页头要有常驻的新建入口')
+  button.props.onClick()
+  assert.ok(flatten(mounted.tree).some((element) => element.props.id === 't-tone-name'), '点了要打开表单')
+  mounted.unmount()
+})
+
+test('语气库页：合计字数越界时计数器标红、可被读屏播报，并被 5 节引用', () => {
+  const mounted = mount(internals.TonesPage, tonePageProps())
+  gotoPersonalTab(mounted)
+  newCard(mounted.tree).props.onClick()
+  const voice = flatten(mounted.tree).find((element) => element.props.id === 't-tone-voice')
+  voice.props.onChange({ target: { value: '太短' } })
+
+  const counter = flatten(mounted.tree).find((element) => element.props.id === 't-tone-body-count')
+  assert.ok(hasClass(counter, 'mcs-tone-count-bad'), '越界要显性标出来，不能只是普通小字')
+  // 播报交给一句文字不变的隐藏 live region：计数器自己每次按键都在变，挂 role=status 会逐字播报。
+  const live = flatten(mounted.tree).find((element) => hasClass(element, 'mcs-sr-only') && element.props.role === 'status')
+  assert.ok(live !== undefined, '越界要能被读屏听到')
+  assert.equal(texts(live).some((line) => line.includes('80')), false, '播报文案里不放数字，避免逐字重播')
+  const described = flatten(mounted.tree).find((element) => element.props.id === 't-tone-voice').props['aria-describedby']
+  assert.ok(String(described).includes('t-tone-body-count'), '节输入框要引用计数器')
+  mounted.unmount()
+})
+
+test('语气库页：搜不到时指出另一栏有命中，并能一键切过去', () => {
+  const mounted = mount(internals.TonesPage, tonePageProps())
+  gotoPersonalTab(mounted)
+  const search = flatten(mounted.tree).find((element) => element.type === 'input' && element.props.type === 'search')
+  search.props.onChange({ target: { value: '克制' } })
+
+  const hint = texts(mounted.tree).find((line) => line.includes('当前这栏没有匹配'))
+  assert.ok(hint !== undefined, '只搜当前栏就要说清楚，别让用户以为这条不存在')
+  assert.ok(hint.includes('1 条'), '要说另一栏有几条命中')
+  // 回归：页签名本身是 `{n} 条内置` 模板，嵌套 fill 只替换一遍，漏填就会把 `{n}` 原样渲染出来。
+  assert.ok(!hint.includes('{n}'), '嵌套占位符必须先填掉')
+  assert.ok(hint.includes('2 条内置'), '要说清是哪一栏、共几条')
+  buttonWith(mounted.tree, internals.COPY.tonesSwitchTab.zh).props.onClick()
+
+  const systemTab = flatten(mounted.tree).find((element) => typeof element.props.id === 'string' && element.props.id.endsWith('-tone-tab-system'))
+  assert.equal(systemTab.props['aria-checked'], true, '点出口要切到有命中那一栏')
+  mounted.unmount()
+})
+
+test('语气库页：正文只有小节标题时进纯文本模式，不把内容吃成空', () => {
+  const tones = {
+    ...toneFixture(),
+    personal: [{
+      id: 'p-bbbbbbbb',
+      name: '只有标题',
+      hint: '',
+      body: '## 声音\n## 句式\n## 用词\n## 结构\n## 不许',
+      builtIn: false,
+    }],
+  }
+  const mounted = mount(internals.TonesPage, tonePageProps({ tones }))
+  gotoPersonalTab(mounted)
+  buttonWith(mounted.tree, internals.COPY.tonesEdit.zh).props.onClick()
+
+  // 分节模式下 5 节全是空的，保存会把原文拼成空串：退回纯文本，让用户看到文件里到底写了什么。
+  const body = flatten(mounted.tree).find((element) => element.props.id === 't-tone-body')
+  assert.ok(body !== undefined, '应该走纯文本模式')
+  assert.ok(body.props.value.includes('## 声音'), '原文要原样带进输入框')
+  mounted.unmount()
+})
+
+test('语气库页：分析在途时换了表单，结果丢弃而不是写进新表单', async () => {
+  let release
+  const gate = new Promise((resolve) => {
+    release = resolve
+  })
+  const stats = {
+    sample: { chars: 120, sentences: 6, paragraphs: 2 },
+    reliable: 'ok',
+    sentence: { avg: 14, p25: 11, p75: 18, longest: 22, longRatio: 0, shortRatio: 16.7, exclaimRatio: 0, questionRatio: 0 },
+    paragraph: { count: 2, avgSentences: 3, singleRatio: 0 },
+    punctuation: {},
+    person: {},
+    particles: {},
+    catchphrases: [],
+    digitsPer1000: 0,
+  }
+  const mounted = mount(internals.TonesPage, tonePageProps({
+    onAnalyze: () => gate.then(() => ({ ok: true, stats })),
+  }))
+  gotoPersonalTab(mounted)
+  newCard(mounted.tree).props.onClick()
+  const sample = flatten(mounted.tree).find((element) => element.props.id === 't-tone-sample')
+  sample.props.onChange({ target: { value: '一段足够长的样本文字，用来量句长。' } })
+  buttonWith(mounted.tree, internals.COPY.tonesSampleAnalyze.zh).props.onClick()
+  await settle()
+
+  // 在途期间换到另一条（卡片上的「编辑」）：回来后不能把统计写进新的这张表单。
+  buttonWith(mounted.tree, internals.COPY.tonesEdit.zh).props.onClick()
+  release()
+  await settle()
+
+  const sentence = flatten(mounted.tree).find((element) => element.props.id === 't-tone-sentence')
+  assert.ok(!String(sentence.props.value).includes('平均句长'), '不能覆盖另一条语气的正文')
+  // 结果直接丢掉：新表单有自己的样本框，写一句「已丢弃」进去只会让人以为刚贴的样本出了问题。
+  assert.equal(texts(mounted.tree).some((line) => line.includes('已丢弃')), false)
+  // 忙碌态要让给新表单：分析按钮不能一直停在「正在分析…」。
+  assert.ok(buttonWith(mounted.tree, internals.COPY.tonesSampleAnalyze.zh) !== undefined, '新表单的分析按钮要回到可读文案')
+  mounted.unmount()
+})
+
+test('语气库页：删掉正在编辑的那条时表单一起关掉', async () => {
+  const mounted = mount(internals.TonesPage, tonePageProps())
+  gotoPersonalTab(mounted)
+  buttonWith(mounted.tree, internals.COPY.tonesEdit.zh).props.onClick()
+  assert.ok(byClass(mounted.tree, 'mcs-tone-form') !== undefined)
+
+  buttonWith(mounted.tree, internals.COPY.tonesDelete.zh).props.onClick()
+  buttonWith(mounted.tree, internals.COPY.tonesDeleteConfirmShort.zh).props.onClick()
+  await settle()
+
+  // 留着的话，下一次保存只会拿回 not-found（指向一个已经不存在的 id）。
+  assert.equal(byClass(mounted.tree, 'mcs-tone-form'), undefined)
   mounted.unmount()
 })
 

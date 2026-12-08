@@ -31,10 +31,33 @@ export const GOOD_SENTENCES = 40
 const LONG_SENTENCE = 40
 const SHORT_SENTENCE = 10
 
-/** 句末标点：切句用。省略号与叹号问号都算句末（中文里它们常常就是句子结束）。 */
-const SENTENCE_END = /[。！？!?…]+/u
-/** 同一份规则的全局版：用来取「每一个句末标点串」，据此判断每句是怎么收的。 */
-const SENTENCE_END_ALL = /[。！？!?…]+/gu
+/**
+ * 句末标点：切句用。省略号与叹号问号都算句末（中文里它们常常就是句子结束）。
+ *
+ * 中文句末标点保持原样：连续一串（`。。。`、`！！`）算一处断开。ASCII 的 `!` / `?` 也在里面，
+ * 它们本来就是句末，行为不动。
+ *
+ * ASCII 句点 `.` 也算句末，但要加两道闸，否则小数点和版本号会把句子切碎：
+ *   - 后面必须是空白或字符串结尾：`3.5 元`、`v1.20.0`、`a.b.c` 这类行内点不切（这一条已经挡住小数）；
+ *   - 前面不能是数字：专门放过 `1. 第一点` 这种 Markdown 有序列表记号——
+ *     列表项不是句子，按句末切开会把它们各算成一句短句，把长短句配比带偏。
+ * 代价是「It costs 42. Then…」这种以数字收尾的英文句子不切，比把列表拆碎更划算。
+ * 早先没有 ASCII 句点，一段四句英文会被算成 1 句、平均句长虚高一倍。
+ */
+const SENTENCE_END_RUN = '[。！？!?…]+'
+/** 单独一个 ASCII 句点：`(?<![0-9])` 放过有序列表记号，`(?=\s|$)` 挡行内点与小数。 */
+const SENTENCE_END_PERIOD = '(?<![0-9])\\.(?=\\s|$)'
+/**
+ * 一处句末标点。切句和取「句末标点串」共用这一份定义——
+ * 两边规则一旦不同，「感叹句占比」的分母和分子就会互相打架。
+ */
+const SENTENCE_END_UNIT = `(?:${SENTENCE_END_RUN}|${SENTENCE_END_PERIOD})`
+
+/**
+ * 全局版：切句时逐个扫「每一处句末标点串」，串本身留着给占比用（见 splitSentenceParts）。
+ * 必须先有一份能全局迭代的定义，`split` 会丢掉标点，占比就没法回答「这句怎么收的」。
+ */
+const SENTENCE_END_ALL = new RegExp(`${SENTENCE_END_UNIT}+`, 'gu')
 
 /**
  * 标点清单：逐项统计「每千字出现次数」，不参与句长计算。
@@ -59,14 +82,37 @@ const PUNCTUATION = [
   ['quote', ['「', '」'], 'chars', '直角引号'],
 ]
 
-/** 人称：分了「我 / 我们」「你 / 你们」「大家」三档，用来判断是自述、对话还是面向群体。 */
-const PERSONS = [
-  ['first', ['我']],
+/**
+ * 人称：分了「我 / 我们」「你 / 你们」「大家」三档，用来判断是自述、对话还是面向群体。
+ *
+ * **顺序有意义**：同一位置取最长匹配，复数写法排在单数前面，档与档之间才互斥。
+ * 早先是每档各自数一遍子串，`我们` 会同时命中 `我`，于是「第一人称」被算了两遍——
+ * 而下游（client.js）把 first + firstPlural 相加写进规范，复数就重复计了一次。
+ * 现在改成一次扫描：`我们|咱们|你们|大家|各位|我|你|您`，每个位置只归一个档。
+ */
+const PERSON_TOKENS = [
   ['firstPlural', ['我们', '咱们']],
-  ['second', ['你', '您']],
   ['secondPlural', ['你们']],
   ['collective', ['大家', '各位']],
+  ['first', ['我']],
+  ['second', ['你', '您']],
 ]
+/** 返回结构里各档的固定顺序（保持不变，界面按这个顺序读）。 */
+const PERSON_KEYS = ['first', 'firstPlural', 'second', 'secondPlural', 'collective']
+/** 单次扫描用的正则：按上表顺序拼，长的在前。 */
+const PERSON_PATTERN = new RegExp(PERSON_TOKENS.flatMap(([, marks]) => marks).join('|'), 'gu')
+/** 命中的写法 → 归哪一档。 */
+const PERSON_OF = new Map(PERSON_TOKENS.flatMap(([key, marks]) => marks.map((mark) => [mark, key])))
+
+/** 数人称：一次扫描，每个命中只归一个档，各档之和等于人称词的总出现次数。 */
+function countPersons(text) {
+  const counts = Object.fromEntries(PERSON_KEYS.map((key) => [key, 0]))
+  for (const match of text.matchAll(PERSON_PATTERN)) {
+    const key = PERSON_OF.get(match[0])
+    if (key) counts[key] += 1
+  }
+  return counts
+}
 
 /**
  * 口头禅候选：两字以上的固定说法。
@@ -89,8 +135,15 @@ const PARTICLES = ['吧', '呢', '啊', '呀', '嘛', '哦', '啦', '哈']
 /**
  * 不参与「字数」统计的字符：空白、标点、括号引号，以及 Markdown 记号（`#` `*` `>` 等）。
  * 它们算进句长只会让长句虚高——贴一份 .md 样本时，`## 标题` 里的井号不该算成字。
+ *
+ * Markdown 结构字符补齐到 `= _ < > / %`：否则 setext 标题的 `====`、`__加粗__` 的下划线、
+ * HTML 标签的尖括号都会被算成字。它们抬高的不只是句长，还抬高所有 per1000 的分母。
+ * 只加这几个：`+ & @` 之类既可能是正文也可能是记号，动了会让既有口径漂移。
  */
-const NON_TEXT = /[\s，。、；：！？!?…—－\(\)（）「」『』“”"'‘’《》〈〉【】\[\]«»·.,;:\-`#*>~|]/gu
+const NON_TEXT = /[\s，。、；：！？!?…—－\(\)（）「」『』“”"'‘’《》〈〉【】\[\]«»·.,;:\-`#*>~|=_<>\/%]/gu
+
+/** 数字：半角与全角一起数（`２０２４` 和 `2024` 都是四个数字），单次扫描。 */
+const DIGITS = /[0-9０-９]/gu
 
 /**
  * 「字数」：去掉空白、标点与括号引号之后的字符数。
@@ -156,11 +209,33 @@ function countAll(haystack, needle) {
  * @returns {string[]}
  */
 export function splitSentences(text) {
-  return String(text ?? '')
-    .split(SENTENCE_END)
-    .map((sentence) => sentence.trim())
+  return splitSentenceParts(text)
+    .map((part) => part.text.trim())
     // 只剩标点/空白的碎片不算句子。
     .filter((sentence) => charCount(sentence) > 0)
+}
+
+/**
+ * 切句，并且保留每句是**用什么标点收的**。
+ *
+ * `splitSentences` 丢掉句末标点后就无法回答「这一句是问句吗」，早先的占比是拿
+ * 「全文的句末标点串数」当分子、拿「过滤后的句子数」当分母——两者并不是同一组东西：
+ * `「走吗？」\n「？」\n「？」` 只有一个真正的句子，却有 3 个标点串，能算出 300%，
+ * 而那个数字会原样写进用户保存的语气规范。现在两边都从这里出，占比不可能超过 100%。
+ * @param {string} text
+ * @returns {{ text: string, end: string }[]}
+ */
+export function splitSentenceParts(text) {
+  const source = String(text ?? '')
+  const parts = []
+  let from = 0
+  for (const match of source.matchAll(SENTENCE_END_ALL)) {
+    const at = match.index + match[0].length
+    parts.push({ text: source.slice(from, match.index), end: match[0] })
+    from = at
+  }
+  if (from < source.length) parts.push({ text: source.slice(from), end: '' })
+  return parts
 }
 
 /**
@@ -195,8 +270,11 @@ export function analyzeToneSample(raw) {
   if (Array.from(text).length > SAMPLE_MAX_CHARS) return { error: 'too-long' }
 
   const chars = charCount(text)
-  const sentences = splitSentences(text)
-  const lengths = sentences.map(charCount).filter((length) => length > 0)
+  // 句子与「它是怎么收的」一次算出来：占比的分子分母必须来自同一组句子（见 splitSentenceParts）。
+  const sentenceParts = splitSentenceParts(text)
+    .map((part) => ({ ...part, length: charCount(part.text) }))
+    .filter((part) => part.length > 0)
+  const lengths = sentenceParts.map((part) => part.length)
   const sorted = [...lengths].sort((left, right) => left - right)
   const sentenceCount = lengths.length
   const totalLength = lengths.reduce((sum, length) => sum + length, 0)
@@ -214,9 +292,8 @@ export function analyzeToneSample(raw) {
     punctuation[key] = per1000(countMarks(text, marks, mode), chars)
   }
   const person = {}
-  for (const [key, marks] of PERSONS) {
-    person[key] = per1000(marks.reduce((sum, mark) => sum + countAll(text, mark), 0), chars)
-  }
+  const personCounts = countPersons(text)
+  for (const key of PERSON_KEYS) person[key] = per1000(personCounts[key], chars)
 
   const particles = {}
   for (const mark of PARTICLES) {
@@ -231,12 +308,11 @@ export function analyzeToneSample(raw) {
     .sort((left, right) => right.count - left.count)
     .slice(0, 6)
 
-  // 句末标点串：一个句子一个。据此判断「这句是用什么收的」。
-  // 早先这里是「感叹号字符数 ÷ 句数」——一句里连打三个感叹号就能算出 300%，
-  // 而那个数字会原样写进用户保存的语气规范。
-  const terminators = String(text).match(SENTENCE_END_ALL) ?? []
-  const exclaimSentences = terminators.filter((run) => /[！!]/u.test(run)).length
-  const questionSentences = terminators.filter((run) => /[？?]/u.test(run)).length
+  // 每一句是用什么收的：直接看保留下来的那些句子，不再另数一遍标点串。
+  // 早先这里是「感叹号字符数 ÷ 句数」——一句里连打三个感叹号就能算出 300%；
+  // 后来改成数标点串，但分子分母仍不是同一组（会被只剩标点的碎片放大），照样能超 100%。
+  const exclaimSentences = sentenceParts.filter((part) => /[！!]/u.test(part.end)).length
+  const questionSentences = sentenceParts.filter((part) => /[？?]/u.test(part.end)).length
 
   return {
     stats: {
@@ -262,9 +338,8 @@ export function analyzeToneSample(raw) {
       person,
       particles,
       catchphrases,
-      digitsPer1000: per1000(countAll(text, '0') + countAll(text, '1') + countAll(text, '2') + countAll(text, '3')
-        + countAll(text, '4') + countAll(text, '5') + countAll(text, '6') + countAll(text, '7')
-        + countAll(text, '8') + countAll(text, '9'), chars),
+      // 半角与全角数字一起数：全角 `２０２４` 也是数字，早先只认 0-9 会把它算成 0。
+      digitsPer1000: per1000((String(text).match(DIGITS) ?? []).length, chars),
     },
   }
 }

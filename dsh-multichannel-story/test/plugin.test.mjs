@@ -29,6 +29,7 @@ import {
 import { HOT_SOURCES } from '../hot.js'
 import { POOL_PROVIDER_NAME } from '../pool-provider.js'
 import { createWorksStore, defaultWorksRoot } from '../works.js'
+import { createToneStore } from '../tones.js'
 
 const { frontmatterField, splitFrontmatter } = __internals
 
@@ -1208,4 +1209,250 @@ test('音色试听：和作品路由同一套围栏（跨站与未登录都拒�
   const unauthorized = fakeRes()
   await gated(fakeReq({ url: `${WORKS_BASE}/api/voice/capability`, headers: { host: '127.0.0.1:1' } }), unauthorized)
   assert.equal(unauthorized.status, 401)
+})
+
+// ---------------------------------------------------------------- 文字语气库路由
+
+/** 一套隔离的语气库路由：内置那份仍读包里的真实文件（随包分发的那 6 条），个人库写临时 DSH_HOME。 */
+function toneRouterFixture(t) {
+  const home = tempDir(t, 'mcs-home-')
+  const dshHome = tempDir(t, 'mcs-dsh-')
+  const store = createWorksStore({ dshHome, home })
+  const tones = createToneStore({ dshHome })
+  return { dshHome, tones, router: createWorksRouter({ store, tones }) }
+}
+
+const postJson = (url, payload) => fakeReq({
+  method: 'POST',
+  url,
+  headers: { host: '127.0.0.1:1', 'content-type': 'application/json' },
+  body: JSON.stringify(payload),
+})
+
+test('语气路由：GET 一次回内置与个人两份清单', async (t) => {
+  const { router, dshHome } = toneRouterFixture(t)
+  const res = fakeRes()
+  await router(fakeReq({ url: `${WORKS_BASE}/api/tones`, headers: { host: '127.0.0.1:1' } }), res)
+  assert.equal(res.status, 200)
+  assert.equal(res.headers['cache-control'], 'no-store')
+  const body = res.json()
+  // 内置那份就是包里随附的文件：至少 6 条，且都标了 builtIn。
+  assert.ok(body.builtin.length >= 6, `内置条目数 ${body.builtin.length}`)
+  assert.ok(body.builtin.every((tone) => tone.builtIn === true))
+  assert.ok(body.builtin.some((tone) => tone.id === 'restrained'), '带的 id 要与随包文件一致')
+  assert.deepEqual(body.personal, [])
+  // 只读不该落盘：打开工作台不该顺手建一个空的语气库文件。
+  assert.equal(existsSync(join(dshHome, 'multichannel-story', 'tones.json')), false)
+})
+
+test('语气路由：保存新建一条，落盘后 GET 能读到', async (t) => {
+  const { router, dshHome } = toneRouterFixture(t)
+  const body = '语'.repeat(120)
+  const saved = fakeRes()
+  await router(postJson(`${WORKS_BASE}/api/tones`, { action: 'save', name: '我的语气', hint: '自用', body }), saved)
+  assert.equal(saved.status, 200)
+  const savedBody = saved.json()
+  assert.equal(savedBody.error, undefined)
+  assert.match(savedBody.tone.id, /^p-[a-z0-9]{8}$/u)
+  assert.equal(savedBody.personal.length, 1, '成功时直接回最新清单')
+  assert.equal(existsSync(join(dshHome, 'multichannel-story', 'tones.json')), true)
+
+  const listed = fakeRes()
+  await router(fakeReq({ url: `${WORKS_BASE}/api/tones`, headers: { host: '127.0.0.1:1' } }), listed)
+  assert.deepEqual(listed.json().personal.map((tone) => tone.name), ['我的语气'])
+  assert.equal(listed.json().builtin.length, savedBody.builtin.length, '内置那份不受写影响')
+})
+
+test('语气路由：校验失败回 400 且带上能对到界面文案的错误码', async (t) => {
+  const { router } = toneRouterFixture(t)
+  const cases = [
+    [{ action: 'save', name: '', body: '语'.repeat(120) }, 'bad-name'],
+    [{ action: 'save', name: 'x'.repeat(41), body: '语'.repeat(120) }, 'name-too-long'],
+    [{ action: 'save', name: 'x', hint: 'y'.repeat(121), body: '语'.repeat(120) }, 'hint-too-long'],
+    [{ action: 'save', name: 'x', body: '' }, 'bad-body'],
+    [{ action: 'save', name: 'x', body: '太短' }, 'body-too-short'],
+    [{ action: 'save', name: 'x', body: '语'.repeat(2001) }, 'body-too-long'],
+  ]
+  for (const [payload, code] of cases) {
+    const res = fakeRes()
+    await router(postJson(`${WORKS_BASE}/api/tones`, payload), res)
+    assert.equal(res.status, 400, code)
+    assert.equal(res.json().error, code)
+  }
+})
+
+test('语气路由：删内置条目 / 删不存在的 / 不认的动作分别回 400、404、400', async (t) => {
+  const { router } = toneRouterFixture(t)
+  const builtin = fakeRes()
+  await router(postJson(`${WORKS_BASE}/api/tones`, { action: 'remove', id: 'restrained' }), builtin)
+  assert.equal(builtin.status, 400, '内置 id 不是个人命名空间，不能删')
+  assert.equal(builtin.json().error, 'bad-id')
+
+  const missing = fakeRes()
+  await router(postJson(`${WORKS_BASE}/api/tones`, { action: 'remove', id: 'p-00000000' }), missing)
+  assert.equal(missing.status, 404)
+  assert.equal(missing.json().error, 'not-found')
+
+  const unknown = fakeRes()
+  await router(postJson(`${WORKS_BASE}/api/tones`, { action: 'rename', id: 'p-00000000' }), unknown)
+  assert.equal(unknown.status, 400)
+  assert.equal(unknown.json().error, 'bad-action')
+
+  const noAction = fakeRes()
+  await router(postJson(`${WORKS_BASE}/api/tones`, {}), noAction)
+  assert.equal(noAction.status, 400)
+})
+
+test('语气路由：删除自己那条，返回的清单里已经没有它', async (t) => {
+  const { router } = toneRouterFixture(t)
+  const saved = fakeRes()
+  await router(postJson(`${WORKS_BASE}/api/tones`, { action: 'save', name: 'A', body: '语'.repeat(120) }), saved)
+  const id = saved.json().tone.id
+
+  const removed = fakeRes()
+  await router(postJson(`${WORKS_BASE}/api/tones`, { action: 'remove', id }), removed)
+  assert.equal(removed.status, 200)
+  assert.equal(removed.json().removed, id)
+  assert.deepEqual(removed.json().personal, [])
+})
+
+test('语气路由：方法不对回 405，跨站请求照旧被同源围栏挡住', async (t) => {
+  const { router } = toneRouterFixture(t)
+  const put = fakeRes()
+  await router(fakeReq({ method: 'PUT', url: `${WORKS_BASE}/api/tones`, headers: { host: '127.0.0.1:1' } }), put)
+  assert.equal(put.status, 405)
+
+  const crossSite = fakeRes()
+  await router(fakeReq({
+    url: `${WORKS_BASE}/api/tones`,
+    headers: { host: '127.0.0.1:1', origin: 'https://evil.example' },
+  }), crossSite)
+  assert.equal(crossSite.status, 403, '语气库是用户写的内容，读也不该跨站给')
+})
+
+test('语气路由：坏 JSON 回 400，内置文件读不到时 GET 仍回 200 空清单', async (t) => {
+  const home = tempDir(t, 'mcs-home-')
+  const dshHome = tempDir(t, 'mcs-dsh-')
+  const store = createWorksStore({ dshHome, home })
+  // 指向一个没有 tones.builtin.json 的目录：模拟包里那份缺失/损坏。
+  const tones = createToneStore({ dshHome, builtinDir: tempDir(t, 'mcs-empty-') })
+  const router = createWorksRouter({ store, tones })
+
+  const broken = fakeRes()
+  await router(fakeReq({
+    method: 'POST',
+    url: `${WORKS_BASE}/api/tones`,
+    headers: { host: '127.0.0.1:1', 'content-type': 'application/json' },
+    body: '{ not json',
+  }), broken)
+  assert.equal(broken.status, 400)
+
+  const listed = fakeRes()
+  await router(fakeReq({ url: `${WORKS_BASE}/api/tones`, headers: { host: '127.0.0.1:1' } }), listed)
+  assert.equal(listed.status, 200, '内置读不到是「少一组选项」，不是 500')
+  assert.deepEqual(listed.json(), { builtin: [], personal: [] })
+})
+
+test('语气路由：文件读不出来时拒绝写入（400 + 错误码），绝不覆盖', async (t) => {
+  const { router, dshHome } = toneRouterFixture(t)
+  // 手造一个坏掉的气语库文件：此时任何写操作都必须被拒绝，文件保持原样。
+  const file = join(dshHome, 'multichannel-story', 'tones.json')
+  put(file, '{ 坏掉了')
+  const before = readFileSync(file, 'utf8')
+
+  const saved = fakeRes()
+  await router(postJson(`${WORKS_BASE}/api/tones`, { action: 'save', name: 'x', body: '语'.repeat(120) }), saved)
+  assert.equal(saved.status, 400, '读不出来的文件不该按 500 报')
+  assert.equal(saved.json().error, 'file-unreadable')
+
+  const removed = fakeRes()
+  await router(postJson(`${WORKS_BASE}/api/tones`, { action: 'remove', id: 'p-00000000' }), removed)
+  assert.equal(removed.status, 400)
+  assert.equal(removed.json().error, 'file-unreadable')
+
+  assert.equal(readFileSync(file, 'utf8'), before, '文件不能被动过')
+
+  // GET 仍然 200，但带上错误码，界面据此说明原因并禁用写入入口。
+  const listed = fakeRes()
+  await router(fakeReq({ url: `${WORKS_BASE}/api/tones`, headers: { host: '127.0.0.1:1' } }), listed)
+  assert.equal(listed.status, 200)
+  assert.equal(listed.json().error, 'file-unreadable')
+  assert.deepEqual(listed.json().personal, [])
+  assert.ok(listed.json().builtin.length >= 6, '内置那份不受影响')
+})
+
+test('语气路由：带 id 保存是更新，不会多出第二条', async (t) => {
+  const { router } = toneRouterFixture(t)
+  const created = fakeRes()
+  await router(postJson(`${WORKS_BASE}/api/tones`, { action: 'save', name: '旧名', body: '语'.repeat(120) }), created)
+  const id = created.json().tone.id
+
+  const updated = fakeRes()
+  await router(postJson(`${WORKS_BASE}/api/tones`, { action: 'save', id, name: '新名', body: '语'.repeat(150) }), updated)
+  assert.equal(updated.status, 200)
+  assert.equal(updated.json().tone.id, id, 'id 不变')
+  assert.equal(updated.json().personal.length, 1, '更新不是新增')
+  assert.equal(updated.json().personal[0].name, '新名')
+  assert.equal(updated.json().personal[0].body.length, 150)
+})
+
+test('语气路由：个人条目到上限时新建回 400，改已有那条仍放行', async (t) => {
+  const { router } = toneRouterFixture(t)
+  const body = '语'.repeat(120)
+  let first
+  for (let index = 0; index < 40; index += 1) {
+    const res = fakeRes()
+    await router(postJson(`${WORKS_BASE}/api/tones`, { action: 'save', name: `第 ${index} 条`, body }), res)
+    assert.equal(res.status, 200, `第 ${index} 条该存进去`)
+    first ??= res.json().tone.id
+  }
+  const overflow = fakeRes()
+  await router(postJson(`${WORKS_BASE}/api/tones`, { action: 'save', name: '多出来的一条', body }), overflow)
+  assert.equal(overflow.status, 400)
+  assert.equal(overflow.json().error, 'too-many')
+
+  const stillEditable = fakeRes()
+  await router(postJson(`${WORKS_BASE}/api/tones`, { action: 'save', id: first, name: '改个名', body }), stillEditable)
+  assert.equal(stillEditable.status, 200, '上限只挡新建')
+})
+
+test('语气路由：analyze 只回统计数字，不落盘；空样本 / 超长回 400', async (t) => {
+  const { router, dshHome } = toneRouterFixture(t)
+  // 「说白了」要出现两次才算口头禅（出现一次多半是偶然，统计有意过滤掉）。
+  const text = '我写了一段话。我其实挺喜欢。说白了就是这样。说白了就是图个方便。'
+  const res = fakeRes()
+  await router(postJson(`${WORKS_BASE}/api/tones`, { action: 'analyze', text }), res)
+  assert.equal(res.status, 200)
+  const stats = res.json().stats
+  assert.ok(Number.isFinite(stats.sentence.avg))
+  assert.ok(stats.catchphrases.some((item) => item.word === '说白了'))
+  // 分析不产生任何文件、也不改个人库。
+  assert.equal(existsSync(join(dshHome, 'multichannel-story')), false, '分析不该落盘')
+
+  const empty = fakeRes()
+  await router(postJson(`${WORKS_BASE}/api/tones`, { action: 'analyze', text: '   ' }), empty)
+  assert.equal(empty.status, 400)
+  assert.equal(empty.json().error, 'empty')
+
+  const tooLong = fakeRes()
+  await router(postJson(`${WORKS_BASE}/api/tones`, { action: 'analyze', text: '字'.repeat(256 * 1024 + 1) }), tooLong)
+  assert.equal(tooLong.status, 400)
+  assert.equal(tooLong.json().error, 'too-long')
+
+  // 缺 text 字段按空样本处理，不是 500。
+  const missing = fakeRes()
+  await router(postJson(`${WORKS_BASE}/api/tones`, { action: 'analyze' }), missing)
+  assert.equal(missing.status, 400)
+  assert.equal(missing.json().error, 'empty')
+})
+
+test('语气路由：analyze 能收下一整篇长样本（默认 16 KiB 请求上限不该卡住它）', async (t) => {
+  const { router } = toneRouterFixture(t)
+  // 约 36 KB 的样本：远大于 readJson 的默认 16 KiB。
+  const text = Array.from({ length: 2000 }, () => '这是一句话，用来把样本撑到几十 KB。').join('')
+  assert.ok(text.length > 16 * 1024, '样本要真的超过默认上限')
+  const res = fakeRes()
+  await router(postJson(`${WORKS_BASE}/api/tones`, { action: 'analyze', text }), res)
+  assert.equal(res.status, 200, '放宽上限只对语气路由生效，这里必须能过')
+  assert.ok(res.json().stats.sample.sentences > 500)
 })

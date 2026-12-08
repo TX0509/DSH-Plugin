@@ -58,6 +58,8 @@ import {
   ttsCredentialStatus,
 } from './voice.js'
 import { createWorksStore, resolveWorkFile, scanWorks, trashWork } from './works.js'
+import { createToneStore } from './tones.js'
+import { SAMPLE_MAX_CHARS, analyzeToneSample } from './tones-analyze.js'
 
 /** Plugin identity for cordis rows / diagnostics. */
 export const name = 'dsh-multichannel-story'
@@ -420,7 +422,7 @@ export function parseRange(header, size) {
  *   `togglePool` 是池内技能的开关（见 pool.js / pool-provider.js），默认回 unsupported。
  * @returns {(req: object, res: object) => Promise<void>}
  */
-export function createWorksRouter({ store, requestRejection, hot = createHotService(), voice = createVoiceService(), skills = async () => ({ ...EMPTY_INVENTORY }), togglePool = async () => ({ error: 'unsupported' }), ttsConfigPath = defaultTtsConfigPath() }) {
+export function createWorksRouter({ store, requestRejection, hot = createHotService(), voice = createVoiceService(), skills = async () => ({ ...EMPTY_INVENTORY }), togglePool = async () => ({ error: 'unsupported' }), tones = createToneStore(), ttsConfigPath = defaultTtsConfigPath() }) {
   const route = async (req, res) => {
     // 宿主自己的 Host/Origin 围栏 + 浏览器认证。这一步同时挡住 DNS rebinding
     // （那种场景下 Origin 与 Host 会一起变成攻击者的域名，只比这两者没用）。
@@ -614,6 +616,53 @@ export function createWorksRouter({ store, requestRejection, hot = createHotServ
       return sendJson(res, 200, { ...payload(store.info()), removed: body.id, trashed: result.trashed })
     }
 
+    // 文字语气库：内置那份随包分发（只读），个人那份写在 `$DSH_HOME/multichannel-story/tones.json`。
+    // GET 一次回两份清单，客户端不必发两个请求；POST 的 save / remove 成功时直接回最新清单，
+    // 界面不会出现「存了但还显示旧的」。语气库是增强项：内置文件坏了只少一组选项，不回 500。
+    if (rest === '/api/tones') {
+      if (req.method === 'GET') {
+        try {
+          return sendJson(res, 200, tones.list())
+        } catch {
+          return sendJson(res, 200, { builtin: [], personal: [] })
+        }
+      }
+      if (req.method !== 'POST') return sendJson(res, 405, { error: 'method' })
+      let body
+      try {
+        // 这个路由要收「贴一整篇文章来提炼语气」的样本，不能用默认的 16 KiB。
+        // 放宽只对这一个路由生效，而且不是把闸门交给这里：字符上限由 tones-analyze.js 再卡一道，
+        // 超了回 `too-long`（带人话说明）。这里给 4 倍余量的原因：UTF-8 里一个汉字 3 字节，
+        // 再算 JSON 转义，256 KiB 字符的样本最坏能到 ~800 KiB——请求体上限卡在 2 倍会在
+        // 分析器看到之前就回 413，用户拿到的是没法解释的「请求太大」。
+        body = await readJson(req, SAMPLE_MAX_CHARS * 4)
+      } catch (error) {
+        const status = typeof error?.status === 'number' ? error.status : 400
+        return sendJson(res, status, { error: String(error?.code ?? error?.message ?? 'bad-json') })
+      }
+      const action = typeof body?.action === 'string' ? body.action : ''
+      try {
+        const result = action === 'remove'
+          ? tones.remove(typeof body?.id === 'string' ? body.id : '')
+          : action === 'save'
+            ? tones.save(body)
+            : action === 'analyze'
+              // 只回数字，不落盘、不出网：样本进的是本机 Host 进程。
+              ? analyzeToneSample(body?.text)
+              : { error: 'bad-action' }
+        if (result.error !== undefined) {
+          // 校验类错误都是「用户能自己改」的，回 4xx；只有未预期异常才 500。
+          const status = result.error === 'not-found'
+            ? 404
+            : /^(?:bad-|name-too-long|hint-too-long|body-too-(?:short|long)|too-many|file-(?:unreadable|too-large)|empty|too-long)/u.test(result.error) ? 400 : 500
+          return sendJson(res, status, { error: result.error })
+        }
+        return sendJson(res, 200, result)
+      } catch {
+        return sendJson(res, 500, { error: 'failed' })
+      }
+    }
+
     if (rest === '/api/works' || rest === '/api/root' || rest === '/api/root/reset') {
       if (rest === '/api/works') {
         if (req.method !== 'GET') return sendJson(res, 405, { error: 'method' })
@@ -765,6 +814,9 @@ export function apply(ctx) {
     const server = scope?.webServer ?? scope?.get?.('webServer')
     if (server === undefined || typeof server.register !== 'function') return
     const store = createWorksStore()
+    // 语气库与作品位置分开两个文件：一个是界面偏好（可整份重建），一个是用户写的内容
+    // （丢了就是真丢），混在一个 JSON 里会让「改存放位置」与「存语气」互相覆盖。
+    const toneStore = createToneStore()
     // 每次请求现取 connection：它承载宿主的 Host/Origin 围栏与浏览器认证
     // （`requestRejection()` 同步返回 401/403/undefined，与 open-in-app 同一套）。
     //
@@ -805,6 +857,7 @@ export function apply(ctx) {
       store,
       requestRejection,
       voice,
+      tones: toneStore,
       skills: async () => {
         const inventory = await registryInventory()
         try {

@@ -9,8 +9,9 @@
  * 白名单、大小限制都在那一层），模型调用走 `ctx.llm.stream`（宿主配置的 provider 与
  * 默认模型），插件自己**不建**出网链路，也不读任何 API Key。
  *
- * 没有 llm / web 服务、或者宿主没配默认模型时，`capability()` 会说不具备，
- * 路由据此回 503，界面退回「让 Agent 读」那条老路——绝不假装成功。
+ * 没有 llm 服务、或者宿主没配默认模型时，`capability()` 会说不具备，路由据此回 503，
+ * 界面退回本地统计（文字 / 作品）或「让 Agent 读」（链接）——绝不假装成功。
+ * 抓取能力单独报 `canFetch`：贴来的文字不需要 web，只有链接才需要。
  */
 
 /** 交给模型的素材上限：再长也超出一次小请求的必要范围，还更容易把指令淹掉。 */
@@ -25,12 +26,14 @@ export const EXTRACT_TIMEOUT_MS = 45000
 /** 语气正文的 5 节，顺序固定（与界面、存储一致）。 */
 const SECTION_KEYS = ['voice', 'sentence', 'words', 'structure', 'never']
 
-/** 单节上限：5 节合计要落在 2000 字以内，单节给 1200 只是防畸形。 */
+/** 单节上限：只防畸形。合计上限见 BODY_MAX，超了按行裁，不整条拒绝。 */
 const SECTION_MAX = 1200
 
 const NAME_MAX = 40
 const HINT_MAX = 120
 const BODY_MIN = 80
+/** 正文上限，与 Host 的 `tones.js`（BODY_MAX）同一把尺子；保存时会再校验一次。 */
+const BODY_MAX = 2000
 
 /** 带错误码的失败：路由按码回状态码，客户端按码说人话。 */
 const coded = (code) => Object.assign(new Error(code), { code })
@@ -100,7 +103,8 @@ export function htmlToText(html) {
  * 从模型输出里取出那个 JSON 对象并校验。
  *
  * 模型经常把 JSON 包在 ```json 围栏里、或前后多一句废话，所以先剥围栏再取第一个 `{`
- * 到最后一个 `}`。字段不合格就抛 `bad-output`：宁可让界面退回 Agent，也不把半截规范存进用户库。
+ * 到最后一个 `}`。名称为空、正文太短这类**结构性问题**抛 `bad-output`（不把半截规范存进用户库）；
+ * 只是写超了正文上限不算失败：见 `fitSections`，按行裁到能存为止。
  * @param {string} raw
  * @returns {{ name: string, hint: string, sections: Record<string, string> }}
  */
@@ -133,16 +137,53 @@ export function parseExtraction(raw) {
   const hint = (typeof parsed.hint === 'string' ? parsed.hint.trim() : '').slice(0, HINT_MAX)
   if (name === '') throw coded('bad-output')
 
-  // 拼出来必须是一条能存的规范：标题也算进长度，与 Host 保存时的校验同一口径。
-  const titles = { voice: '声音', sentence: '句式', words: '用词', structure: '结构', never: '不许' }
-  const body = SECTION_KEYS
-    .filter((key) => sections[key] !== '')
-    .map((key) => `## ${titles[key]}\n${sections[key]}`)
-    .join('\n\n')
-  if (body.length < BODY_MIN) throw coded('bad-output')
-  if (body.length > 2000) throw coded('bad-output')
+  const fitted = fitSections(sections)
+  if (fitted.body.length < BODY_MIN) throw coded('bad-output')
+  return { name, hint, sections: fitted.sections }
+}
 
-  return { name, hint, sections }
+/** 分节标题：与客户端序列化、Host 存储用的是同一组中文标题。 */
+const SECTION_TITLES = { voice: '声音', sentence: '句式', words: '用词', structure: '结构', never: '不许' }
+
+/**
+ * 把 5 节拼成规范正文（空节不写标题，顺序固定）。
+ * @param {Record<string, string>} sections
+ * @returns {string}
+ */
+const joinSections = (sections) => SECTION_KEYS
+  .filter((key) => sections[key] !== '')
+  .map((key) => `## ${SECTION_TITLES[key]}\n${sections[key]}`)
+  .join('\n\n')
+
+/**
+ * 超长输出：**从最长那一节的尾部按行删**，直到正文落进 BODY_MAX。
+ *
+ * 以前这里是 `body.length > 2000 → bad-output`：模型只要多写一点（而提示词要 5 节、
+ * 每节 2–6 条），整条结果就被丢掉，用户白等一次请求，还看不出来是模型写多了。
+ * 现在保留结构、只裁尾部：预览里用户能直接看到裁到哪儿，想补再自己补。
+ * 单行超长（没有换行的整段）按字数裁，避免为了删一行丢掉整节。
+ * @param {Record<string, string>} input
+ * @returns {{ sections: Record<string, string>, body: string }}
+ */
+export function fitSections(input) {
+  const sections = { ...input }
+  let body = joinSections(sections)
+  // 每轮至少删掉一个字符，上限给足；正常最多十几轮。
+  for (let guard = 0; body.length > BODY_MAX && guard < 400; guard += 1) {
+    const keys = SECTION_KEYS.filter((key) => sections[key] !== '')
+    if (keys.length === 0) break
+    const longest = keys.reduce((best, key) => (sections[key].length > sections[best].length ? key : best), keys[0])
+    const lines = sections[longest].split('\n')
+    if (lines.length > 1) {
+      lines.pop()
+      sections[longest] = lines.join('\n').trim()
+    } else {
+      const overflow = body.length - BODY_MAX
+      sections[longest] = sections[longest].slice(0, Math.max(0, sections[longest].length - overflow)).trim()
+    }
+    body = joinSections(sections)
+  }
+  return { sections, body }
 }
 
 /**
@@ -176,19 +217,35 @@ export function createToneExtractor({
   }
 
   /**
+   * 宿主当前选中的默认模型。每次现取：插件加载之后才配置、或被停用都要能反映出来。
+   * 返回规整过的三字段，`reasoningEffort` 只在 `run()` 里用（不发给客户端）。
+   * @returns {{ provider: string, model: string, reasoningEffort: string }}
+   */
+  const readSelection = () => {
+    const selection = read(getModel)
+    return {
+      provider: typeof selection?.provider === 'string' ? selection.provider : '',
+      model: typeof selection?.model === 'string' ? selection.model : '',
+      reasoningEffort: typeof selection?.reasoningEffort === 'string' ? selection.reasoningEffort : '',
+    }
+  }
+
+  /**
    * 能不能用。`available` 为真只代表服务与默认模型都在，不代表这一次一定成功。
-   * @returns {{ available: boolean, reason?: string, provider?: string, model?: string }}
+   *
+   * `canFetch` 单独报：**文字路径不需要 web**。早先这里把 web 也算进 available，
+   * 结果宿主没有抓取服务时，贴一段自己的文字也走不了模型，界面只能退回本地统计——
+   * 而统计写出来的规范远不如模型。两条能力分开报，界面才能各用各的。
+   * @returns {{ available: boolean, reason?: string, provider?: string, model?: string, canFetch: boolean }}
    */
   const capability = () => {
-    const llm = read(getLlm)
-    if (typeof llm?.stream !== 'function') return { available: false, reason: 'no-llm' }
-    const selection = read(getModel)
-    const provider = typeof selection?.provider === 'string' ? selection.provider : ''
-    const model = typeof selection?.model === 'string' ? selection.model : ''
-    if (provider === '' || model === '') return { available: false, reason: 'no-model' }
     const web = read(getWeb)
-    if (typeof web?.fetch !== 'function') return { available: false, reason: 'no-web' }
-    return { available: true, provider, model }
+    const canFetch = typeof web?.fetch === 'function'
+    const llm = read(getLlm)
+    if (typeof llm?.stream !== 'function') return { available: false, reason: 'no-llm', canFetch }
+    const { provider, model } = readSelection()
+    if (provider === '' || model === '') return { available: false, reason: 'no-model', canFetch }
+    return { available: true, provider, model, canFetch }
   }
 
   /** 抓正文：走宿主抓取策略（白名单、大小、超时都在那一层），插件不自己出网。 */
@@ -215,16 +272,10 @@ export function createToneExtractor({
    * @returns {Promise<{ name: string, hint: string, sections: Record<string, string>, model: string }>}
    */
   const run = async ({ url, text, signal } = {}) => {
-    const status = capability()
-    // 文字路径不依赖 web：只有链接才需要抓取（见 fetchSource 的 fetch-unavailable）。
-    const hasLlm = typeof read(getLlm)?.stream === 'function'
-    if (!hasLlm) throw coded('llm-unavailable')
-    if (!status.available && status.reason === 'no-model') throw coded('model-unavailable')
-    if (!status.available && !hasLlm) throw coded('llm-unavailable')
+    // 能力判断只做一次：模型必须先可用（抓取只在真的给了链接时才需要，见 fetchSource）。
     const llm = read(getLlm)
-    const selection = read(getModel)
-    const provider = typeof selection?.provider === 'string' ? selection.provider : ''
-    const model = typeof selection?.model === 'string' ? selection.model : ''
+    if (typeof llm?.stream !== 'function') throw coded('llm-unavailable')
+    const { provider, model, reasoningEffort } = readSelection()
     if (provider === '' || model === '') throw coded('model-unavailable')
     const controller = new AbortController()
     let timedOut = false
@@ -253,7 +304,7 @@ export function createToneExtractor({
         maxTokens,
         signal: controller.signal,
       }
-      if (typeof selection?.reasoningEffort === 'string') request.reasoningEffort = selection.reasoningEffort
+      if (typeof reasoningEffort === 'string') request.reasoningEffort = reasoningEffort
 
       const parts = []
       let failure = ''

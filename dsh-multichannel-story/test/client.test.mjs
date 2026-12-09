@@ -5580,19 +5580,23 @@ test('TonePicker：自动 + 每条一个单选，说明行跟着选择走', () =
   const picked = internals.TonePicker({ tones, tone: 'restrained', onTone: () => {}, text: zhLeaf, baseId: 't' })
   const pickedRadios = byRole(picked, 'radio')
   assert.equal(pickedRadios.find((radio) => radio.props['aria-checked']).props.id, 't-tone-restrained')
-  assert.ok(texts(picked).some((line) => line.includes('社会民生、调查')), '选中后显示这条的适用说明')
+  // 选中后只用一行说完：适用场景 · 字数 · 会写进指令。不再另起第二段说明。
+  const detail = texts(picked).find((line) => line.includes('社会民生、调查'))
+  assert.ok(detail.includes('字'), detail)
+  assert.ok(detail.includes(internals.COPY.tonesPinnedClause.zh), '要说清它会进指令')
+  assert.equal(texts(picked).filter((line) => line.includes(internals.COPY.tonesPinnedClause.zh)).length, 1, '同一件事只说一遍')
 })
 
-test('TonePicker：没有管理入口时按钮禁用，而不是画一个点不动的空入口', () => {
+test('TonePicker：没有管理入口时整块不渲染，不画一颗点不动的按钮', () => {
   const tones = toneFixture()
   const withManage = internals.TonePicker({
     tones, tone: internals.DEFAULT_TONE, onTone: () => {}, text: zhLeaf, baseId: 't', onManage: () => {},
   })
   const manage = byClass(withManage, 'mcs-ghost')
-  assert.equal(manage.props.disabled, false)
+  assert.equal(manage.props.disabled, undefined)
+  assert.equal(typeof manage.props.onClick, 'function')
   const without = internals.TonePicker({ tones, tone: internals.DEFAULT_TONE, onTone: () => {}, text: zhLeaf, baseId: 't' })
-  assert.equal(byClass(without, 'mcs-ghost').props.disabled, true)
-  assert.equal(byClass(without, 'mcs-ghost').props.onClick, undefined)
+  assert.equal(byClass(without, 'mcs-ghost'), undefined, '没有入口就别画按钮')
 })
 
 test('语气库页：系统页签列内置条目，来源徽章与字数都在', () => {
@@ -5906,6 +5910,62 @@ test('面板：语气库页拿到的 onExtractTone 真的发 {action:extract}', 
   }
 })
 
+test('面板：GET 清单里的 available / canFetch 都要带到语气页', async () => {
+  // 回归：applyTones 早先把 extract 收成 { available, provider, model }，canFetch 被丢掉，
+  // 结果「链接」永远走不到模型那条路（贴文字能走、链接不能，而且看不出来为什么）。
+  globalThis.fetch = async (url) => {
+    const href = String(url)
+    if (href.endsWith('/api/tones')) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ builtin: [], personal: [], extract: { available: true, canFetch: true, provider: 'p', model: 'm' } }),
+      }
+    }
+    if (href.endsWith('/api/works')) {
+      return { ok: true, status: 200, json: async () => ({ root: '/tmp/w', displayRoot: '/tmp/w', defaultRoot: '/tmp/w', exists: true, items: [], total: 0 }) }
+    }
+    return { ok: false, status: 404, json: async () => ({ error: 'not-found' }) }
+  }
+  try {
+    const mounted = mountPanel(fakeContext())
+    await settle()
+    const page = rawFind(mounted.tree, (node) => node.type === internals.TonesPage)
+    assert.equal(page.props.tones.extract.available, true)
+    assert.equal(page.props.tones.extract.canFetch, true, '抓取能力要带下来，否则链接永远退回 Agent')
+    assert.equal(page.props.tones.extract.provider, 'p')
+    assert.equal(page.props.tones.extract.model, 'm')
+    mounted.unmount()
+  } finally {
+    delete globalThis.fetch
+  }
+})
+
+test('面板：老宿主没回 extract 字段时按「用不了模型」处理，不炸', async () => {
+  globalThis.fetch = async (url) => {
+    const href = String(url)
+    if (href.endsWith('/api/tones')) {
+      // 老版本 Host：只有 builtin / personal，没有能力说明。
+      return { ok: true, status: 200, json: async () => ({ builtin: [], personal: [] }) }
+    }
+    if (href.endsWith('/api/works')) {
+      return { ok: true, status: 200, json: async () => ({ root: '/tmp/w', displayRoot: '/tmp/w', defaultRoot: '/tmp/w', exists: true, items: [], total: 0 }) }
+    }
+    return { ok: false, status: 404, json: async () => ({ error: 'not-found' }) }
+  }
+  try {
+    const mounted = mountPanel(fakeContext())
+    await settle()
+    const page = rawFind(mounted.tree, (node) => node.type === internals.TonesPage)
+    assert.equal(page.props.tones.extract.available, false)
+    assert.equal(page.props.tones.extract.canFetch, false)
+    assert.equal(page.props.tones.status, 'ready', '清单照常可用，只是没有模型能力')
+    mounted.unmount()
+  } finally {
+    delete globalThis.fetch
+  }
+})
+
 test('面板：语气条目被删掉后，存过的选择在渲染时回落成「自动」', async () => {
   // 只回一条个人条目：存过的 id 已经不在清单里了。
   globalThis.fetch = async (url) => {
@@ -5928,6 +5988,69 @@ test('面板：语气条目被删掉后，存过的选择在渲染时回落成�
     byClass(mounted.tree, 'mcs-cta').props.onClick()
     const options = fake.started[0][1]
     assert.ok(!options.prompt.includes('【语气规范开始】'), '引用的条目不存在时，指令里不该出现半截规范')
+    mounted.unmount()
+  } finally {
+    delete globalThis.fetch
+    storage.delete(internals.TONE_KEY)
+  }
+})
+
+test('面板：新建语气后自动设为当前语气，改既有条目不动选择', async () => {
+  const tones = toneFixture()
+  const ids = ['p-ffffffff', 'p-eeeeeeee']
+  let personal = [...tones.personal]
+  globalThis.fetch = async (url, init) => {
+    const href = String(url)
+    if (href.endsWith('/api/works')) {
+      return { ok: true, status: 200, json: async () => ({ root: '/tmp/w', displayRoot: '/tmp/w', defaultRoot: '/tmp/w', exists: true, items: [], total: 0 }) }
+    }
+    if (!href.endsWith('/api/tones')) {
+      return { ok: false, status: 404, json: async () => ({ error: 'not-found' }) }
+    }
+    if (init?.method === 'POST') {
+      const body = JSON.parse(init?.body ?? '{}')
+      // 新建（不带 id，或「另存为我的」带的空串 id）各分配一个新 id：更新则沿用原 id。
+      const creating = body.id === undefined || body.id === ''
+      const id = creating ? (ids.shift() ?? 'p-dddddddd') : body.id
+      const saved = {
+        id,
+        name: body.name,
+        hint: body.hint ?? '',
+        body: body.body,
+        builtIn: false,
+        updatedAt: '2026-01-02T00:00:00.000Z',
+      }
+      personal = creating
+        ? [...personal, saved]
+        : personal.map((item) => (item.id === body.id ? saved : item))
+      return { ok: true, status: 200, json: async () => ({ builtin: tones.builtin, personal, tone: saved }) }
+    }
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({ builtin: tones.builtin, personal, extract: { available: false, canFetch: false } }),
+    }
+  }
+  storage.delete(internals.TONE_KEY)
+  try {
+    const mounted = mountPanel(fakeContext())
+    await settle()
+    const page = rawFind(mounted.tree, (node) => node.type === internals.TonesPage)
+
+    // 改既有条目：正在用 A 的时候去改 B，不该把 B 悄悄顶成当前语气。
+    const edited = await page.props.onSave({ id: 'p-aaaaaaaa', name: '改过的名字', hint: '', body: VOICE_LONG })
+    assert.equal(edited.ok, true)
+    assert.notEqual(storage.get(internals.TONE_KEY), 'p-aaaaaaaa')
+
+    // 新建：存完直接就是当前语气（刚写好的规范多半就是接下来要用的），省一次回开始页手动选。
+    const created = await page.props.onSave({ name: '新写的语气', hint: '', body: VOICE_LONG })
+    assert.equal(created.ok, true)
+    assert.equal(storage.get(internals.TONE_KEY), 'p-ffffffff')
+
+    // 「另存为我的」走的是 id 为空字符串的新建：同样自动选中。
+    const copied = await page.props.onSave({ id: '', name: '另存的一份', hint: '', body: VOICE_LONG })
+    assert.equal(copied.ok, true)
+    assert.equal(storage.get(internals.TONE_KEY), 'p-eeeeeeee')
     mounted.unmount()
   } finally {
     delete globalThis.fetch
@@ -6107,6 +6230,9 @@ test('防漂移：客户端的正文上下限 / 样本上限与 Host 的常量�
   // 样本字符上限：客户端提前拦住，Host 再卡一道；两边不一致会出现「界面上过了、服务端拒」。
   const analyzeModule = await import(pathToFileURL(join(PLUGIN_DIR, 'tones-analyze.js')).href)
   assert.equal(internals.TONE_SAMPLE_MAX_CHARS, analyzeModule.SAMPLE_MAX_CHARS)
+  // 交给模型的素材上限：客户端先切好再发，Host 再切一次；两边数字必须一致。
+  const llmModule = await import(pathToFileURL(join(PLUGIN_DIR, 'tone-llm.js')).href)
+  assert.equal(internals.TONE_EXTRACT_MAX_CHARS, llmModule.EXTRACT_MAX_SOURCE_CHARS)
 })
 
 test('面板：删掉当前选中的语气后，选择与存盘都回落成「自动」', async () => {
@@ -6397,7 +6523,7 @@ test('生成：空样本不调用分析，只提示先给样本', async () => {
   mounted.unmount()
 })
 
-test('生成：贴一段文字，一键把名称 / 说明 / 5 节全部填好', async () => {
+test('生成：贴一段文字，直接给一张填好的预览（主路径只剩「看一眼、保存」）', async () => {
   const mounted = mount(internals.TonesPage, tonePageProps({
     onAnalyze: async () => ({ ok: true, stats: statsFixture() }),
   }))
@@ -6406,18 +6532,49 @@ test('生成：贴一段文字，一键把名称 / 说明 / 5 节全部填好', 
   generateButton(mounted).props.onClick()
   await settle()
 
-  // 表单直接出现，且每一样都有内容——用户要做的只剩「看一眼、保存」。
-  const value = (id) => byId(mounted, id).props.value
-  assert.ok(value('t-tone-name') !== '', '名称要自动填')
-  assert.ok(value('t-tone-hint').includes('平均 14 字'), '说明要说清量到了什么')
-  for (const key of ['voice', 'sentence', 'words', 'structure', 'never']) {
-    assert.ok(value(`t-tone-${key}`) !== '', `${key} 节要有内容`)
+  // 先给预览，不是七个输入框。
+  assert.equal(byId(mounted, 't-tone-name'), undefined, '生成后不该直接铺开输入框')
+  const preview = texts(byClass(mounted.tree, 'mcs-tone-preview')).join('')
+  assert.ok(preview.includes('平均 14 字'), '说明要说清量到了什么')
+  for (const heading of ['## 声音', '## 句式', '## 用词', '## 结构', '## 不许']) {
+    assert.ok(preview.includes(heading), `预览里要有 ${heading}`)
   }
-  assert.ok(value('t-tone-sentence').includes('平均句长 14 字'))
-  assert.ok(value('t-tone-voice').includes('第一人称'), '声音节只写量得出的部分')
-  assert.ok(value('t-tone-structure').includes('段落平均 2.4 句'))
+  assert.ok(preview.includes('平均句长 14 字'))
+  assert.ok(preview.includes('第一人称'), '声音节只写量得出的部分')
+  assert.ok(preview.includes('段落平均 2.4 句'))
   const formText = texts(byClass(mounted.tree, 'mcs-tone-form')).join('')
-  assert.ok(formText.includes('量出来的'), '表单里要说明哪些是量出来的')
+  assert.ok(formText.includes('个数字') || formText.includes('本地统计'), '要说明这条是怎么来的')
+
+  // 「微调」才展开输入框，内容原样带过去。
+  buttonWith(mounted.tree, internals.COPY.tonesPreviewEdit.zh).props.onClick()
+  await settle()
+  const value = (id) => byId(mounted, id).props.value
+  assert.ok(value('t-tone-name') !== '', '名称要带进表单')
+  assert.ok(value('t-tone-hint').includes('平均 14 字'))
+  assert.ok(value('t-tone-sentence').includes('平均句长 14 字'))
+  assert.ok(value('t-tone-voice').includes('第一人称'))
+  mounted.unmount()
+})
+
+test('生成：预览里按「保存」直接提交这条语气（不用进微调）', async () => {
+  const saved = []
+  const mounted = mount(internals.TonesPage, tonePageProps({
+    onAnalyze: async () => ({ ok: true, stats: statsFixture() }),
+    onSave: async (payload) => { saved.push(payload); return { ok: true } },
+  }))
+  gotoPersonalTab(mounted)
+  typeSample(mounted, '一段足够长的样本文字，用来量句长与用词。')
+  generateButton(mounted).props.onClick()
+  await settle()
+
+  buttonWith(mounted.tree, internals.COPY.tonesSave.zh).props.onClick()
+  await settle()
+
+  assert.equal(saved.length, 1)
+  assert.ok(saved[0].name !== '')
+  assert.ok(saved[0].body.startsWith('## 声音'), '预览保存也按 5 节拼正文')
+  assert.equal(saved[0].id, undefined, '预览里保存是新建')
+  assert.equal(byClass(mounted.tree, 'mcs-tone-preview'), undefined, '存完收起预览')
   mounted.unmount()
 })
 
@@ -6483,8 +6640,9 @@ test('生成：从「我的作品」读正文后生成（一个字都不用打�
   await settle()
 
   assert.deepEqual(read, ['w1'])
-  assert.ok(byId(mounted, 't-tone-hint').props.value.includes('一篇旧稿'), '说明里要写清从哪篇学来的')
-  assert.ok(byId(mounted, 't-tone-voice').props.value !== '')
+  const preview = texts(byClass(mounted.tree, 'mcs-tone-preview')).join('')
+  assert.ok(preview.includes('一篇旧稿'), '说明里要写清从哪篇学来的')
+  assert.ok(preview.includes('## 声音'))
   mounted.unmount()
 })
 
@@ -6520,14 +6678,111 @@ test('生成：忙碌时连点只发起一次分析', async () => {
   assert.equal(calls, 1, '连点不该发起两次统计')
   release()
   await settle()
-  assert.ok(byId(mounted, 't-tone-name') !== undefined, '完成后表单出现')
+  assert.ok(byClass(mounted.tree, 'mcs-tone-preview') !== undefined, '完成后出现预览')
   mounted.unmount()
 })
 
-test('生成：链接来源能用宿主模型时，直接让模型提炼并打开填好的表单', async () => {
+test('生成：有宿主模型时贴文字也走模型（不再只有链接能沾上模型）', async () => {
+  const extracted = []
+  const analyzed = []
+  const mounted = mount(internals.TonesPage, tonePageProps({
+    // 关键：宿主没有抓取能力（canFetch=false），贴来的文字照样该走模型。
+    tones: { ...toneFixture(), extract: { available: true, canFetch: false, provider: 'deepseek-official', model: 'deepseek-v4-flash' } },
+    onExtractTone: async (payload) => {
+      extracted.push(payload)
+      return {
+        ok: true,
+        name: 'AI 提炼的语气',
+        hint: '从样本正文提炼',
+        model: 'deepseek-official/deepseek-v4-flash',
+        sections: { voice: '- 记录者。', sentence: '- 平均 14 字。', words: '- 少用形容词。', structure: '- 段落 2–4 句。', never: '- 不用感叹号。' },
+      }
+    },
+    onAnalyze: async (value) => { analyzed.push(value); return { ok: true, stats: statsFixture() } },
+  }))
+  gotoPersonalTab(mounted)
+  typeSample(mounted, '一段我自己写过的文字，句长与用词都在这。')
+  generateButton(mounted).props.onClick()
+  await settle()
+
+  // 文字走模型：不再先跑本地统计，两条路不会给出两种质量的成品。
+  assert.deepEqual(analyzed, [], '有模型时不该再跑统计')
+  assert.equal(extracted.length, 1)
+  assert.ok(extracted[0].text.includes('我自己写过的文字'))
+  assert.equal(extracted[0].url, undefined)
+  const preview = texts(byClass(mounted.tree, 'mcs-tone-preview')).join('')
+  assert.ok(preview.includes('AI 提炼的语气'))
+  assert.ok(preview.includes('- 记录者。'))
+  // 要写明这一条是模型给的、用的哪个模型。
+  const formText = texts(byClass(mounted.tree, 'mcs-tone-form')).join('')
+  assert.ok(formText.includes('deepseek-official/deepseek-v4-flash'), '要写清用的是哪个模型')
+  mounted.unmount()
+})
+
+test('生成：从「我的作品」学也走模型（读正文后交给模型提炼）', async () => {
+  const extracted = []
+  const mounted = mount(internals.TonesPage, tonePageProps({
+    tones: { ...toneFixture(), extract: { available: true, canFetch: true } },
+    workSamples: [{ id: 'w1', title: '一篇旧稿', path: 'article.md' }],
+    onReadWorkSample: async () => '这是一篇旧稿的正文。',
+    onExtractTone: async (payload) => {
+      extracted.push(payload)
+      return { ok: true, name: '旧稿的声音', hint: '从旧稿提炼', sections: { voice: '- x', sentence: '- 平均 14 字。', words: '- x', structure: '- x', never: '- x' } }
+    },
+    onAnalyze: async () => { throw new Error('不该跑统计') },
+  }))
+  gotoPersonalTab(mounted)
+  generateButton(mounted).props.onClick()
+  await settle()
+
+  assert.equal(extracted.length, 1)
+  assert.ok(extracted[0].text.includes('旧稿的正文'))
+  assert.equal(extracted[0].url, undefined)
+  const preview = texts(byClass(mounted.tree, 'mcs-tone-preview')).join('')
+  assert.ok(preview.includes('旧稿的声音'))
+  // 模型不知道样本来自哪篇作品：客户端要把标题补回说明里（与统计路径的「据《X》」同一口径）。
+  assert.ok(preview.includes('据《一篇旧稿》'), '说明里要写清从哪篇学来的')
+  mounted.unmount()
+})
+
+test('生成：模型不可用时贴文字回落本地统计，并说明这条是本地统计给的', async () => {
+  const analyzed = []
+  const mounted = mount(internals.TonesPage, tonePageProps({
+    onAnalyze: async (value) => { analyzed.push(value); return { ok: true, stats: statsFixture() } },
+  }))
+  gotoPersonalTab(mounted)
+  typeSample(mounted, '一段足够长的样本文字。')
+  generateButton(mounted).props.onClick()
+  await settle()
+
+  assert.equal(analyzed.length, 1)
+  assert.ok(sampleNoteOf(mounted).includes('已生成'))
+  assert.ok(texts(byClass(mounted.tree, 'mcs-tone-form')).join('').includes('本地统计'))
+  mounted.unmount()
+})
+
+test('生成：模型这条路失败时贴文字回落本地统计，不把用户卡在错误上', async () => {
+  const analyzed = []
+  const mounted = mount(internals.TonesPage, tonePageProps({
+    tones: { ...toneFixture(), extract: { available: true, canFetch: true } },
+    onExtractTone: async () => ({ ok: false, error: 'bad-output' }),
+    onAnalyze: async (value) => { analyzed.push(value); return { ok: true, stats: statsFixture() } },
+  }))
+  gotoPersonalTab(mounted)
+  typeSample(mounted, '一段足够长的样本文字。')
+  generateButton(mounted).props.onClick()
+  await settle()
+
+  assert.equal(analyzed.length, 1, '失败后回落本地统计')
+  assert.ok(byClass(mounted.tree, 'mcs-tone-preview') !== undefined, '回落也要给出可保存的成品')
+  assert.ok(sampleNoteOf(mounted).includes('模型这次没用上'), '要说清这次不是模型给的')
+  mounted.unmount()
+})
+
+test('生成：链接来源能用宿主模型时，模型提炼后给一张预览', async () => {
   const called = []
   const mounted = mount(internals.TonesPage, tonePageProps({
-    tones: { ...toneFixture(), extract: { available: true, provider: 'deepseek-official', model: 'deepseek-v4-flash' } },
+    tones: { ...toneFixture(), extract: { available: true, canFetch: true, provider: 'deepseek-official', model: 'deepseek-v4-flash' } },
     onExtractTone: async (payload) => {
       called.push(payload)
       return {
@@ -6546,25 +6801,45 @@ test('生成：链接来源能用宿主模型时，直接让模型提炼并打�
   await settle()
 
   assert.deepEqual(called, [{ url: 'https://example.com/a' }])
-  const value = (id) => byId(mounted, id).props.value
-  assert.equal(value('t-tone-name'), 'AI 提炼的语气')
-  assert.equal(value('t-tone-voice'), '- 记录者。')
-  assert.equal(value('t-tone-never'), '- 不用感叹号。')
+  assert.equal(byId(mounted, 't-tone-name'), undefined, '模型给完也是先看预览')
+  const preview = texts(byClass(mounted.tree, 'mcs-tone-preview')).join('')
+  assert.ok(preview.includes('AI 提炼的语气'))
+  assert.ok(preview.includes('- 记录者。'))
+  assert.ok(preview.includes('- 不用感叹号。'))
   // 表单里要写明这一条是模型给的、不是本地量的。
   const formText = texts(byClass(mounted.tree, 'mcs-tone-form')).join('')
   assert.ok(formText.includes('deepseek-official/deepseek-v4-flash'), '要写清用的是哪个模型')
   mounted.unmount()
 })
 
-test('生成：宿主缺模型能力时退回 Agent 会话，并把原因带在提示里', async () => {
+test('生成：链接但宿主没有抓取能力时直接交给 Agent，不去试模型', async () => {
+  const seen = []
+  const extracted = []
+  const mounted = mount(internals.TonesPage, tonePageProps({
+    tones: { ...toneFixture(), extract: { available: true, canFetch: false } },
+    onExtractTone: async (payload) => { extracted.push(payload); return { ok: true } },
+    onAskAgent: async (value) => { seen.push(value); return { ok: true } },
+  }))
+  gotoPersonalTab(mounted)
+  chooseSource(mounted, internals.COPY.tonesSourceLink.zh)
+  typeSample(mounted, 'https://example.com/a')
+  assert.equal(generateButton(mounted).children?.includes(internals.COPY.tonesSampleAgent.zh), true, '按钮要说清会交给 Agent')
+  generateButton(mounted).props.onClick()
+  await settle()
+
+  assert.deepEqual(extracted, [], '没有抓取能力时不该白跑一次模型')
+  assert.deepEqual(seen, ['https://example.com/a'], '退回 Agent 时要把链接交出去')
+  assert.ok(sampleNoteOf(mounted).includes('新会话的草稿'), '也要说下一步去哪')
+  assert.equal(byClass(mounted.tree, 'mcs-tone-form'), undefined, '没提炼成功不能开预览')
+  mounted.unmount()
+})
+
+test('生成：链接的模型这条路失败时只说原因，并给一颗「改用 Agent」的按钮', async () => {
   const seen = []
   const mounted = mount(internals.TonesPage, tonePageProps({
-    tones: { ...toneFixture(), extract: { available: true } },
-    onExtractTone: async () => ({ ok: false, error: 'llm-unavailable' }),
-    onAskAgent: async (value) => {
-      seen.push(value)
-      return { ok: true }
-    },
+    tones: { ...toneFixture(), extract: { available: true, canFetch: true } },
+    onExtractTone: async () => ({ ok: false, error: 'bad-output' }),
+    onAskAgent: async (value) => { seen.push(value); return { ok: true } },
   }))
   gotoPersonalTab(mounted)
   chooseSource(mounted, internals.COPY.tonesSourceLink.zh)
@@ -6572,18 +6847,44 @@ test('生成：宿主缺模型能力时退回 Agent 会话，并把原因带在�
   generateButton(mounted).props.onClick()
   await settle()
 
-  assert.deepEqual(seen, ['https://example.com/a'], '退回 Agent 时要把链接交出去')
-  const note = sampleNoteOf(mounted)
-  assert.ok(note.includes('没法直接用模型'), '要说清为什么换了一条路')
-  assert.ok(note.includes('新会话的草稿'), '也要说下一步去哪')
-  assert.equal(byClass(mounted.tree, 'mcs-tone-form'), undefined, '没提炼成功不能开表单')
+  // 模型失败不等于用户想开会话：先只说原因，出口由用户自己点。
+  assert.deepEqual(seen, [], '失败时不该擅自开新会话')
+  assert.ok(sampleNoteOf(mounted).includes('格式不对'), '要说清为什么没成')
+  assert.equal(byClass(mounted.tree, 'mcs-tone-form'), undefined, '没提炼成功不能开预览')
+
+  const offer = buttonWith(mounted.tree, internals.COPY.tonesAgentFallback.zh)
+  assert.ok(offer !== undefined, '要给一颗显式的「改用 Agent」')
+  offer.props.onClick()
+  await settle()
+
+  assert.deepEqual(seen, ['https://example.com/a'], '点了才把链接交给 Agent')
+  assert.ok(sampleNoteOf(mounted).includes('新会话的草稿'), '点了之后要说下一步去哪')
   mounted.unmount()
 })
 
-test('生成：模型输出不合格时只说原因，不开表单、也不假装成功', async () => {
+test('生成：链接遇到「宿主缺能力」时仍自动改走 Agent（不必用户再点一下）', async () => {
+  const seen = []
   const mounted = mount(internals.TonesPage, tonePageProps({
-    tones: { ...toneFixture(), extract: { available: true } },
-    onExtractTone: async () => ({ ok: false, error: 'bad-output' }),
+    tones: { ...toneFixture(), extract: { available: true, canFetch: true } },
+    onExtractTone: async () => ({ ok: false, error: 'model-unavailable' }),
+    onAskAgent: async (value) => { seen.push(value); return { ok: true } },
+  }))
+  gotoPersonalTab(mounted)
+  chooseSource(mounted, internals.COPY.tonesSourceLink.zh)
+  typeSample(mounted, 'https://example.com/a')
+  generateButton(mounted).props.onClick()
+  await settle()
+
+  assert.deepEqual(seen, ['https://example.com/a'])
+  assert.ok(sampleNoteOf(mounted).includes('没法直接用模型'), '要说清为什么换了一条路')
+  assert.equal(buttonWith(mounted.tree, internals.COPY.tonesAgentFallback.zh), undefined, '自动回落时不再多画一颗按钮')
+  mounted.unmount()
+})
+
+test('生成：换来源或改链接会收掉上一条失败留下的「改用 Agent」', async () => {
+  const mounted = mount(internals.TonesPage, tonePageProps({
+    tones: { ...toneFixture(), extract: { available: true, canFetch: true } },
+    onExtractTone: async () => ({ ok: false, error: 'timeout' }),
     onAskAgent: async () => ({ ok: true }),
   }))
   gotoPersonalTab(mounted)
@@ -6591,9 +6892,77 @@ test('生成：模型输出不合格时只说原因，不开表单、也不假�
   typeSample(mounted, 'https://example.com/a')
   generateButton(mounted).props.onClick()
   await settle()
+  assert.ok(buttonWith(mounted.tree, internals.COPY.tonesAgentFallback.zh) !== undefined)
 
-  assert.ok(sampleNoteOf(mounted).includes('格式不对'))
-  assert.equal(byClass(mounted.tree, 'mcs-tone-form'), undefined)
+  typeSample(mounted, 'https://example.com/b')
+  assert.equal(buttonWith(mounted.tree, internals.COPY.tonesAgentFallback.zh), undefined, '改了链接就收掉旧出口')
+  mounted.unmount()
+})
+
+test('生成：走模型前先按 Host 的素材上限截断，不把几百 KB 的请求发出去', async () => {
+  const extracted = []
+  const mounted = mount(internals.TonesPage, tonePageProps({
+    tones: { ...toneFixture(), extract: { available: true, canFetch: false } },
+    onExtractTone: async (payload) => {
+      extracted.push(payload)
+      return { ok: false, error: 'bad-output' }
+    },
+    onAnalyze: async () => ({ ok: true, stats: statsFixture() }),
+  }))
+  gotoPersonalTab(mounted)
+  typeSample(mounted, '字'.repeat(internals.TONE_EXTRACT_MAX_CHARS + 5000))
+  generateButton(mounted).props.onClick()
+  await settle()
+
+  assert.equal(extracted.length, 1)
+  assert.equal(Array.from(extracted[0].text).length, internals.TONE_EXTRACT_MAX_CHARS, '要切到与 Host 同一个上限')
+  mounted.unmount()
+})
+
+test('生成：预览里正文太短时，保存被本地拦下并把原因画在预览内', async () => {
+  const saved = []
+  const mounted = mount(internals.TonesPage, tonePageProps({
+    tones: { ...toneFixture(), extract: { available: true, canFetch: true } },
+    onExtractTone: async () => ({
+      ok: true,
+      name: '太短的一条',
+      hint: 'h',
+      // 5 节几乎空的：拼出来远不到 80 字（Host 正常会回 bad-output，这里直接造出预览）。
+      sections: { voice: '- a', sentence: '', words: '', structure: '', never: '' },
+    }),
+    onSave: async (payload) => { saved.push(payload); return { ok: true } },
+  }))
+  gotoPersonalTab(mounted)
+  chooseSource(mounted, internals.COPY.tonesSourceLink.zh)
+  typeSample(mounted, 'https://example.com/a')
+  generateButton(mounted).props.onClick()
+  await settle()
+
+  const counter = byId(mounted, 't-tone-body-count')
+  assert.ok(hasClass(counter, 'mcs-tone-count-bad'), '计数器要标红')
+  buttonWith(mounted.tree, internals.COPY.tonesSave.zh).props.onClick()
+  await settle()
+  assert.equal(saved.length, 0, '本地就拦下，不发请求')
+  const problem = flatten(byClass(mounted.tree, 'mcs-tone-form')).find((element) => hasClass(element, 'mcs-error'))
+  assert.ok(problem !== undefined, '原因要画在预览里')
+  assert.ok(texts(problem).some((line) => line.includes('至少 80 字')))
+  mounted.unmount()
+})
+
+test('生成：取消预览后样本还在，可以直接再生成一次', async () => {
+  const mounted = mount(internals.TonesPage, tonePageProps({
+    onAnalyze: async () => ({ ok: true, stats: statsFixture() }),
+  }))
+  gotoPersonalTab(mounted)
+  typeSample(mounted, '一段足够长的样本文字，用来量句长与用词。')
+  generateButton(mounted).props.onClick()
+  await settle()
+  assert.ok(byClass(mounted.tree, 'mcs-tone-preview') !== undefined)
+
+  buttonWith(mounted.tree, internals.COPY.tonesCancel.zh).props.onClick()
+  await settle()
+  assert.equal(byId(mounted, 't-tone-sample').props.value, '一段足够长的样本文字，用来量句长与用词。', '取消不该把样本清掉')
+  assert.ok(byClass(mounted.tree, 'mcs-tone-composer') !== undefined, '生成卡要回来')
   mounted.unmount()
 })
 

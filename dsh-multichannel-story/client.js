@@ -148,10 +148,10 @@ window.__ModuleLoader__.load({
         zh: '不指定语气：由写作方式和技能自己定，指令里不加语气规范。',
         en: 'No tone pinned: the writing skill decides, and no voice spec is added to the prompt.',
       },
-      tonesPinnedNote: {
-        zh: '选中后会把这条语气的规范整段写进指令，技能照着写。页面骨架与配色在下面的「风格与配色」里选，两者互不影响。',
-        en: 'The chosen voice spec is written into the prompt in full and the skill follows it. Page skeleton and palette are picked below under Style and palette; the two are independent.',
-      },
+      // 选中一条之后只用**一行**说完：适用场景 · 字数 · 会发生什么。
+      // 早先这里是两段说明（一行详情 + 一段「会写进指令、排版在下面选」），
+      // 同一件事说两遍，开始页反而更难扫读。
+      tonesPinnedClause: { zh: '整段写进指令', en: 'inlined into the prompt' },
       tonesLoadingNote: { zh: '正在读取语气库…', en: 'Reading the voice library…' },
       tonesManage: { zh: '管理语气库', en: 'Open the voice library' },
 
@@ -159,8 +159,8 @@ window.__ModuleLoader__.load({
       navTones: { zh: '语气', en: 'Voice' },
       tonesPageTitle: { zh: '文字语气库', en: 'Draft voice library' },
       tonesPageIntro: {
-        zh: '这里管正文的语气：句式、用词、段落节奏、什么话不说。页面骨架与配色不在这里，那是开始页的「风格与配色」。',
-        en: 'This page manages the **voice** of the body text: sentence rhythm, word choice, paragraphing and what not to say. Page skeleton and palette live on the start page under Style and palette.',
+        zh: '这里管正文怎么说。页面骨架与配色在开始页的「风格与配色」里选。',
+        en: 'This page manages how the body text is written. Page skeleton and palette live on the start page under Style and palette.',
       },
       tonesTabsLabel: { zh: '语气来源', en: 'Voice source' },
       tonesSearchLabel: { zh: '搜索语气', en: 'Search voices' },
@@ -271,12 +271,12 @@ window.__ModuleLoader__.load({
       tonesSampleAgent: { zh: '让 Agent 读这个链接', en: 'Have the agent read this link' },
       tonesSampleAgentOpening: { zh: '正在打开会话…', en: 'Opening a session…' },
       tonesSampleAgentSent: {
-        zh: '已把提炼要求写进新会话的草稿，去那边发送；Agent 给出的 5 节粘回这个表单就行。',
-        en: 'The request is in the new session’s draft; send it there and paste the five sections back into this form.',
+        zh: '已把提炼要求写进新会话的草稿，去那边发送；Agent 给出的 5 节粘进「不用样本，从零写」打开的表单即可。',
+        en: 'The request is in the new session’s draft; send it there and paste the five sections into the form opened by “Write from scratch”.',
       },
       tonesSampleAgentUnavailable: { zh: '这个宿主开不了会话，请手动把要求复制给模型。', en: 'This host cannot open a session; copy the request to your model manually.' },
       tonesSampleNeedText: { zh: '先粘一段文字（或选一个文件）再分析。', en: 'Paste some text (or pick a file) first.' },
-      tonesSampleUseAgent: { zh: '这是链接：文字分析只吃正文。切到上面的「链接」来源，让 Agent 去读它。', en: 'That is a link: text analysis only takes prose. Switch to the “Link” source above and let the agent read it.' },
+      tonesSampleUseAgent: { zh: '这是链接：文字分析只吃正文。切到上面的「链接」来源去读它。', en: 'That is a link: text analysis only takes prose. Switch to the “Link” source above to read it.' },
       tonesSampleFileTooLarge: { zh: '文件太大了（上限 512 KB），截取一段再传。', en: 'That file is too large (512 KB max); trim it first.' },
       tonesSampleFileType: { zh: '只支持 .txt / .md 文本文件；其它格式另存为文本再试。', en: 'Only .txt / .md text files are supported; export other formats as text.' },
       tonesSampleEncoding: {
@@ -287,8 +287,8 @@ window.__ModuleLoader__.load({
       // ---- 一键生成（懒人主路径）----
       tonesComposerTitle: { zh: '一键生成一条语气', en: 'Generate a voice' },
       tonesComposerHint: {
-        zh: '不用填表：选一篇你自己写过的作品，或贴一段文字，系统会量出句长、用词、段落节奏与禁止项，把名称、说明和 5 节一起填好。不满意再改。样本 300 字以上才准；少于 15 句只给平均值。',
-        en: 'No form filling: pick a piece you wrote or paste some text. The system measures sentence length, word choice, paragraph rhythm and prohibitions, then fills the name, the one-liner and all five sections. Edit afterwards if you like. A sample of 300+ characters is accurate; under 15 sentences only the average is used.',
+        zh: '选一篇作品、贴一段文字或给个链接，名称和 5 节规范会一起写好。宿主配了模型就发给它提炼，没有就用本地统计。',
+        en: 'Pick a piece, paste some text or give a link and the name plus all five sections are drafted for you — by the host model when one is configured (the sample is sent to it), by local measurement otherwise.',
       },
       tonesComposerSourceLabel: { zh: '从哪学', en: 'Learn from' },
       tonesSourceWork: { zh: '我的作品', en: 'My work' },
@@ -309,25 +309,33 @@ window.__ModuleLoader__.load({
       tonesComposerLinkLabel: { zh: '文章链接', en: 'Article link' },
       tonesAiRead: { zh: '让 AI 读这个链接', en: 'Have the model read it' },
       tonesExtracting: { zh: '正在让 AI 提炼…', en: 'Extracting with the model…' },
-      tonesExtracted: { zh: '已由 AI 提炼「{title}」：检查一下，满意就保存。', en: 'The model drafted “{title}”. Check it, then save.' },
+      tonesExtracted: { zh: '已由 AI 提炼「{title}」：看一眼，保存即可。', en: 'The model drafted “{title}”. Check it and save.' },
       tonesExtractedNote: {
-        zh: '这一条由 {model} 从链接正文提炼，没有经过本地统计；不满意可以点「不用样本，从零写」自己改。',
-        en: 'This draft was derived by {model} from the linked page (no local measurement). Edit it or write from scratch if you prefer.',
+        zh: '由 {model} 提炼。不满意可以「微调」。',
+        en: 'Drafted by {model}. Use “Edit details” if you want changes.',
       },
       tonesExtractFallback: {
         zh: '这次没法直接用模型（{reason}），已改成把链接交给 Agent 会话——去那边发送就行。',
         en: 'The model path is unavailable ({reason}), so the link was handed to an Agent session instead — send it there.',
+      },
+      // 模型这条路失败（但不是「没能力」）：给一颗显式按钮，不在用户没点的情况下开新会话。
+      tonesAgentFallback: { zh: '改用 Agent 读这个链接', en: 'Read it with the agent instead' },
+      // 文字 / 作品这条路：模型没接上就回落本地统计，并把原因说清（不假装是模型给的）。
+      tonesFallbackStats: {
+        zh: '模型这次没用上，这条是本地统计生成的。',
+        en: 'The model was unavailable this time, so this draft came from local measurement.',
       },
       tonesComposerNeedText: { zh: '先贴一段文字，或选一篇作品。', en: 'Paste some text or pick a piece first.' },
       tonesComposerUnavailable: {
         zh: '这个宿主没有统计接口，只能从零写。',
         en: 'This host has no analysis endpoint, so write one from scratch.',
       },
-      tonesGenerated: { zh: '已生成「{title}」：检查一下，满意就保存。', en: 'Generated “{title}”. Check it, then save.' },
+      tonesGenerated: { zh: '已生成「{title}」：看一眼，保存即可。', en: 'Drafted “{title}”. Check it and save.' },
       tonesGeneratedNote: {
-        zh: '名称、说明、句式、用词、段落节奏都是从样本量出来的；禁止项只收「样本里一次都没出现」的东西，声音那节也只写量得出的部分。',
-        en: 'Name, description, sentences, words and paragraph rhythm are measured from the sample. Prohibitions only cover things that never appear in it, and the voice section states only what was measured.',
+        zh: '本地统计生成：句式与用词是量出来的，声音、结构、不许只写样本里能核对的事实。',
+        en: 'Measured locally: sentences and words are quantified; voice, structure and prohibitions state only verifiable facts about the sample.',
       },
+      tonesPreviewEdit: { zh: '微调', en: 'Edit details' },
 
       // 交给 Agent 的提炼要求：要求里写明了「只描述怎么说、不要照抄原句」，这是版权与串味的底线。
       tonesAgentPrompt: {
@@ -342,10 +350,6 @@ window.__ModuleLoader__.load({
       tonesEditTitle: { zh: '编辑语气', en: 'Edit voice' },
       tonesSaved: { zh: '已保存「{title}」', en: 'Saved “{title}”' },
       tonesRemoved: { zh: '已删除', en: 'Deleted' },
-      tonesCopyHint: {
-        zh: '内置条目不能直接改（它在包里，改了升级就丢）。另存一份成自己的再改。',
-        en: 'Built-in entries cannot be edited in place (they ship with the package). Save a copy of your own and edit that.',
-      },
       // 失败原因逐条说清「怎么改」，而不是甩一句「保存失败」。
       toneErrors: {
         'bad-name': { zh: '名称不能为空。', en: 'The name cannot be empty.' },
@@ -376,17 +380,18 @@ window.__ModuleLoader__.load({
         empty: { zh: '先粘一段文字再分析。', en: 'Paste some text before analysing.' },
         'too-long': { zh: '样本太长了（上限 26 万字），截一段再试。', en: 'That sample is too long (260k characters max); trim it first.' },
         // 这两种是「文件在、但读不出可信内容」：不允许写，免得拿空清单把用户的内容覆盖掉。
-        // 链接抽取（Host 侧的 web + llm）。
-        'llm-unavailable': { zh: '这个宿主的插件用不了模型服务，链接只能交给 Agent 去读。', en: 'The model service is unavailable to plugins on this host; hand the link to the agent instead.' },
-        'model-unavailable': { zh: '宿主还没选默认模型：去「设置 → 模型」选一个，或改用 Agent 会话。', en: 'No default model is selected; pick one in Settings → Models, or use an agent session.' },
-        'fetch-unavailable': { zh: '这个宿主没有网页抓取能力，链接只能交给 Agent 去读。', en: 'This host cannot fetch web pages; hand the link to the agent instead.' },
-        'fetch-failed': { zh: '打不开这个链接（可能要登录或被反爬），改用「让 Agent 读」更稳。', en: 'That link could not be fetched (login or anti-bot); the agent path works better.' },
-        'model-failed': { zh: '模型这次没给出可用的结果，改用 Agent 或稍后再试。', en: 'The model returned nothing usable; use the agent path or retry later.' },
-        'bad-output': { zh: '模型返回的格式不对，没有写入任何内容。改用 Agent 那条路更稳。', en: 'The model reply was malformed, so nothing was written. The agent path is more reliable.' },
-        timeout: { zh: '提炼超时了（链接太长或服务慢），改用 Agent 那条路。', en: 'Extraction timed out (long page or slow service); use the agent path.' },
-        aborted: { zh: '这次提炼被取消了。', en: 'Extraction was cancelled.' },
-        'bad-url': { zh: '只支持 http / https 链接。', en: 'Only http and https links are supported.' },
-        'empty-source': { zh: '抓到的正文是空的（可能要登录），改用「让 Agent 读」更稳。', en: 'The page body was empty (login wall?); the agent path works better.' },
+        // 模型抽取失败的原因。这些码只作为**一句简短的切换原因**插进提示里
+        // （「模型这次没用上（…）」），所以写短；下一步怎么做由外层那句话交代。
+        'llm-unavailable': { zh: '宿主没给插件模型服务', en: 'plugins cannot use the model service here' },
+        'model-unavailable': { zh: '宿主还没选默认模型（设置 → 模型）', en: 'no default model selected (Settings → Models)' },
+        'fetch-unavailable': { zh: '宿主没有抓取网页的能力', en: 'this host cannot fetch web pages' },
+        'fetch-failed': { zh: '打不开这个链接（可能要登录或被反爬）', en: 'the link could not be fetched (login or anti-bot)' },
+        'model-failed': { zh: '模型没给出可用的结果', en: 'the model returned nothing usable' },
+        'bad-output': { zh: '模型返回的格式不对', en: 'the model reply was malformed' },
+        timeout: { zh: '提炼超时', en: 'extraction timed out' },
+        aborted: { zh: '这次提炼被取消了', en: 'extraction was cancelled' },
+        'bad-url': { zh: '只支持 http / https 链接', en: 'only http and https links are supported' },
+        'empty-source': { zh: '抓到的正文是空的（可能要登录）', en: 'the page body was empty (login wall?)' },
         'file-unreadable': { zh: '语气库文件读不出来。为了不覆盖里面可能还有的内容，现在不允许写入。先确认它能被正常读写（权限、以及有没有别的程序占着它）；确实是被改坏了，再备份后删掉 $DSH_HOME/multichannel-story/tones.json，然后刷新这一页。', en: 'The voice library file cannot be read. Writing is disabled so nothing inside is overwritten. First check that it is readable and writable (permissions, or another program holding it); if it really is corrupt, back it up and delete $DSH_HOME/multichannel-story/tones.json, then reload this page.' },
         'file-too-large': { zh: '语气库文件太大了（超过 200 条或 4 MB），没法安全读写。先手工清理 $DSH_HOME/multichannel-story/tones.json。', en: 'The voice library file is too large (over 200 entries or 4 MB) to read or write safely. Clean up $DSH_HOME/multichannel-story/tones.json by hand first.' },
         failed: { zh: '没有成功，请再试一次。', en: 'That did not work; try again.' },
@@ -1591,6 +1596,17 @@ window.__ModuleLoader__.load({
      */
     const TONE_SAMPLE_MAX_CHARS = 256 * 1024
     const TONE_SAMPLE_MAX_BYTES = 512 * 1024
+    /**
+     * 交给模型的素材上限，与 Host 的 `tone-llm.js`（EXTRACT_MAX_SOURCE_CHARS）同一个数（有防漂移断言）。
+     * 更长也只会被 Host 截断，所以**在发请求之前**先切好：省掉几百 KB 的请求体与等待。
+     */
+    const TONE_EXTRACT_MAX_CHARS = 20000
+    /**
+     * 「宿主缺能力」这一类失败码：链接遇到它们才自动改走 Agent 会话。
+     * 其他失败（超时 / 输出不合格 / 抓取失败）只显示原因，改走 Agent 由用户点按钮决定——
+     * 不能在人家点「让 AI 读」失败之后，突然给开一个带草稿的新会话。
+     */
+    const CAPABILITY_FAILURES = new Set(['llm-unavailable', 'model-unavailable', 'fetch-unavailable'])
 
     /**
      * 规范的 5 节：key 固定，标题固定。
@@ -1901,7 +1917,7 @@ window.__ModuleLoader__.load({
       })
     }
     /** 读清单之前的状态：只渲染「自动」，不画点不动的条目。 */
-    const EMPTY_TONES = { status: 'idle', builtin: [], personal: [], error: '', dropped: 0, extract: { available: false } }
+    const EMPTY_TONES = { status: 'idle', builtin: [], personal: [], error: '', dropped: 0, extract: { available: false, canFetch: false } }
 
     /** 清单里所有条目摊平（顺序：内置在前、个人在后，与界面的「系统 / 个人」分组一致）。 */
     function allTones(tones) {
@@ -3495,6 +3511,11 @@ window.__ModuleLoader__.load({
 .mcs-tone-act.mcs-tone-danger { color: var(--danger); box-shadow: inset 0 0 0 .5px color-mix(in srgb, var(--danger) 45%, transparent); }
 .mcs-tone-act.mcs-tone-danger:hover { background: color-mix(in srgb, var(--danger) 10%, transparent); }
 .mcs-tone-form { display: grid; gap: 12px; margin-top: 16px; padding: 18px 20px; border-radius: var(--r-lg); background: var(--card); box-shadow: inset 0 0 0 .5px var(--line); }
+/* 生成结果预览：名称 + 一句说明 + 正文原文。默认只看不改，想改再点「微调」展开输入框。 */
+.mcs-tone-preview { display: grid; gap: 8px; }
+.mcs-tone-preview-name { margin: 0; color: var(--ink); font-size: calc(var(--mcs-fs) + 1px); line-height: 22px; font-weight: 600; overflow-wrap: anywhere; }
+.mcs-tone-preview-body { max-height: 320px; }
+.mcs-tone-status:empty { margin-top: 0; }
 /* 一键生成卡：新建语气的唯一主入口，放在页签上面，先于「6 条内置」出现。 */
 .mcs-tone-composer { display: grid; gap: 10px; margin-top: 16px; padding: 16px 18px; border-radius: var(--r-lg); background: var(--card); box-shadow: inset 0 0 0 .5px var(--line); }
 .mcs-tone-composer .mcs-note { margin-top: 0; }
@@ -3535,9 +3556,7 @@ window.__ModuleLoader__.load({
 }
 .mcs-tone-form-acts { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .mcs-tone-ok { margin-top: 7px; color: var(--ink2); font-size: calc(var(--mcs-fs) - 2px); line-height: 20px; }
-/* 从素材提炼：一块浅底区把自己和「五节正文」分开，免得看起来像第六节。 */
-.mcs-tone-sample { display: grid; gap: 6px; margin-top: 16px; padding: 14px 16px; border-radius: var(--r-lg); background: color-mix(in srgb, var(--ink) 4%, transparent); }
-.mcs-tone-sample-title { margin: 0; color: var(--ink2); font-size: calc(var(--mcs-fs) - 0.5px); line-height: 20px; font-weight: 600; }
+/* 样本框比 5 节小框矮：贴一段样本不需要一屏高。 */
 .mcs-tone-sample-text { min-height: 96px; }
 .mcs-tone-sections { display: grid; gap: 10px; }
 .mcs-tone-section { min-height: 92px; }
@@ -4806,9 +4825,12 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
       const current = findTone(tones, tone)
       if (list.length === 0) return null
       const hint = current === null ? '' : (typeof current.hint === 'string' ? current.hint : text(current.hint))
+      // 一行说完：适用场景 · 字数 · 会发生什么。不再另起第二段说明。
       const detail = current === null
         ? ''
-        : [hint, fill(text(COPY.tonesChars), { n: current.body.length })].filter((part) => part !== '').join(' · ')
+        : [hint, fill(text(COPY.tonesChars), { n: current.body.length }), text(COPY.tonesPinnedClause)]
+          .filter((part) => part !== '')
+          .join(' · ')
       return h('section', { className: 'mcs-section', 'aria-labelledby': `${baseId}-tone-title` },
         h('h2', { className: 'mcs-section-title', id: `${baseId}-tone-title` }, text(COPY.tonesTitle)),
         h(ChipGroup, {
@@ -4825,17 +4847,15 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
           idPrefix: 'tone',
         }),
         h('p', { className: 'mcs-note' }, current === null ? text(COPY.tonesAutoNote) : detail),
-        // 选中具体一条时再补一句「它会被整段写进指令」：只说适用场景不够，
-        // 用户还得知道按下「开始」之后这段文字会出现在草稿里。
-        current === null ? null : h('p', { className: 'mcs-note' }, text(COPY.tonesPinnedNote)),
-        h('div', { className: 'mcs-tone-manage' },
-          h('button', {
-            type: 'button',
-            className: 'mcs-ghost',
-            // 只有一个入口的页面（老宿主没开 webServer）时按钮不该画出来。
-            onClick: typeof onManage === 'function' ? onManage : undefined,
-            disabled: typeof onManage !== 'function',
-          }, text(COPY.tonesManage))))
+        // 没有管理入口（老宿主没开 webServer）时整块不渲染：画一颗永远点不动的按钮只会让人去点它。
+        typeof onManage !== 'function'
+          ? null
+          : h('div', { className: 'mcs-tone-manage' },
+            h('button', {
+              type: 'button',
+              className: 'mcs-ghost',
+              onClick: onManage,
+            }, text(COPY.tonesManage))))
     }
 
     function StartPage({ preset, onPreset, choice = DEFAULT_CHOICE, onStyle, onTheme, onBrand, onStart, error, onRetry, busy, status, baseId, i18n, video = DEFAULT_VIDEO, onSize, onVoice, onEngine, onCustomSize, api, writer = DEFAULT_WRITER, writerOptions: options = [], onWriter, tone = DEFAULT_TONE, tones = EMPTY_TONES, onTone, onManageTones }) {
@@ -6013,6 +6033,8 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
       const [agentBusy, setAgentBusy] = useState(false)
       // 链接抽取走宿主模型，和「交给 Agent 开会话」是两件事，忙碌态分开记。
       const [extractBusy, setExtractBusy] = useState(false)
+      // 模型这条路失败（但不是「宿主没能力」）时不再擅自开新会话，改成摆一颗显式按钮。
+      const [agentOffer, setAgentOffer] = useState(false)
       const [sampleNote, setSampleNote] = useState('')
 
       // 每张卡的删除按钮各留一个 ref：退出确认态时把焦点还回**那张卡**的删除按钮。
@@ -6024,6 +6046,8 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
       // 页头的「新建语气」：表单关掉、或者保存成功之后，焦点回到它身上
       // （表单整块卸载时，焦点会掉到 body；见下面的 closeForm）。
       const newButtonRef = useRef(null)
+      // 预览态的「保存」：预览里没有名称输入框，生成后焦点交给这颗主按钮。
+      const saveRef = useRef(null)
       // 一键生成的按钮：生成后焦点交给表单，取消时归还给它。
       const composerRef = useRef(null)
       // 打开这张表单的那个按钮：取消时把焦点还给它，而不是扔给 body。
@@ -6042,8 +6066,19 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
       // 打开表单时把焦点交给「名称」；确认删除时把焦点交给确认按钮。
       // 不用 autoFocus 属性：React 在热重载与多次挂载时对它的行为不一致。
       useEffect(() => {
-        if (formSeq > 0) nameRef.current?.focus?.()
+        if (formSeq === 0) return
+        // 预览态没有名称输入框：焦点交给主按钮，键盘用户不会掉到 body。
+        const target = editingRef.current?.compact === true ? saveRef.current : nameRef.current
+        if (target !== null && target !== undefined) target.focus?.()
       }, [formSeq])
+      // 点「微调」把预览展开成输入框时，「微调」那颗按钮会卸载：焦点要跟到名称框上。
+      const wasCompact = useRef(false)
+      useEffect(() => {
+        const compact = editing !== null && editing.compact === true
+        const back = wasCompact.current && !compact
+        wasCompact.current = compact
+        if (back) nameRef.current?.focus?.()
+      }, [editing])
       // 表单关掉之后再把焦点交给页头（见 closeForm）：提交前它还没挂载。
       useEffect(() => {
         if (editing !== null || pendingFocusRef.current !== 'header') return
@@ -6160,6 +6195,8 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
         setEditing(null)
         setFormProblem('')
         setSaving(false)
+        // 生成时那句「已生成…」的播报跟着表单一起收掉：留着会让人以为预览还开着。
+        setSampleNote('')
         if (opener !== null && opener !== undefined && opener?.isConnected !== false) {
           opener.focus?.()
           return
@@ -6385,28 +6422,75 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
         ?? undefined
 
       /**
-       * 一段文字 → 统计 → **一整条填好的语气**。
+       * 生成结果的落点：一张**预览**，不是七个输入框。
        *
-       * 这是懒人主路径的核心：用户只给一段样本，名称、说明、5 节全部由 `draftToneFromStats`
-       * 从统计量写出来，直接开一张填好的表单让他看。不再让他在 5 个空框里手写。
+       * 主路径到这里就该结束——用户看一眼名称、一句说明和 5 节正文，按「保存」。
+       * 想改再点「微调」展开输入框（`compact` 只影响渲染，不影响存盘格式）。
        */
-      const generateFromText = (value, label) => {
-        if (sampleBusy) return
-        const body = typeof value === 'string' ? value.trim() : ''
-        if (body === '') {
-          setSampleNote(text(COPY.tonesComposerNeedText))
-          return
+      const openPreview = ({ name, hint, sections, generatedNote, announce }) => {
+        openerRef.current = composerRef.current
+        setEditing({
+          id: '',
+          name,
+          hint,
+          mode: 'sections',
+          sections,
+          extra: '',
+          plain: '',
+          generated: true,
+          compact: true,
+          generatedNote,
+        })
+        setFormSeq((prev) => prev + 1)
+        setProblem('')
+        setFormProblem('')
+        setNotice('')
+        // 与 openEditor 一致：卡片上的「确认删除」不能留在下面那张卡上。
+        setConfirming('')
+        setTab('personal')
+        // 播报交给常驻 live region：预览本身是静态内容，读屏不会主动念。
+        setSampleNote(announce)
+      }
+
+      /** 宿主模型能不能用（GET 清单时现问）。文字 / 作品不要抓取，链接才要。 */
+      const canExtract = tones.extract?.available === true && typeof onExtractTone === 'function'
+      const canFetch = tones.extract?.canFetch === true
+
+      /**
+       * 模型给的 7 个字段 → 预览种子。
+       *
+       * 名称 / 说明按 Host 的上限截断（模型偶尔会超长），正文 5 节原样收——
+       * 保存前 Host 还会再校验一次，这里不替它做半截改写。
+       */
+      const extractionSeed = (result, label = '') => {
+        const sections = { ...emptyToneSections() }
+        for (const [key] of TONE_SECTIONS) {
+          if (result?.sections !== null && typeof result?.sections === 'object' && typeof result.sections[key] === 'string') {
+            sections[key] = result.sections[key]
+          }
         }
-        // 超长先在本地拦：直接把几 MB 的请求体发出去，回来的是没法解释的 413。
-        if (Array.from(body).length > TONE_SAMPLE_MAX_CHARS) {
-          setSampleNote(toneProblem('too-long', text))
-          return
+        const name = (typeof result?.name === 'string' ? result.name.trim() : '').slice(0, TONE_NAME_MAX)
+        // 模型不知道样本来自哪篇作品：把标题补回说明里（与统计路径的「据《X》」同一口径）。
+        const raw = (typeof result?.hint === 'string' ? result.hint.trim() : '')
+        const prefix = label === '' ? '' : `据《${label}》`
+        const hint = (prefix === '' || raw === '' ? `${prefix}${raw}` : `${prefix}· ${raw}`).slice(0, TONE_HINT_MAX)
+        const model = typeof result?.model === 'string' && result.model !== '' ? result.model : text(COPY.tonesTitle)
+        return {
+          name,
+          hint,
+          sections,
+          generatedNote: fill(text(COPY.tonesExtractedNote), { model }),
+          announce: fill(text(COPY.tonesExtracted), { title: name }),
         }
-        if (looksLikeUrl(body)) {
-          // 文字分析只吃正文：链接请走「链接」来源（那里交给 Agent 抓）。
-          setSampleNote(text(COPY.tonesSampleUseAgent))
-          return
-        }
+      }
+
+      /**
+       * 本地统计 → 一整条填好的语气（模型不可用时的回落路径）。
+       *
+       * 只写算得出来的东西（见 `draftToneFromStats`）；`preface` 用来在前面交代
+       * 「为什么这次没走模型」，不把回落说成模型的结果。
+       */
+      const generateFromStats = (body, label, preface = '') => {
         if (typeof onAnalyze !== 'function') {
           setSampleNote(text(COPY.tonesComposerUnavailable))
           return
@@ -6426,26 +6510,11 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
             }
             const names = new Set([...builtin, ...personal].map((item) => text(item.name)))
             const draft = draftToneFromStats(result.stats, { label, existingNames: names })
-            const seed = {
-              id: '',
-              name: draft.name,
-              hint: draft.hint,
-              mode: 'sections',
-              sections: draft.sections,
-              extra: '',
-              plain: '',
-              // 表单里要留一句「哪些是量出来的」：生成卡这时已经收起，说明不能跟着消失。
-              generated: true,
-            }
-            // 直接开一张**填好的**表单：用户要做的就是看一眼、保存。
-            openerRef.current = composerRef.current
-            setEditing(seed)
-            setFormSeq((prev) => prev + 1)
-            setProblem('')
-            setFormProblem('')
-            setTab('personal')
-            setNotice(fill(text(COPY.tonesGenerated), { title: draft.name }))
-            setSampleNote(text(COPY.tonesGeneratedNote))
+            openPreview({
+              ...draft,
+              generatedNote: text(COPY.tonesGeneratedNote),
+              announce: `${preface}${fill(text(COPY.tonesGenerated), { title: draft.name })}`,
+            })
           }, (error) => {
             if (seq !== sampleSeqRef.current) return
             setSampleBusy(false)
@@ -6453,9 +6522,83 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
           })
       }
 
+      /**
+       * 走宿主模型提炼。失败不把用户卡在错误上：
+       *   - 文字 / 作品 → 回落本地统计，并把原因写在提示前面；
+       *   - 链接 → 退回「把链接交给 Agent 会话」那条老路（插件不自己建抓取链路）。
+       * @param {{ url?: string, text?: string, label?: string }} input
+       */
+      const extractTone = ({ url, text: source, label = '' }) => {
+        setExtractBusy(true)
+        setAgentOffer(false)
+        setSampleNote(text(COPY.tonesExtracting))
+        const seq = (sampleSeqRef.current += 1)
+        // 三种失败的处理各不相同：
+        //   - 宿主缺能力（没有模型 / 没有抓取）→ 链接直接交给 Agent，文字回落统计；
+        //   - 链接的其他失败 → 只显示原因，并摆一颗「改用 Agent」按钮（不擅自开新会话）；
+        //   - 文字 / 作品的其他失败 → 回落本地统计，把原因写在提示前面。
+        const fallback = (code) => {
+          if (url !== undefined) {
+            if (typeof code === 'string' && CAPABILITY_FAILURES.has(code)) {
+              askAgent(fill(text(COPY.tonesExtractFallback), { reason: toneProblem(code, text) }))
+              return
+            }
+            setAgentOffer(true)
+            setSampleNote(toneProblem(code, text))
+            return
+          }
+          generateFromStats(source, label, `${text(COPY.tonesFallbackStats)} `)
+        }
+        // 只把模型用得上的长度发出去：Host 也会截到同一上限，先切省一次大请求体。
+        const payload = url === undefined
+          ? { text: source.slice(0, TONE_EXTRACT_MAX_CHARS) }
+          : { url }
+        Promise.resolve()
+          .then(() => onExtractTone(payload))
+          .then((result) => {
+            setExtractBusy(false)
+            if (seq !== sampleSeqRef.current) return
+            if (result?.ok === true) {
+              openPreview(extractionSeed(result, label))
+              return
+            }
+            fallback(String(result?.error ?? 'failed'))
+          }, (error) => {
+            setExtractBusy(false)
+            if (seq !== sampleSeqRef.current) return
+            fallback(String(error?.code ?? error?.message ?? 'failed'))
+          })
+      }
+
+      /**
+       * 一段文字 → 一整条语气。有宿主模型就交给模型（写得像内置那 6 条），
+       * 没有才用本地统计——两条路都只回一张预览，用户只做「看一眼、保存」。
+       */
+      const generateFromText = (value, label = '') => {
+        const body = typeof value === 'string' ? value.trim() : ''
+        if (body === '') {
+          setSampleNote(text(COPY.tonesComposerNeedText))
+          return
+        }
+        // 超长先在本地拦：直接把几 MB 的请求体发出去，回来的是没法解释的 413。
+        if (Array.from(body).length > TONE_SAMPLE_MAX_CHARS) {
+          setSampleNote(toneProblem('too-long', text))
+          return
+        }
+        if (looksLikeUrl(body)) {
+          // 文字 / 统计只吃正文：链接请走「链接」来源（那里由模型或 Agent 去读）。
+          setSampleNote(text(COPY.tonesSampleUseAgent))
+          return
+        }
+        if (canExtract) {
+          extractTone({ text: body, label })
+          return
+        }
+        generateFromStats(body, label)
+      }
+
       /** 我的作品：先读正文，再走同一条生成路径。 */
       const generateFromWork = () => {
-        if (sampleBusy) return
         if (reviewedWork === undefined) {
           setSampleNote(text(COPY.tonesComposerWorkEmpty))
           return
@@ -6482,79 +6625,27 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
           })
       }
 
-      /** 宿主的模型抽取能力（GET 清单时现问的）。 */
-      const canExtract = tones.extract?.available === true
-
-      /** 模型直接给出 7 个字段 → 一张填好的表单。 */
-      const generateFromExtraction = (result) => {
-        const sections = { ...emptyToneSections() }
-        for (const [key] of TONE_SECTIONS) {
-          if (result?.sections !== null && typeof result?.sections === 'object' && typeof result.sections[key] === 'string') {
-            sections[key] = result.sections[key]
-          }
-        }
-        const name = typeof result?.name === 'string' ? result.name.trim() : ''
-        const hint = typeof result?.hint === 'string' ? result.hint.trim() : ''
-        const model = typeof result?.model === 'string' && result.model !== '' ? result.model : text(COPY.tonesTitle)
-        openerRef.current = composerRef.current
-        setEditing({
-          id: '',
-          name: name.slice(0, TONE_NAME_MAX),
-          hint: hint.slice(0, TONE_HINT_MAX),
-          mode: 'sections',
-          sections,
-          extra: '',
-          plain: '',
-          generated: true,
-          generatedNote: fill(text(COPY.tonesExtractedNote), { model }),
-        })
-        setFormSeq((prev) => prev + 1)
-        setProblem('')
-        setFormProblem('')
-        setTab('personal')
-        setNotice(fill(text(COPY.tonesExtracted), { title: name }))
-      }
-
       /**
-       * 链接：优先让宿主的模型直接读完给 7 个字段（不用复制粘贴）；
-       * 宿主没有 llm / web / 默认模型时，退回「把链接交给 Agent 会话」那条老路。
+       * 链接：宿主的模型 + 抓取都在时才由模型读（不用复制粘贴）；
+       * 缺一个就退回「把链接交给 Agent 会话」。
        */
-      const extractLink = (prefix = '') => {
-        if (extractBusy) return
+      const extractLink = () => {
         const value = sample.trim()
         if (!looksLikeUrl(value)) {
           setSampleNote(text(COPY.tonesComposerNeedText))
           return
         }
-        if (!canExtract || typeof onExtractTone !== 'function') {
-          askAgent(prefix)
+        if (!canExtract || !canFetch) {
+          askAgent()
           return
         }
-        setExtractBusy(true)
-        setSampleNote(text(COPY.tonesExtracting))
-        Promise.resolve()
-          .then(() => onExtractTone({ url: value }))
-          .then((result) => {
-            setExtractBusy(false)
-            if (result?.ok === true) {
-              generateFromExtraction(result)
-              return
-            }
-            const code = String(result?.error ?? '')
-            if (code === 'llm-unavailable' || code === 'model-unavailable' || code === 'fetch-unavailable') {
-              // 宿主侧缺能力：不假装成功，直接退回 Agent 会话，并把原因带在提示前面。
-              askAgent(fill(text(COPY.tonesExtractFallback), { reason: toneProblem(code, text) }))
-              return
-            }
-            setSampleNote(toneProblem(code, text))
-          }, (error) => {
-            setExtractBusy(false)
-            setSampleNote(toneProblem(String(error?.code ?? error?.message ?? 'failed'), text))
-          })
+        extractTone({ url: value })
       }
 
-      /** 一键生成：按当前来源分派。 */
+      /** 一键生成：按当前来源分派。忙碌时忽略连点。 */
       const compose = () => {
+        if (sampleBusy || extractBusy || agentBusy) return
+        if (composerSource === 'work' && reviewedWork === undefined) return
         if (composerSource === 'work') {
           generateFromWork()
           return
@@ -6563,7 +6654,7 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
           extractLink()
           return
         }
-        generateFromText(sample, '')
+        generateFromText(sample)
       }
 
       /** 选文件：浏览器本地读文本，再当粘贴处理（不上传）。 */
@@ -6649,7 +6740,7 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
 
         // ---- 一键生成：新建语气的唯一主入口 ----
         // 设计前提：用户很懒。默认不该出现一张要手写 5 节的空表，
-        // 而是「选/贴一段样本 → 生成 → 看一眼 → 保存」，名称与说明也由统计填好。
+        // 而是「选/贴一段样本 → 生成 → 看一眼 → 保存」：名称、说明与 5 节一起写好。
         editing === null && canWrite
           ? h('section', {
             className: 'mcs-tone-composer',
@@ -6667,6 +6758,7 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
               onChange: (next) => {
                 setComposerChoice(next)
                 setSampleNote('')
+                setAgentOffer(false)
               },
               label: text(COPY.tonesComposerSourceLabel),
               className: 'mcs-styles',
@@ -6676,7 +6768,7 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
             }),
             composerSource === 'work'
               ? (workSamples.length === 0
-                ? h('p', { className: 'mcs-note' }, text(COPY.tonesComposerWorkEmpty))
+                ? h('p', { className: 'mcs-note', id: `${baseId}-tone-work-empty` }, text(COPY.tonesComposerWorkEmpty))
                 : h('div', { className: 'mcs-tone-form-grid' },
                   h('label', { className: 'mcs-field-label', htmlFor: `${baseId}-tone-work` }, text(COPY.tonesComposerWorkLabel)),
                   h('select', {
@@ -6701,7 +6793,10 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
                   value: sample,
                   'aria-describedby': `${baseId}-tone-sample-note`,
                   placeholder: 'https://…',
-                  onChange: (event) => setSample(event.target.value),
+                  onChange: (event) => {
+                    setSample(event.target.value)
+                    setAgentOffer(false)
+                  },
                 }))
               : null,
             composerSource === 'text'
@@ -6734,13 +6829,32 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
                 ref: composerRef,
                 className: 'mcs-cta mcs-cta-inline',
                 onClick: compose,
-                'aria-disabled': sampleBusy || agentBusy || extractBusy ? 'true' : undefined,
+                // 当前来源这一刻产不出东西（「我的作品」但一篇都没有）时也标成不可用：
+                // 上面的说明已经写了原因，不留一颗按下去只会再提醒一遍的按钮。
+                'aria-disabled': sampleBusy || agentBusy || extractBusy || (composerSource === 'work' && reviewedWork === undefined)
+                  ? 'true'
+                  : undefined,
+                // 不可用的原因就在上面那行说明里：挂上去，读屏在按钮上也能听到为什么。
+                'aria-describedby': composerSource === 'work' && reviewedWork === undefined
+                  ? `${baseId}-tone-work-empty`
+                  : undefined,
                 'aria-busy': sampleBusy || agentBusy || extractBusy ? 'true' : undefined,
               }, composerSource === 'link'
-                ? (canExtract
+                ? (canExtract && canFetch
                   ? (extractBusy ? text(COPY.tonesExtracting) : text(COPY.tonesAiRead))
                   : (agentBusy ? text(COPY.tonesSampleAgentOpening) : text(COPY.tonesSampleAgent)))
-                : (sampleBusy ? text(COPY.tonesComposerWorking) : text(COPY.tonesComposerGenerate))),
+                : (sampleBusy || extractBusy ? text(COPY.tonesComposerWorking) : text(COPY.tonesComposerGenerate))),
+              // 模型这条路失败但不是「没能力」：给一颗显式出口，点了才开新会话。
+              composerSource === 'link' && agentOffer
+                ? h('button', {
+                  type: 'button',
+                  className: 'mcs-ghost',
+                  onClick: () => {
+                    setAgentOffer(false)
+                    askAgent()
+                  },
+                }, text(COPY.tonesAgentFallback))
+                : null,
               // 不想用样本、就想自己写的人：留一条「从零写」，但不占主位。
               h('button', {
                 type: 'button',
@@ -6748,9 +6862,16 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
                 className: 'mcs-ghost',
                 onClick: startNew,
               }, text(COPY.tonesComposerFromZero))),
-            // 常驻 live region：生成结果与原因都是异步来的，读屏要能听到。
-            h('p', { className: 'mcs-note', id: `${baseId}-tone-sample-note`, role: 'status' }, sampleNote))
+            null)
           : null,
+
+        // 生成结果与失败原因都是异步来的：这块 live region 常驻（生成卡收起时也在），
+        // 读屏才听得到；空的时候由 :empty 去掉外边距，不占一行空白。
+        h('p', {
+          className: 'mcs-note mcs-tone-status',
+          id: `${baseId}-tone-sample-note`,
+          role: 'status',
+        }, sampleNote),
 
         h('div', { className: 'mcs-tones-top' },
           h(ChipGroup, {
@@ -6798,112 +6919,129 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
           : h('section', { className: 'mcs-tone-form', 'aria-labelledby': `${baseId}-tone-form-title` },
             h('h2', { className: 'mcs-section-title', id: `${baseId}-tone-form-title` },
               editing.id === '' ? text(COPY.tonesNewTitle) : text(COPY.tonesEditTitle)),
-            h('div', { className: 'mcs-tone-form-grid' },
-              h('label', { className: 'mcs-field-label', htmlFor: `${baseId}-tone-name` }, text(COPY.tonesNameLabel)),
-              h('input', {
-                id: `${baseId}-tone-name`,
-                ref: nameRef,
-                className: 'mcs-input mcs-tone-input',
-                value: editing.name,
-                maxLength: TONE_NAME_MAX,
-                placeholder: text(COPY.tonesNamePlaceholder),
-                onChange: (event) => setEditing({ ...editing, name: event.target.value }),
-              })),
-            editing.generated === true
-              ? h('p', { className: 'mcs-note' }, editing.generatedNote ?? text(COPY.tonesGeneratedNote))
+            // ---- 生成结果：默认只看不改 ----
+            // 一键生成之后要的是「确认一下」，不是七个输入框。预览里名称、说明与 5 节正文
+            // 都按原文显示（pre-wrap），想动再点「微调」展开输入框。
+            editing.compact === true
+              ? [editing.generatedNote === undefined
+                ? null
+                : h('p', { className: 'mcs-note', key: 'note' }, editing.generatedNote),
+                h('div', { className: 'mcs-tone-preview', key: 'preview' },
+                  h('p', { className: 'mcs-tone-preview-name' }, editing.name),
+                  editing.hint === '' ? null : h('p', { className: 'mcs-tone-hint' }, editing.hint),
+                  h('pre', { className: 'mcs-tone-body mcs-tone-preview-body' }, editingBody(editing))),
+                h('p', {
+                  className: `mcs-tone-count${counterOut ? ' mcs-tone-count-bad' : ''}`,
+                  key: 'count',
+                  id: `${baseId}-tone-body-count`,
+                }, sectionTotal)]
+              : [h('div', { className: 'mcs-tone-form-grid', key: 'name' },
+                h('label', { className: 'mcs-field-label', htmlFor: `${baseId}-tone-name` }, text(COPY.tonesNameLabel)),
+                h('input', {
+                  id: `${baseId}-tone-name`,
+                  ref: nameRef,
+                  className: 'mcs-input mcs-tone-input',
+                  value: editing.name,
+                  maxLength: TONE_NAME_MAX,
+                  placeholder: text(COPY.tonesNamePlaceholder),
+                  onChange: (event) => setEditing({ ...editing, name: event.target.value }),
+                })),
+                editing.generated === true
+                  ? h('p', { className: 'mcs-note', key: 'note' }, editing.generatedNote ?? text(COPY.tonesGeneratedNote))
+                  : null,
+                h('div', { className: 'mcs-tone-form-grid', key: 'hint' },
+                  h('label', { className: 'mcs-field-label', htmlFor: `${baseId}-tone-hint` }, text(COPY.tonesHintLabel)),
+                  h('input', {
+                    id: `${baseId}-tone-hint`,
+                    className: 'mcs-input mcs-tone-input',
+                    value: editing.hint,
+                    maxLength: TONE_HINT_MAX,
+                    placeholder: text(COPY.tonesHintPlaceholder),
+                    onChange: (event) => setEditing({ ...editing, hint: event.target.value }),
+                  })),
+                // ---- 正文：分节模式 5 个小框，纯文本模式一个大框 ----
+                editing.mode === 'sections'
+                  ? h('div', { className: 'mcs-tone-sections', key: 'sections' },
+                    editing.extra === ''
+                      ? null
+                      : [h('p', { className: 'mcs-note', key: 'extra-note' }, text(COPY.tonesExtraNote)),
+                        h('pre', { className: 'mcs-tone-body mcs-tone-extra', key: 'extra' }, editing.extra)],
+                    TONE_SECTIONS.map(([key]) => h('div', { className: 'mcs-tone-form-grid', key },
+                      h('label', { className: 'mcs-field-label', htmlFor: `${baseId}-tone-${key}` }, text(TONE_SECTION_COPY[key].label)),
+                      h('textarea', {
+                        id: `${baseId}-tone-${key}`,
+                        className: 'mcs-tone-textarea mcs-tone-section',
+                        value: editing.sections[key],
+                        // 单节不单独卡上限（合计才受约束）：卡单节会让用户以为每节都能写 2000 字。
+                        // 合计计数器挂在下面：长度不合格时它是唯一的提示来源，读屏也得听得到。
+                        'aria-describedby': `${baseId}-tone-${key}-hint ${baseId}-tone-body-count`,
+                        onChange: (event) => setSection(key, event.target.value),
+                      }),
+                      // 提示是整句人话，用 note 样式；`mcs-tone-count` 是给数字用的（右对齐 + 等宽）。
+                      h('p', { className: 'mcs-note', id: `${baseId}-tone-${key}-hint` },
+                        text(TONE_SECTION_COPY[key].hint)))),
+                    h('p', {
+                      className: `mcs-tone-count${counterOut ? ' mcs-tone-count-bad' : ''}`,
+                      id: `${baseId}-tone-body-count`,
+                    }, sectionTotal),
+                    h('div', { className: 'mcs-tone-form-acts' },
+                      h('button', {
+                        type: 'button',
+                        className: 'mcs-ghost',
+                        title: text(COPY.tonesModePlainTip),
+                        onClick: toPlain,
+                      }, text(COPY.tonesModePlain))))
+                  : h('div', { className: 'mcs-tone-form-grid', key: 'plain' },
+                    h('label', { className: 'mcs-field-label', htmlFor: `${baseId}-tone-body` }, text(COPY.tonesBodyLabel)),
+                    h('textarea', {
+                      id: `${baseId}-tone-body`,
+                      className: 'mcs-tone-textarea',
+                      value: editing.plain,
+                      // 两头上限都在这里挡住：超了也存不进去，不如让输入框先拦住。
+                      maxLength: TONE_BODY_MAX,
+                      placeholder: text(COPY.tonesBodyPlaceholder),
+                      'aria-describedby': `${baseId}-tone-body-help ${baseId}-tone-body-count`,
+                      onChange: (event) => setEditing((prev) => (prev === null ? prev : ({ ...prev, plain: event.target.value }))),
+                    }),
+                    h('p', { className: 'mcs-note', id: `${baseId}-tone-body-help` }, text(COPY.tonesBodyHelp)),
+                    h('p', {
+                      className: `mcs-tone-count${counterOut ? ' mcs-tone-count-bad' : ''}`,
+                      id: `${baseId}-tone-body-count`,
+                    }, `${fill(text(COPY.tonesChars), { n: counter })} / ${bodyRange}`),
+                    h('div', { className: 'mcs-tone-form-acts' },
+                      h('button', {
+                        type: 'button',
+                        className: 'mcs-ghost',
+                        title: text(COPY.tonesModeSplitTip),
+                        onClick: toSections,
+                      }, text(COPY.tonesModeSplit))))],
+            // 播报交给一句**文字不变**的隐藏 live region：计数器每次按键都在变，
+            // 直接给它 role="status" 会让读屏跟着每个字播报一遍。
+            counterOut
+              ? h('p', { className: 'mcs-sr-only', role: 'status' },
+                fill(text(COPY.tonesCountBad), { min: TONE_BODY_MIN, max: TONE_BODY_MAX }))
               : null,
-            h('div', { className: 'mcs-tone-form-grid' },
-              h('label', { className: 'mcs-field-label', htmlFor: `${baseId}-tone-hint` }, text(COPY.tonesHintLabel)),
-              h('input', {
-                id: `${baseId}-tone-hint`,
-                className: 'mcs-input mcs-tone-input',
-                value: editing.hint,
-                maxLength: TONE_HINT_MAX,
-                placeholder: text(COPY.tonesHintPlaceholder),
-                onChange: (event) => setEditing({ ...editing, hint: event.target.value }),
-              })),
-            // ---- 正文：分节模式 5 个小框，纯文本模式一个大框 ----
-            editing.mode === 'sections'
-              ? h('div', { className: 'mcs-tone-sections' },
-                editing.extra === ''
-                  ? null
-                  : [h('p', { className: 'mcs-note', key: 'extra-note' }, text(COPY.tonesExtraNote)),
-                    h('pre', { className: 'mcs-tone-body mcs-tone-extra', key: 'extra' }, editing.extra)],
-                TONE_SECTIONS.map(([key]) => h('div', { className: 'mcs-tone-form-grid', key },
-                  h('label', { className: 'mcs-field-label', htmlFor: `${baseId}-tone-${key}` }, text(TONE_SECTION_COPY[key].label)),
-                  h('textarea', {
-                    id: `${baseId}-tone-${key}`,
-                    className: 'mcs-tone-textarea mcs-tone-section',
-                    value: editing.sections[key],
-                    // 单节不单独卡上限（合计才受约束）：卡单节会让用户以为每节都能写 2000 字。
-                    // 合计计数器挂在这里：长度不合格时它是唯一的提示来源，读屏也得听得到。
-                    'aria-describedby': `${baseId}-tone-${key}-hint ${baseId}-tone-body-count`,
-                    onChange: (event) => setSection(key, event.target.value),
-                  }),
-                  // 提示是整句人话，用 note 样式；`mcs-tone-count` 是给数字用的（右对齐 + 等宽）。
-                  h('p', { className: 'mcs-note', id: `${baseId}-tone-${key}-hint` },
-                    text(TONE_SECTION_COPY[key].hint)))),
-                h('p', {
-                  className: `mcs-tone-count${counterOut ? ' mcs-tone-count-bad' : ''}`,
-                  id: `${baseId}-tone-body-count`,
-                }, sectionTotal),
-                // 播报交给一句**文字不变**的隐藏 live region：计数器每次按键都在变，
-                // 直接给它 role="status" 会让读屏跟着每个字播报一遍。
-                counterOut
-                  ? h('p', {
-                    className: 'mcs-sr-only',
-                    role: 'status',
-                  }, fill(text(COPY.tonesCountBad), { min: TONE_BODY_MIN, max: TONE_BODY_MAX }))
-                  : null,
-                h('div', { className: 'mcs-tone-form-acts' },
-                  h('button', {
-                    type: 'button',
-                    className: 'mcs-ghost',
-                    title: text(COPY.tonesModePlainTip),
-                    onClick: toPlain,
-                  }, text(COPY.tonesModePlain))))
-              : h('div', { className: 'mcs-tone-form-grid' },
-                h('label', { className: 'mcs-field-label', htmlFor: `${baseId}-tone-body` }, text(COPY.tonesBodyLabel)),
-                h('textarea', {
-                  id: `${baseId}-tone-body`,
-                  className: 'mcs-tone-textarea',
-                  value: editing.plain,
-                  // 两头上限都在这里挡住：超了也存不进去，不如让输入框先拦住。
-                  maxLength: TONE_BODY_MAX,
-                  placeholder: text(COPY.tonesBodyPlaceholder),
-                  'aria-describedby': `${baseId}-tone-body-help ${baseId}-tone-body-count`,
-                  onChange: (event) => setEditing((prev) => (prev === null ? prev : ({ ...prev, plain: event.target.value }))),
-                }),
-                h('p', { className: 'mcs-note', id: `${baseId}-tone-body-help` }, text(COPY.tonesBodyHelp)),
-                h('p', {
-                  className: `mcs-tone-count${counterOut ? ' mcs-tone-count-bad' : ''}`,
-                  id: `${baseId}-tone-body-count`,
-                }, `${fill(text(COPY.tonesChars), { n: counter })} / ${bodyRange}`),
-                counterOut
-                  ? h('p', {
-                    className: 'mcs-sr-only',
-                    role: 'status',
-                  }, fill(text(COPY.tonesCountBad), { min: TONE_BODY_MIN, max: TONE_BODY_MAX }))
-                  : null,
-                h('div', { className: 'mcs-tone-form-acts' },
-                  h('button', {
-                    type: 'button',
-                    className: 'mcs-ghost',
-                    title: text(COPY.tonesModeSplitTip),
-                    onClick: toSections,
-                  }, text(COPY.tonesModeSplit)))),
             // 保存类失败就画在按钮上方：表单一千多像素高，把错误放到页面顶部等于没提示。
             // 用 alert：它在键盘焦点就在附近的情况下也能被读屏读到。
             formProblem === '' ? null : h('p', { className: 'mcs-error', role: 'alert' }, formProblem),
             h('div', { className: 'mcs-tone-form-acts' },
               h('button', {
                 type: 'button',
+                ref: saveRef,
                 className: 'mcs-cta',
                 onClick: submit,
                 // 与主按钮同一条理由：disabled 会让 Chromium 把焦点摘掉，读屏用户丢位置。
                 'aria-disabled': saving ? 'true' : undefined,
                 'aria-busy': saving ? 'true' : undefined,
               }, saving ? text(COPY.tonesSaving) : text(COPY.tonesSave)),
+              // 预览态才有「微调」：点开就是原来那张分节表单，内容原样带过去。
+              editing.compact === true
+                ? h('button', {
+                  type: 'button',
+                  className: 'mcs-ghost',
+                  onClick: () => setEditing({ ...editing, compact: false }),
+                }, text(COPY.tonesPreviewEdit))
+                : null,
               h('button', {
                 type: 'button',
                 className: 'mcs-ghost',
@@ -6935,9 +7073,6 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
                 : null]
             : null)
           : h('div', { className: 'mcs-tones' }, list.map(card)),
-        // 内置栏补一句为什么这里没有「编辑」：用户第一反应会是「为什么不让我改」。
-        tab !== 'system' || list.length === 0 ? null : h('p', { className: 'mcs-note' }, text(COPY.tonesCopyHint)),
-
         // 「新建」入口在页头常驻（见上面 .mcs-tones-top）：这里不再画第二个按钮，
         // 否则同一动作在空态/非空态有两种形态，空态反而更难找。
         null)
@@ -7363,10 +7498,14 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
             // 不能让用户以为库是空的、点「新建」再被拒绝。
             error: typeof data.error === 'string' ? data.error : '',
             dropped: Number.isInteger(data.dropped) && data.dropped > 0 ? data.dropped : 0,
-            // 宿主能不能用模型抽取链接：能力是现问的，每次读清单都跟着回来。
-            extract: data.extract !== null && typeof data.extract === 'object' && data.extract.available === true
-              ? { available: true, provider: data.extract.provider, model: data.extract.model }
-              : { available: false },
+            // 宿主能不能用模型提炼：能力是现问的，每次读清单都跟着回来。
+            // `canFetch` 与 `available` 分开记：贴来的文字不需要抓取能力，只有链接需要。
+            extract: {
+              available: data.extract !== null && typeof data.extract === 'object' && data.extract.available === true,
+              canFetch: data.extract !== null && typeof data.extract === 'object' && data.extract.canFetch === true,
+              provider: data.extract?.provider,
+              model: data.extract?.model,
+            },
           })
         }
         const loadTones = () => {
@@ -7404,6 +7543,15 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
             if (alive.current) {
               tonesSeq.current += 1
               applyTones(data)
+              // 新建的那条直接设为当前语气：刚写的规范就是接下来要用的。
+              // 改既有条目不动选择——正在用 A 的时候去改 B，不该把 B 悄悄顶上去。
+              const id = data?.tone?.id
+              const creating = payload === null || typeof payload !== 'object'
+                || payload.id === undefined || payload.id === ''
+              if (creating && typeof id === 'string' && id !== '') {
+                setTone(id)
+                writeTone(id)
+              }
             }
             return { ok: true, tone: data?.tone }
           })
@@ -8497,6 +8645,7 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
         workMarkdownPath,
         TONE_SECTIONS,
         TONE_SAMPLE_MAX_CHARS,
+        TONE_EXTRACT_MAX_CHARS,
         emptyToneSections,
         parseToneSections,
         serializeToneSections,

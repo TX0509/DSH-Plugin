@@ -10,6 +10,7 @@ import test from 'node:test'
 import {
   EXTRACT_MAX_SOURCE_CHARS,
   createToneExtractor,
+  fitSections,
   htmlToText,
   parseExtraction,
 } from '../tone-llm.js'
@@ -100,11 +101,59 @@ test('parseExtraction：不是 JSON / 缺名称 / 正文太短都算 bad-output'
   }
 })
 
-test('capability：llm / web / 默认模型缺一个就说不具备，且说明原因', () => {
-  assert.deepEqual(extractor().capability(), { available: true, provider: 'deepseek-official', model: 'deepseek-v4-flash' })
+test('parseExtraction：模型写超了就按行裁到 2000 以内，不再整条丢弃', () => {
+  // 回归：早先是 `body.length > 2000 → bad-output`，模型只要多写一点，整条结果就被丢掉，
+  // 用户白等一次请求；现在裁尾部、保留结构，并在预览里让用户自己看裁到哪儿。
+  const longVoice = Array.from({ length: 80 }, (_, index) => `- 声音第 ${index} 条：这里是一句足够长的描述，用来把正文撑过上限。`).join('\n')
+  const raw = JSON.stringify({
+    name: '啰嗦的语气',
+    hint: '写得很长的模型输出',
+    voice: longVoice,
+    sentence: '- 平均句长 14 字，多数落在 11–18 字。',
+    words: '- 多用具体名词，少用形容词。',
+    structure: '- 段落 2–4 句。',
+    never: '- 不用感叹号收句。',
+  })
+  const parsed = parseExtraction(raw)
+  // 短节原样保留，长节被裁：整条规范仍然可存（80–2000 字）。
+  assert.equal(parsed.sections.sentence, '- 平均句长 14 字，多数落在 11–18 字。')
+  assert.equal(parsed.sections.never, '- 不用感叹号收句。')
+  assert.ok(parsed.sections.voice.startsWith('- 声音第 0 条'), '从头保留，裁的是尾部')
+  assert.ok(parsed.sections.voice.length < longVoice.length, '长节要被裁短')
+  const fitted = fitSections(parsed.sections)
+  assert.ok(fitted.body.length <= 2000, `正文 ${fitted.body.length} 字，必须能存进语气库`)
+  assert.ok(fitted.body.length >= 80)
+  assert.ok(fitted.body.indexOf('## 声音') < fitted.body.indexOf('## 不许'), '节的顺序不变')
+})
+
+test('fitSections：没有换行的超长整段按字数裁，不会为了删一行丢掉整节', () => {
+  const fitted = fitSections({
+    voice: '一'.repeat(2600),
+    sentence: '- 平均句长 14 字。',
+    words: '',
+    structure: '',
+    never: '',
+  })
+  assert.ok(fitted.sections.voice.length > 0, '整段也要留内容，不是清空')
+  assert.ok(fitted.body.length <= 2000)
+  assert.ok(fitted.body.startsWith('## 声音'))
+  // 空节不写标题。
+  assert.ok(!fitted.body.includes('## 用词'))
+})
+
+test('capability：模型与默认模型都要在；抓取能力单独报 canFetch', () => {
+  assert.deepEqual(extractor().capability(), {
+    available: true,
+    provider: 'deepseek-official',
+    model: 'deepseek-v4-flash',
+    canFetch: true,
+  })
   assert.equal(createToneExtractor({ getLlm: () => undefined }).capability().reason, 'no-llm')
   assert.equal(createToneExtractor({ getLlm: () => fakeLlm(), getModel: () => undefined, getWeb: () => fakeWeb() }).capability().reason, 'no-model')
-  assert.equal(createToneExtractor({ getLlm: () => fakeLlm(), getModel: () => ({ provider: 'p', model: 'm' }) }).capability().reason, 'no-web')
+  // 没有 web 不等于「用不了模型」：贴来的文字照样能提炼，只是链接抓不了。
+  // 早先这里整体判成不具备，结果宿主缺抓取能力时自己的稿子也只能走本地统计。
+  const noWeb = createToneExtractor({ getLlm: () => fakeLlm(), getModel: () => ({ provider: 'p', model: 'm' }) }).capability()
+  assert.deepEqual(noWeb, { available: true, provider: 'p', model: 'm', canFetch: false })
   // getter 自己抛错也不能让调用方炸：当成不具备。
   assert.equal(createToneExtractor({ getLlm: () => { throw new Error('boom') } }).capability().available, false)
 })
@@ -161,10 +210,11 @@ test('run：直接给文字时不需要 web 也能用', async () => {
     getModel: () => ({ provider: 'p', model: 'm' }),
     // 注意：没有 getWeb
   })
-  // capability 仍要求 web（链接要用），但文字路径不该被它挡住。
+  // 只有链接才需要抓取；文字路径不该被 web 缺失挡住。
   await assert.rejects(tone.run({ url: 'https://example.com/a' }), (error) => error.code === 'fetch-unavailable')
   const result = await tone.run({ text: '一段写过的文字。' })
   assert.equal(result.name, '克制陈述')
+  assert.equal(result.model, 'p/m')
 })
 
 test('run：超长素材截到上限，不会把整篇塞给模型', async () => {

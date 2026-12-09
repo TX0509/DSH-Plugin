@@ -622,9 +622,9 @@ export function createWorksRouter({ store, requestRejection, hot = createHotServ
     // 界面不会出现「存了但还显示旧的」。语气库是增强项：内置文件坏了只少一组选项，不回 500。
     if (rest === '/api/tones') {
       if (req.method === 'GET') {
-        // 顺带回一句「能不能用模型抽取」：界面据此决定链接来源是「让 AI 读」还是退回 Agent。
-        // 能力是现问的（宿主可能后配模型），不缓存。
-        const extract = toneExtractor === null ? { available: false } : toneExtractor.capability()
+        // 顺带回一句「能不能用模型抽取」：界面据此决定文字 / 作品 / 链接三条来源各走哪条路
+        // （模型 / 本地统计 / Agent）。能力是现问的（宿主可能后配模型），不缓存。
+        const extract = toneExtractor === null ? { available: false, canFetch: false } : toneExtractor.capability()
         try {
           return sendJson(res, 200, { ...tones.list(), extract })
         } catch {

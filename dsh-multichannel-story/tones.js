@@ -15,6 +15,7 @@
  * 内置文件只读——它是包里的文件，运行时改它会在升级重装时丢掉，也会让 MANIFEST 失配。
  */
 
+import { randomUUID } from 'node:crypto'
 import { closeSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -193,11 +194,15 @@ export function validateToneInput(raw) {
   return { tone: { name, hint, body } }
 }
 
-/** 个人条目的 id 生成：`p-` + 8 位小写十六进制。用 randomUUID 的一段，不引依赖。 */
+/**
+ * 个人条目的 id 生成：`p-` + 8 位小写十六进制。
+ *
+ * 用 `randomUUID` 的前 8 位（Node 内置，零依赖）：`Math.random` 在极端情况下会撞，
+ * 而 id 撞了就意味着「选中一条、保存到另一条」，不值得省这一行。
+ */
 function newId(existing) {
   for (let attempt = 0; attempt < 32; attempt += 1) {
-    const seed = Math.random().toString(16).slice(2, 10).padEnd(8, '0')
-    const id = `p-${seed}`
+    const id = `p-${randomUUID().replace(/-/gu, '').slice(0, 8)}`
     if (!existing.has(id)) return id
   }
   // 32 次都撞上（实际上不可能）：退回时间戳，仍然保持 `p-` 前缀的合法形状。

@@ -1228,7 +1228,8 @@ function toneRouterFixture(t, options = {}) {
 
 /** 假的模型抽取器：不联网、不调模型，只验证路由那一层的契约。 */
 const fakeExtractor = (run) => ({
-  capability: () => ({ available: true, provider: 'deepseek-official', model: 'deepseek-v4-flash' }),
+  // canFetch 与 available 分开报：文字路径不需要抓取能力（见 tone-llm.js 的 capability）。
+  capability: () => ({ available: true, provider: 'deepseek-official', model: 'deepseek-v4-flash', canFetch: true }),
   run,
 })
 
@@ -1329,12 +1330,12 @@ test('语气路由：GET 带上「能不能用模型抽取」，没有抽取器�
   const listed = fakeRes()
   await router(fakeReq({ url: `${WORKS_BASE}/api/tones`, headers: { host: '127.0.0.1:1' } }), listed)
   assert.equal(listed.status, 200)
-  assert.deepEqual(listed.json().extract, { available: true, provider: 'deepseek-official', model: 'deepseek-v4-flash' })
+  assert.deepEqual(listed.json().extract, { available: true, provider: 'deepseek-official', model: 'deepseek-v4-flash', canFetch: true })
 
   const plain = toneRouterFixture(t)
   const listed2 = fakeRes()
   await plain.router(fakeReq({ url: `${WORKS_BASE}/api/tones`, headers: { host: '127.0.0.1:1' } }), listed2)
-  assert.deepEqual(listed2.json().extract, { available: false })
+  assert.deepEqual(listed2.json().extract, { available: false, canFetch: false })
 })
 
 test('语气路由：链接抽取成功回 7 个字段；参数不合法回 400', async (t) => {
@@ -1460,7 +1461,7 @@ test('语气路由：坏 JSON 回 400，内置文件读不到时 GET 仍回 200 
   await router(fakeReq({ url: `${WORKS_BASE}/api/tones`, headers: { host: '127.0.0.1:1' } }), listed)
   assert.equal(listed.status, 200, '内置读不到是「少一组选项」，不是 500')
   // 清单为空，但「能不能用模型抽取」照样回答（没有抽取器就是不具备）。
-  assert.deepEqual(listed.json(), { builtin: [], personal: [], extract: { available: false } })
+  assert.deepEqual(listed.json(), { builtin: [], personal: [], extract: { available: false, canFetch: false } })
 })
 
 test('语气路由：文件读不出来时拒绝写入（400 + 错误码），绝不覆盖', async (t) => {

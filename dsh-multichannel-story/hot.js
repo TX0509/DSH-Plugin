@@ -111,7 +111,7 @@ const HOT_USER_AGENT = 'aihot-skill/2.0.0 (+https://aihot.news/aihot-skill/) dsh
  * 版本号要跟 `package.json` 的 `version` 同步：改版本时一起改，`test/hot.test.mjs` 有一条
  * 防漂移断言盯着这件事（拿假上游截请求头，比对 package.json 的版本）。
  */
-const GENERIC_HOT_USER_AGENT = 'dsh-multichannel-story/1.22.0 (+https://github.com/TX0509/DSH-Plugin)'
+const GENERIC_HOT_USER_AGENT = 'dsh-multichannel-story/1.22.1 (+https://github.com/TX0509/DSH-Plugin)'
 
 /** RSS / Atom 源的 Accept：按常见类型排优先级，最后兜底 `*` / `*`。 */
 const RSS_ACCEPT = 'application/rss+xml, application/xml;q=0.9, text/xml;q=0.8, */*;q=0.5'

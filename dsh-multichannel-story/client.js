@@ -88,7 +88,7 @@ window.__ModuleLoader__.load({
       // 装了的才出现；一个都没装就整组不渲染（不画死按钮）。
       writerTitle: { zh: '写作方式', en: 'Writing' },
       writerLabel: { zh: '正文怎么写', en: 'Draft voice' },
-      writerAuto: { zh: '按内容自动', en: 'Automatic' },
+      // 「按内容自动」这一项的名字在 WRITERS[0].title 里，这里不再复制一份。
       writerClause: {
         zh: '写作已定：正文按「{title}」技能（{name}）写，写完再进多平台成品环节。',
         en: 'Writing is set: draft the body with the {name} skill, then continue to the multi-platform deliverables.',

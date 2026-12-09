@@ -83,30 +83,12 @@ window.__ModuleLoader__.load({
       styleLabel: { zh: '页面风格', en: 'Page style' },
       themeLabel: { zh: '配色主题', en: 'Palette' },
       styleAuto: { zh: '自动', en: 'Auto' },
-      // 自动档不能只是「不说话」：要说清技能会先给建议，否则用户以为选了个看不见的风格。
-      styleAutoNote: {
-        zh: '不预设风格：技能会先按内容给 2–3 组「风格 + 配色」建议，你挑完再动手。',
-        en: 'No preset: the skill first suggests two or three style + palette pairs for your content, then starts once you pick.',
-      },
-      stylePinnedNote: {
-        zh: '网页、卡片、封面与视频共用这一套；选完会写进指令，技能不再另外问你。',
-        en: 'The page, cards, covers and video all share it; the choice is written into the prompt, so the skill will not ask again.',
-      },
-
       // ---- 写作方式（只列本机真的装了的写作技能）----
       // 技能目录可能有几十条，这里只给链路里真正会分叉的那一处：正文用哪种口吻写。
       // 装了的才出现；一个都没装就整组不渲染（不画死按钮）。
       writerTitle: { zh: '写作方式', en: 'Writing' },
       writerLabel: { zh: '正文怎么写', en: 'Draft voice' },
       writerAuto: { zh: '按内容自动', en: 'Automatic' },
-      writerAutoNote: {
-        zh: '不指定写作技能：由 multichannel-story 按素材自己定口吻，再进多平台成品环节。',
-        en: 'No writing skill pinned: multichannel-story picks the voice from the material, then continues to the multi-platform deliverables.',
-      },
-      writerPinnedNote: {
-        zh: '只列这台机器已经装好的写作技能（或已拷进自持技能池的那份）；选完写进指令，正文按它写，技能不再另外问你。',
-        en: 'Only writing skills installed on this machine — or copied into the local pool — are listed; the choice goes into the prompt so the body follows it without asking again.',
-      },
       writerClause: {
         zh: '写作已定：正文按「{title}」技能（{name}）写，写完再进多平台成品环节。',
         en: 'Writing is set: draft the body with the {name} skill, then continue to the multi-platform deliverables.',
@@ -144,10 +126,6 @@ window.__ModuleLoader__.load({
       tonesTitle: { zh: '文字语气', en: 'Draft voice' },
       tonesLabel: { zh: '正文用什么语气', en: 'Voice for the body' },
       tonesAuto: { zh: '自动', en: 'Auto' },
-      tonesAutoNote: {
-        zh: '不指定语气：由写作方式和技能自己定，指令里不加语气规范。',
-        en: 'No tone pinned: the writing skill decides, and no voice spec is added to the prompt.',
-      },
       // 选中一条之后只用**一行**说完：适用场景 · 字数 · 会发生什么。
       // 早先这里是两段说明（一行详情 + 一段「会写进指令、排版在下面选」），
       // 同一件事说两遍，开始页反而更难扫读。
@@ -158,10 +136,6 @@ window.__ModuleLoader__.load({
       // ---- 语气库页 ----
       navTones: { zh: '语气', en: 'Voice' },
       tonesPageTitle: { zh: '文字语气库', en: 'Draft voice library' },
-      tonesPageIntro: {
-        zh: '这里管正文怎么说。页面骨架与配色在开始页的「风格与配色」里选。',
-        en: 'This page manages how the body text is written. Page skeleton and palette live on the start page under Style and palette.',
-      },
       tonesTabsLabel: { zh: '语气来源', en: 'Voice source' },
       tonesSearchLabel: { zh: '搜索语气', en: 'Search voices' },
       tonesSearchPlaceholder: { zh: '搜名称、说明或正文', en: 'Name, description or body' },
@@ -286,9 +260,11 @@ window.__ModuleLoader__.load({
       tonesSampleReadFailed: { zh: '读不了这个文件。', en: 'That file could not be read.' },
       // ---- 一键生成（懒人主路径）----
       tonesComposerTitle: { zh: '一键生成一条语气', en: 'Generate a voice' },
+      // 只留数据去向这一句：样本会发给宿主模型（没配模型才在本地统计），
+      // 原先后面还跟着一整段「名称与 5 节会一起写好」，那部分看结果就明白了。
       tonesComposerHint: {
-        zh: '选一篇作品、贴一段文字或给个链接，名称和 5 节规范会一起写好。宿主配了模型就发给它提炼，没有就用本地统计。',
-        en: 'Pick a piece, paste some text or give a link and the name plus all five sections are drafted for you — by the host model when one is configured (the sample is sent to it), by local measurement otherwise.',
+        zh: '配了宿主模型时，样本会发给它提炼；没配就在本地统计。',
+        en: 'With a host model configured, the sample is sent to it; otherwise it is measured locally.',
       },
       tonesComposerSourceLabel: { zh: '从哪学', en: 'Learn from' },
       tonesSourceWork: { zh: '我的作品', en: 'My work' },
@@ -493,10 +469,6 @@ window.__ModuleLoader__.load({
         zh: '试听没生成出来（可能是网络或上游限流），再点一次试试。',
         en: 'The preview did not come through (network or upstream limit); try again.',
       },
-      videoNote: {
-        zh: '换平台改这一组就好，别处不用动；选完会写进指令，技能按它定画幅与配音，不再另外问。',
-        en: 'Pick another platform in this group instead of editing anything else; the choice goes into the prompt, so the skill sets the frame and voice without asking again.',
-      },
       videoCustomWidth: { zh: '宽', en: 'Width' },
       videoCustomHeight: { zh: '高', en: 'Height' },
       videoCustomHint: {
@@ -540,9 +512,6 @@ window.__ModuleLoader__.load({
       hotRefresh: { zh: '刷新', en: 'Refresh' },
       hotSite: { zh: '去 {label}', en: 'Open {label}' },
       hotSourceLabel: { zh: '来源', en: 'Source' },
-      // 换源时这句必须跟着变：编辑制媒体的 feed 是发布时间倒序，不能让人以为那是热度。
-      hotSourceHintRanked: { zh: '最热：上游把多个信源的讨论聚合并排序，按名次列出。', en: 'Trending: the source clusters and ranks discussion across several outlets.' },
-      hotSourceHintLatest: { zh: '最新：这个来源按发布时间倒序，不是热度榜。', en: 'Latest: this source lists posts newest first; it is not a trending rank.' },
       // 中文不空格：「刚刚更新」；英文把时间放后面。
       hotUpdated: { zh: '{time}更新', en: 'Updated {time}' },
       hotLatest: { zh: '最新进展 {time}', en: 'Latest {time}' },
@@ -559,24 +528,20 @@ window.__ModuleLoader__.load({
       hotStart: { zh: '做这条', en: 'Use this' },
       hotStartLabel: { zh: '按「{title}」做一条内容', en: 'Start a piece on “{title}”' },
       hotStartTip: { zh: '按这条热点开一条内容，选题写进草稿', en: 'Start a piece on this story with the topic written into the draft' },
-      hotStarted: { zh: '已新开对话，草稿里写好了这条热点的选题；补上角度或素材再发送。', en: 'Opened a new Session with this story as the topic; add your angle or material, then send.' },
       hotGoStart: { zh: '去开始页', en: 'Go to Start' },
+      hotStarted: { zh: '已新开对话，草稿里写好了这条热点的选题；补上角度或素材再发送。', en: 'Opened a new Session with this story as the topic; add your angle or material, then send.' },
       // ---- 热点页的产物档位与「复制」----
       // 档位用一排胶囊而不是开始页那种大卡片：热点列表才是这一页的主体，三张卡会把前十条挤下去。
       hotModeLabel: { zh: '产物档位', en: 'Deliverables' },
-      hotModeHint: {
-        zh: '「做这条」按这一档写草稿；「复制」只复制选题与写作要求，粘到外部模型就能出正文。',
-        en: '“Use this” drafts the topic for this set; “Copy” copies just the topic and writing brief for an external model.',
-      },
-      // 含视频的档位在热点页没有尺寸 / 音色选择器：沿用开始页记住的那一套，并写清实际规格。
-      hotVideoNote: {
-        zh: '含视频档沿用开始页的成片规格：{frame} · {voice}；要改尺寸或音色去开始页换。',
-        en: 'The video set reuses the frame size and voice saved on the Start page: {frame} · {voice}; change them there.',
-      },
       // 写作方式同样只在开始页选：这里写一行名字，草稿里那条「写作已定」才不是凭空出现的。
       hotWriterNote: {
-        zh: '写作方式沿用开始页：{title}；要换去开始页选。',
-        en: 'Draft voice follows the Start page: {title}; change it there.',
+        zh: '写作：{title}',
+        en: 'Writing: {title}',
+      },
+      // 语气同理：摘要行里点名，草稿里那段语气规范才不是凭空出现的。
+      hotToneNote: {
+        zh: '语气：{name}',
+        en: 'Voice: {name}',
       },
       hotCopy: { zh: '复制', en: 'Copy' },
       hotCopyLabel: { zh: '复制「{title}」的选题与写作要求', en: 'Copy the topic and writing brief for “{title}”' },
@@ -597,11 +562,13 @@ window.__ModuleLoader__.load({
       // 单条「做这条」是「一条热点一条内容」；串烧是「多条热点一条内容」。
       // 两条路径共用同一份档位、风格与存放位置，区别只在草稿里的选题段与串联要求。
       hotMashupTitle: { zh: '热点串烧', en: 'Topic mashup' },
-      hotMashupHint: {
-        zh: '勾选 2–5 条热点，串成一条内容：有共同线索就用线索串，没有就做成一期热点合集——不硬编因果。',
-        en: 'Tick 2–5 stories and make one piece: follow a shared thread when there is one, otherwise make a curated roundup — never invent causality.',
-      },
       hotMashupCount: { zh: '已选 {n} / {max} 条', en: '{n} of {max} selected' },
+      // 视觉隐藏的规则说明：挂在两个动作按钮的 aria-describedby 上。
+      // disabled 按钮不进 Tab 序列，光靠 title 等于对键盘用户不存在。
+      hotMashupRule: {
+        zh: '勾选 2–5 条热点后，可以串成一条内容，或复制串烧要交给外部模型。',
+        en: 'Select 2–5 stories to make one piece, or copy the mashup brief for an external model.',
+      },
       hotMashupPick: { zh: '串烧做一条', en: 'Make one piece' },
       hotMashupPickTip: {
         zh: '把选中的这几条热点串成一条内容：草稿里写好选题、参考地址与串联要求',
@@ -802,7 +769,7 @@ window.__ModuleLoader__.load({
       {
         id: 'deck',
         title: { zh: '网页 + 卡片 + 封面', en: 'Page + cards + covers' },
-        desc: { zh: '三条主产物，同一套主题与素材；6–9 张 3:4 卡片，21:9 与 1:1 封面各自构图。', en: 'The three main deliverables on one theme: 6–9 cards at 3:4, plus separately composed 21:9 and 1:1 covers.' },
+        desc: { zh: '6–9 张 3:4 卡片 + 21:9 / 1:1 双封面', en: '6–9 cards at 3:4 + 21:9 / 1:1 covers' },
         tag: { zh: '默认', en: 'Default' },
         prompt: {
           zh: '做一条内容：网页长文 + 小红书图文 + 公众号封面（21:9 主封面与 1:1 分享卡）。',
@@ -812,7 +779,7 @@ window.__ModuleLoader__.load({
       {
         id: 'video',
         title: { zh: '网页 + 卡片 + 封面 + 视频', en: 'Page + cards + covers + video' },
-        desc: { zh: '三样都做，再加一条短视频：成片尺寸与旁白音色在下面选（竖屏 / 竖版 / 方形 / 横屏 / 自定义都能出），旁白逐句对齐分镜，导出后核对音轨与响度。要多 ffmpeg 与语音链路，耗时明显更长。', en: 'All three, plus a short video: pick its frame size and voice-over below (vertical, 3:4, square, 16:9 or a custom size), with the narration aligned shot by shot and checked after export. Needs ffmpeg and the voice chain, so it takes noticeably longer.' },
+        desc: { zh: '三样 + 短视频，尺寸与音色在下面选', en: 'All three + a video; size and voice below' },
         tag: { zh: '含视频', en: 'With video' },
         // 只有这一档会渲染「成片尺寸 / 旁白音色」两组选择，以及写进指令的对应两句。
         video: true,
@@ -824,7 +791,7 @@ window.__ModuleLoader__.load({
       {
         id: 'page',
         title: { zh: '只要网页长文', en: 'Only the long-form page' },
-        desc: { zh: '只出一条产物：目录、图表、图注与许可表齐全，导出 PDF 与长图。仍会先过一遍文案再排版，比全套快，但不是「跳过改稿」。', en: 'One deliverable: TOC, figures, captions and a license table, exported as PDF and a long image. The copy is still cleaned up before typesetting — faster than the full set, but not a copy-editing skip.' },
+        desc: { zh: '单篇长文 · 导出 PDF 与长图', en: 'One page · PDF and long image' },
         tag: { zh: '单页', en: 'Page only' },
         prompt: {
           zh: '只要网页长文，不要卡片、封面和视频。先把正文按 humanizer-zh 去一遍 AI 味，给我一段简短说明（不要逐条清单），确认后再排版。',
@@ -888,36 +855,6 @@ window.__ModuleLoader__.load({
     function writeWriter(writer) {
       try {
         getStorage()?.setItem(WRITER_KEY, normalizeWriter(writer))
-      } catch {
-        // 隐私模式 / 配额满：选择仍对本次挂载生效
-      }
-    }
-
-    /**
-     * 热点页的产物档位：和开始页的档位是同一组 PRESETS，但各存各的。
-     *
-     * 不共用开始页那个状态：开始页的档位是「这次交付什么」，热点页是「从这条热点做什么」，
-     * 两处各按自己的习惯选更顺手；共用一份会让在热点页换档悄悄改掉开始页的选择。
-     */
-    const HOT_KEY = 'dsh-multichannel-story:hot'
-
-    /** 存过的档位收敛成一个已知 id；认不出来回默认档（PRESETS[0]：网页 + 卡片 + 封面）。 */
-    function normalizeHotPreset(value) {
-      return PRESETS.some((item) => item.id === value) ? value : PRESETS[0].id
-    }
-
-    function readHotPreset() {
-      try {
-        const raw = getStorage()?.getItem(HOT_KEY)
-        return normalizeHotPreset(raw)
-      } catch {
-        return PRESETS[0].id
-      }
-    }
-
-    function writeHotPreset(preset) {
-      try {
-        getStorage()?.setItem(HOT_KEY, normalizeHotPreset(preset))
       } catch {
         // 隐私模式 / 配额满：选择仍对本次挂载生效
       }
@@ -1464,6 +1401,36 @@ window.__ModuleLoader__.load({
       return `${frame.width}×${frame.height}${ratio}`
     }
 
+    /**
+     * 热点页的产物档位：和开始页是同一组 PRESETS，但各存各的。
+     *
+     * 不共用开始页那个状态：开始页的档位是「这次交付什么」，热点页是「从这条热点做一篇什么」，
+     * 在热点页为一条快讯换档，不该把开始页那套三件套悄悄改掉。
+     * 开始页那一档不落盘（每次打开回到默认档）；热点页这一档记在本机，换回来还是上次那一档。
+     */
+    const HOT_KEY = 'dsh-multichannel-story:hot'
+
+    /** 存过的档位收敛成一个已知 id；认不出来回默认档（PRESETS[0]：网页 + 卡片 + 封面）。 */
+    function normalizePreset(value) {
+      return PRESETS.some((item) => item.id === value) ? value : PRESETS[0].id
+    }
+
+    function readHotPreset() {
+      try {
+        return normalizePreset(getStorage()?.getItem(HOT_KEY))
+      } catch {
+        return PRESETS[0].id
+      }
+    }
+
+    function writeHotPreset(preset) {
+      try {
+        getStorage()?.setItem(HOT_KEY, normalizePreset(preset))
+      } catch {
+        // 隐私模式 / 配额满：选择仍对本次挂载生效
+      }
+    }
+
     /** 未选风格时：让技能先给建议，而不是替用户定一个默认值。 */
     const AUTO_CHOICE = 'auto'
     const CHOICE_KEY = 'dsh-multichannel-story:style'
@@ -2002,6 +1969,7 @@ window.__ModuleLoader__.load({
       const normalized = normalizeVideo(video)
       const frame = videoFrame(normalized)
       const voice = VOICES.find((item) => item.id === normalized.voice) ?? VOICES[0]
+      const engine = engineEntry(normalized.engine)
       const spec = frameLabel(text, frame)
       const scaffold = `scaffold-video.py 的 scenes.json 顶层写 "width": ${frame.width}, "height": ${frame.height}`
       const verify = `成片验收用 --expect-w ${frame.width} --expect-h ${frame.height}`
@@ -2014,7 +1982,6 @@ window.__ModuleLoader__.load({
           zh: `成片规格已定：${spec}，目标平台是${text(frame.preset.platforms)}；安全区：${text(frame.preset.safe)}。${scaffold}，${verify}。`,
           en: `Frame spec is set: ${spec} for ${text(frame.preset.platforms)}; safe area: ${text(frame.preset.safe)}. Write "width": ${frame.width}, "height": ${frame.height} at the top of scenes.json for scaffold-video.py, and verify the export with --expect-w ${frame.width} --expect-h ${frame.height}.`,
         })
-      const engine = engineEntry(normalized.engine)
       // 引擎也写进指令：tts.py 的 spec 里 provider 决定走哪家 API，只写 voice 会在豆包上
       // 收到一个 edge 的 id（或者反过来），所以要一起给。
       const spoken = text({
@@ -2091,8 +2058,7 @@ window.__ModuleLoader__.load({
     /**
      * 热点页「做这条」的草稿：点名技能 + 这条热点 + 参考地址 + 所选档位 / 风格 / 存放位置。
      *
-     * 档位是热点页自己选的（`context.presetId`，见 HOT_KEY），所以不再写死「默认档位」：
-     * 用户在热点页换了档、草稿里却还写着默认，改起来只能靠猜。含视频的档位在热点页没有
+     * 档位由 `context.presetId` 带进来（热点页自己那一档，见 HOT_KEY），所以不再写死「默认档位」。含视频的档位在热点页没有
      * 尺寸 / 音色选择器，沿用开始页记住的那一套（`context.video`），并把实际规格写进草稿，
      * 模型不会再来问一遍。地址由 Host 侧按来源白名单校验过，这里不做二次判断，只跳过空值。
      */
@@ -3456,7 +3422,10 @@ window.__ModuleLoader__.load({
    一条语气就是一张卡：名字 + 来源徽章 + 一句适用说明 + 正文长度；正文默认折叠，
    点「看规范正文」才展开（默认展开 6 张 800 字的规范会把页面变成一堵墙）。
    动作按钮与作品卡同一套尺寸（28px 高、内描边），换页不用重新学一遍控件。 */
-.mcs-tone-manage { margin-top: 12px; }
+/* 开始页「文字语气」那一行：摘要（适用场景 · 字数 · 整段写进指令）与「管理语气库」并排，
+   没有摘要时只剩入口，都不另占一段。 */
+.mcs-tone-line { display: flex; align-items: baseline; gap: 4px 12px; flex-wrap: wrap; margin-top: 6px; }
+.mcs-tone-line .mcs-note { margin: 0; }
 .mcs-tones-top { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 16px; }
 .mcs-tones-search { flex: 1 1 220px; min-width: 0; max-width: 320px; margin-left: auto; font-family: inherit; }
 .mcs-tones { display: grid; grid-template-columns: repeat(auto-fill, minmax(264px, 1fr)); gap: 14px; margin-top: 16px; }
@@ -3638,8 +3607,6 @@ html[data-platform="darwin"] .mcs-host-main .mcs-viewer-bar {
 /* 来源切换：只有一个来源时不画；多个来源时是一排胶囊 + 一句语义说明（最热 / 最新）。 */
 .mcs-hot-sourcepick { margin-top: 12px; }
 .mcs-hot-sourcepick .mcs-styles { margin: 0; }
-.mcs-hot-sourcepick .mcs-style-hint { margin-top: 6px; }
-.mcs-hot-note { max-width: 40em; margin-top: 10px; color: var(--ink3); font-size: calc(var(--mcs-fs) - 2px); line-height: 19px; }
 .mcs-hot-list { display: flex; flex-direction: column; gap: 2px; margin-top: 14px; }
 .mcs-hot-item {
   display: grid;
@@ -3745,7 +3712,6 @@ a.mcs-hot-title:hover { color: var(--accent); text-decoration: underline; text-u
   line-height: 18px;
   font-variant-numeric: tabular-nums;
 }
-.mcs-hot-mash-hint { max-width: 46em; color: var(--ink3); font-size: calc(var(--mcs-fs) - 2px); line-height: 18px; }
 /* 三枚按钮在 300px 右侧栏或大字号下放不进一行：允许换行（gap 已同时作用于行距），
    否则 .mcs-main 的 overflow-y:auto 会连带出横向滚动。 */
 .mcs-hot-mash-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; flex: none; margin-left: auto; }
@@ -3777,6 +3743,7 @@ a.mcs-hot-title:hover { color: var(--accent); text-decoration: underline; text-u
   line-height: 19px;
   resize: vertical;
 }
+/* 热点页页脚的「去开始页」：尺寸 / 音色 / 写作 / 语气只在开始页能改，给一个出口。 */
 .mcs-hot-foot { margin-top: 18px; }
 .mcs-link { color: var(--accent); font-size: calc(var(--mcs-fs) - 1.5px); line-height: 20px; text-decoration: none; }
 .mcs-link:hover { text-decoration: underline; text-underline-offset: 2px; }
@@ -4396,11 +4363,11 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
           baseId,
           idPrefix: 'style',
         }),
-        // 自动档没有配色可选：技能会先给建议，这里说清下一步是什么。
+        // 自动档没有配色可选，也就没有第二行：不解释「技能会先给建议」——
+        // 那一句在下面「开始」的草稿里本来就会写，页面上再讲一遍只是挡路。
         style === undefined
-          ? h('p', { className: 'mcs-note' }, text(COPY.styleAutoNote))
+          ? null
           : [
-            h('p', { className: 'mcs-style-hint', key: 'hint' }, text(style.hint)),
             h(ChipGroup, {
               key: 'themes',
               items: themeItems,
@@ -4423,7 +4390,6 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
                 baseId,
               })
               : null,
-            h('p', { className: 'mcs-note', key: 'note' }, text(COPY.stylePinnedNote)),
           ])
     }
 
@@ -4704,6 +4670,9 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
           : preview.status === 'error'
             ? text(COPY.voicePreviewFailed)
             : text(COPY.voicePreviewHint)
+      // 只有「试听不可用」和「试听失败」值得占一行：修好之后这行会自己消失，
+      // 「点一下试听」这种说明按钮上已经写着，不必再讲一遍。
+      const showPreviewHint = capabilityKnown && (!canPreview || preview.status === 'error')
       const custom = normalized.size === VIDEO_SIZE_CUSTOM
       const sizeItems = VIDEO_SIZES.map((item) => ({ id: item.id, label: text(item.label) }))
       const voiceItems = engineVoices.map((item) => ({ id: item.id, label: `${text(item.name)} · ${text(item.tag)}` }))
@@ -4746,21 +4715,24 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
               value: normalized.engine,
               onChange: onEngine,
               label: text(COPY.engineLabel),
-              describedBy: `${baseId}-video-engine-hint`,
               className: 'mcs-styles',
               chip: 'mcs-style',
               baseId,
               idPrefix: 'engine',
-            }),
-            h('p', { className: 'mcs-style-hint', id: `${baseId}-video-engine-hint` }, text(engine.note)))
+            }))
           : null,
-        h('p', { className: 'mcs-video-label', id: `${baseId}-video-voice-title` }, text(COPY.voiceLabel)),
+        h('p', {
+          className: 'mcs-video-label',
+          id: `${baseId}-video-voice-title`,
+        }, text(COPY.voiceLabel)),
         h(ChipGroup, {
           items: voiceItems,
           value: voice.id,
           onChange: onVoice,
           label: text(COPY.voiceLabel),
-          describedBy: `${baseId}-video-voice-hint`,
+          // 音色名本身已经带场景（「云健 · 沉稳男声」），不再单开一行讲适用场景；
+          // 只有「试听不可用 / 试听失败」这种要动手解决的情况才在按钮旁给一句原因。
+          describedBy: showPreviewHint ? `${baseId}-video-voice-preview-hint` : undefined,
           className: 'mcs-styles',
           chip: 'mcs-style',
           baseId,
@@ -4775,18 +4747,18 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
             // 所以这里不用 aria-disabled——那会让读屏认为它不可操作。
             'aria-pressed': previewing ? 'true' : 'false',
             'aria-busy': preview.status === 'loading' || probing ? 'true' : undefined,
-            'aria-describedby': `${baseId}-video-voice-preview-hint`,
+            'aria-describedby': showPreviewHint ? `${baseId}-video-voice-preview-hint` : undefined,
             title: canPreview || probing ? undefined : previewHint,
           },
           h(Icon, { name: previewing ? 'stop' : 'play', size: 14 }),
           previewLabel),
-          h('p', {
-            className: 'mcs-voice-hint',
-            id: `${baseId}-video-voice-preview-hint`,
-            role: preview.status === 'error' ? 'alert' : undefined,
-          }, previewHint)),
-        h('p', { className: 'mcs-style-hint', id: `${baseId}-video-voice-hint` }, text(voice.fit)),
-        h('p', { className: 'mcs-note' }, text(COPY.videoNote)))
+          showPreviewHint
+            ? h('p', {
+              className: 'mcs-voice-hint',
+              id: `${baseId}-video-voice-preview-hint`,
+              role: preview.status === 'error' ? 'alert' : undefined,
+            }, previewHint)
+            : null))
     }
 
     /**
@@ -4809,8 +4781,9 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
           baseId,
           idPrefix: 'writer',
         }),
-        h('p', { className: 'mcs-note' }, entry.id === DEFAULT_WRITER ? text(COPY.writerAutoNote) : text(entry.desc)),
-        entry.id === DEFAULT_WRITER ? null : h('p', { className: 'mcs-note' }, text(COPY.writerPinnedNote)))
+        // 只在选了具体技能时补一行「这条是什么口气」；自动档不必解释，
+        // 「选完会写进指令、技能不再问」也不是用户要读的信息。
+        entry.id === DEFAULT_WRITER ? null : h('p', { className: 'mcs-note' }, text(entry.desc)))
     }
 
     /**
@@ -4846,16 +4819,19 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
           baseId,
           idPrefix: 'tone',
         }),
-        h('p', { className: 'mcs-note' }, current === null ? text(COPY.tonesAutoNote) : detail),
-        // 没有管理入口（老宿主没开 webServer）时整块不渲染：画一颗永远点不动的按钮只会让人去点它。
-        typeof onManage !== 'function'
+        // 摘要行与「管理语气库」同一行：入口还在（老宿主没有语气接口时整行不出），
+        // 但不再为此多占一行版面，也不再写一段说明。
+        detail === '' && typeof onManage !== 'function'
           ? null
-          : h('div', { className: 'mcs-tone-manage' },
-            h('button', {
-              type: 'button',
-              className: 'mcs-ghost',
-              onClick: onManage,
-            }, text(COPY.tonesManage))))
+          : h('div', { className: 'mcs-tone-line' },
+            detail === '' ? null : h('p', { className: 'mcs-note' }, detail),
+            typeof onManage !== 'function'
+              ? null
+              : h('button', {
+                type: 'button',
+                className: 'mcs-link',
+                onClick: onManage,
+              }, text(COPY.tonesManage))))
     }
 
     function StartPage({ preset, onPreset, choice = DEFAULT_CHOICE, onStyle, onTheme, onBrand, onStart, error, onRetry, busy, status, baseId, i18n, video = DEFAULT_VIDEO, onSize, onVoice, onEngine, onCustomSize, api, writer = DEFAULT_WRITER, writerOptions: options = [], onWriter, tone = DEFAULT_TONE, tones = EMPTY_TONES, onTone, onManageTones }) {
@@ -4895,12 +4871,16 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
               baseId,
             }))),
 
-        // 写作方式：装了的写作技能才会出现在这里；只有一个选项时整组不渲染。
-        h(WriterPicker, { writer, options, onWriter, text: t, baseId }),
+        // 顺序按「先定做成什么，再定长什么样，最后是口吻与成片细节」：
+        // 风格与配色是每个人都要选一次的一项，排在高级项之前。
+        h(StylePicker, { choice, onStyle, onTheme, onBrand, text: t, baseId }),
 
         // 文字语气：清单为空时不渲染（内置没读到、也没自建）。与写作方式互相独立——
         // 技能定「谁在说话」，语气定「怎么说」。
         h(TonePicker, { tone, tones, onTone, text: t, baseId, onManage: onManageTones }),
+
+        // 写作方式：装了的写作技能才会出现在这里；只有一个选项时整组不渲染。
+        h(WriterPicker, { writer, options, onWriter, text: t, baseId }),
 
         // 只有含视频的档位问成片规格与音色：不带视频的人多答两题是白问。
         current.video === true
@@ -4915,8 +4895,6 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
             api,
           })
           : null,
-
-        h(StylePicker, { choice, onStyle, onTheme, onBrand, text: t, baseId }),
 
         h('section', { className: 'mcs-section' },
           h('div', { className: 'mcs-cta-row' },
@@ -5385,7 +5363,8 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
           h('h1', { className: 'mcs-title' }, text(COPY.worksTitle))),
         h('section', { className: 'mcs-section' },
           h('div', { className: 'mcs-works-top' },
-            h('span', { className: 'mcs-works-count' }, fill(text(COPY.worksCount), { n: total })),
+            // 没有作品时不写「0 份作品」：下面的空态已经在说这件事，标题再重复一遍只是噪音。
+            total === 0 ? null : h('span', { className: 'mcs-works-count' }, fill(text(COPY.worksCount), { n: total })),
             h('div', { className: 'mcs-works-actions' },
               h('button', {
                 type: 'button',
@@ -5441,6 +5420,7 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
       onPreset,
       video = DEFAULT_VIDEO,
       writerEntry = null,
+      toneEntry = null,
       fallback = null,
       picked = [],
       onPick,
@@ -5554,6 +5534,9 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
             h('div', { className: 'mcs-hot-btns' },
               // 「复制」只是读这条热点、不写任何状态：开会话进行中（busy）时不跟着禁用，
               // 否则手里这条想先扔给 Gemini 也得等会话开完。
+              // 次要动作：只用文字色区分，不做第二枚胶囊（和「做这条」同一套阅读顺序）。
+              // 曾经试过纯图标版：省了 20px 宽，但既丢了 34px 命中区也丢了「复制」这个词，
+              // 列表里十行都要靠猜，不划算——这里保留文字。
               h('button', {
                 type: 'button',
                 className: 'mcs-hot-copy',
@@ -5573,6 +5556,15 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
       }
 
       const sourceName = hot.label === '' ? 'AIHOT' : hot.label
+      // 上游那句「多个独立信源正在讨论…」收进来源名的 title：它是外站资料，
+      // 不该在页面上占一整段，但想核对的人仍能悬停看到。
+      const sourceTitle = hot.note !== '' ? hot.note : (hot.title === '' ? undefined : hot.title)
+      // 一份「本次会用到的设置」摘要，顶替原来三行分别解释档位 / 视频 / 写作方式的说明段：
+      // 只写会改变成片的那几项，全是默认时整行不画。
+      const detailParts = []
+      if (current.video === true) detailParts.push(frameLabel(text, frame), text(voice.name))
+      if (writerEntry !== null && writerEntry !== undefined) detailParts.push(fill(text(COPY.hotWriterNote), { title: text(writerEntry.title) }))
+      if (toneEntry !== null && toneEntry !== undefined) detailParts.push(fill(text(COPY.hotToneNote), { name: text(toneEntry.name) }))
       return h('div', { className: 'mcs-page mcs-page-wide' },
         h('header', { className: 'mcs-head' },
           h('h1', { className: 'mcs-title' }, text(latest ? COPY.hotTitleLatest : COPY.hotTitle))),
@@ -5581,7 +5573,7 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
             h('span', { className: 'mcs-hot-source' },
               h('span', {
                 className: 'mcs-hot-source-name',
-                title: hot.title === '' ? undefined : hot.title,
+                title: sourceTitle,
               }, sourceName),
               updated === ''
                 ? null
@@ -5602,6 +5594,7 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
                   rel: 'noreferrer noopener',
                 }, fill(text(COPY.hotSite), { label: sourceName })))),
           // 来源切换：只有一个来源时整行不画（老 Host / 只配了一个源时页面和以前一样）。
+          // 不再挂说明句：标题已经写了「现在最热 / 最新发布」，胶囊上写着来源名。
           sources.length > 1
             ? h('div', { className: 'mcs-hot-sourcepick' },
               h(ChipGroup, {
@@ -5609,39 +5602,28 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
                 value: hot.source === '' ? sources[0].id : hot.source,
                 onChange: onSource ?? (() => {}),
                 label: text(COPY.hotSourceLabel),
-                describedBy: `${baseId}-hot-source-hint`,
                 className: 'mcs-styles',
                 chip: 'mcs-style',
                 baseId,
                 idPrefix: 'hot-source',
-              }),
-              h('p', { className: 'mcs-style-hint', id: `${baseId}-hot-source-hint` },
-                text(latest ? COPY.hotSourceHintLatest : COPY.hotSourceHintRanked)))
+              }))
             : null,
-          // 上游的说明段（「多个独立信源正在同时讨论…」）：外部资料，按纯文本显示。
-          hot.note === '' ? null : h('p', { className: 'mcs-hot-note' }, hot.note),
-          // 产物档位：热点页没有开始页那三张大卡片的位置，改成一排胶囊；选择记在本机。
+          // 产物档位：与开始页**分开记**（各有各的存储键，见 HOT_KEY），这里只画一排胶囊 + 一行摘要。
           h('div', { className: 'mcs-hot-modes' },
             h(ChipGroup, {
               items: PRESETS.map((item) => ({ id: item.id, label: text(item.title) })),
               value: current.id,
               onChange: onPreset ?? (() => {}),
               label: text(COPY.hotModeLabel),
-              // 提示句挂给整组：读屏停在某一档上时能听到「复制只复制选题」，不用先摸到下面那行字。
-              describedBy: `${baseId}-hot-mode-hint`,
               className: 'mcs-styles',
               chip: 'mcs-style',
               baseId,
               idPrefix: 'hot-mode',
             }),
-            h('p', { className: 'mcs-style-hint', id: `${baseId}-hot-mode-hint` }, text(COPY.hotModeHint)),
-            current.video === true
-              ? h('p', { className: 'mcs-style-hint' }, fill(text(COPY.hotVideoNote), { frame: frameLabel(text, frame), voice: text(voice.name) }))
-              : null,
-            // 写作方式也只在开始页选：草稿里会出现「写作已定」那一句，这里得先让人看见它。
-            writerEntry === null || writerEntry === undefined
+            detailParts.length === 0
               ? null
-              : h('p', { className: 'mcs-style-hint' }, fill(text(COPY.hotWriterNote), { title: text(writerEntry.title) }))),
+              // 档位名不写进来：上面那颗选中的胶囊已经在说这一档，摘要只说它会带出什么。
+              : h('p', { className: 'mcs-style-hint' }, detailParts.join(' · '))),
           // 有旧列表时刷新失败：保留列表，只在上面加一条可重试的提示。
           hot.status === 'error' && items.length > 0
             ? h('p', { className: 'mcs-error', role: 'alert' },
@@ -5650,6 +5632,8 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
             : null,
           // 串烧工具条：列表有内容时才画（空态 / 失败态下没有可勾的东西）。
           // 没有勾选也常驻：它是这一页唯一能看出「可以多选」的地方，藏在勾选之后就等于没有。
+          // 规则本身不进可见版面（计数与 title 已经够），但**必须**有一条可关联的说明：
+          // 两个动作按钮在禁用时不在 Tab 序列里，title 对键盘与读屏用户等于不存在。
           items.length === 0
             ? null
             : h('div', { className: 'mcs-hot-mash', role: 'group', 'aria-labelledby': `${baseId}-hot-mash-title` },
@@ -5659,26 +5643,25 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
                   // 已选条数是会被读屏播报的状态：勾一下就能听到「已选 2 / 5 条」。
                   h('span', { className: 'mcs-hot-mash-count', 'aria-live': 'polite' },
                     fill(text(COPY.hotMashupCount), { n: pickedCount, max: MASHUP_MAX }))),
-                h('p', { className: 'mcs-hot-mash-hint', id: `${baseId}-hot-mash-hint` }, text(COPY.hotMashupHint))),
+                h('span', { className: 'mcs-sr-only', id: `${baseId}-hot-mash-rule` }, text(COPY.hotMashupRule))),
               h('div', { className: 'mcs-hot-mash-actions' },
                 h('button', {
                   type: 'button',
                   className: 'mcs-hot-use mcs-hot-mash-start',
-                  // 禁用时说明原因（「先勾选 2–5 条热点」）：title 当悬浮提示，可见的提示句挂 aria-describedby；
-                  // 读屏名始终是动作本身，别让「为什么不能点」变成按钮名字。
                   title: canMash ? text(COPY.hotMashupPickTip) : text(COPY.hotMashupNeed),
                   'aria-label': canMash ? fill(text(COPY.hotMashupPickLabel), { n: pickedCount }) : text(COPY.hotMashupPick),
-                  'aria-describedby': `${baseId}-hot-mash-hint`,
+                  'aria-describedby': `${baseId}-hot-mash-rule`,
                   disabled: busy || !canMash,
                   onClick: () => onMashup?.(pickedItems),
                 }, text(COPY.hotMashupPick)),
+                // 工具条里的两枚次要动作都用 ghost（和「清空」同形），实心的只有主操作；
+                // 行内那枚「复制」是列表动作，用文字色样式，两处语境不同、不互相看齐。
                 h('button', {
                   type: 'button',
-                  className: 'mcs-hot-copy mcs-hot-mash-copy',
+                  className: 'mcs-ghost mcs-hot-mash-copy',
                   title: canMash ? text(COPY.hotMashupCopyTip) : text(COPY.hotMashupNeed),
                   'aria-label': canMash ? fill(text(COPY.hotMashupCopyLabel), { n: pickedCount }) : text(COPY.hotMashupCopy),
-                  // 和主按钮同一句禁用原因：两个动作按钮都指向工具条的说明，不只靠原生 title。
-                  'aria-describedby': `${baseId}-hot-mash-hint`,
+                  'aria-describedby': `${baseId}-hot-mash-rule`,
                   disabled: !canMash,
                   onClick: () => onCopyMashup?.(pickedItems),
                 }, text(COPY.hotMashupCopy)),
@@ -5705,6 +5688,7 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
                   if (typeof event?.currentTarget?.select === 'function') event.currentTarget.select()
                 },
               })),
+          // 成片尺寸、音色、写作方式与语气都只在开始页能改：给一句出口，别让人在这一页找。
           h('p', { className: 'mcs-hot-foot' },
             h('button', { type: 'button', className: 'mcs-link', onClick: onGoStart }, text(COPY.hotGoStart)))))
     }
@@ -6736,8 +6720,6 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
       return h('div', { className: 'mcs-page' },
         h('header', { className: 'mcs-head' },
           h('h1', { className: 'mcs-title' }, text(COPY.tonesPageTitle))),
-        h('p', { className: 'mcs-note' }, text(COPY.tonesPageIntro)),
-
         // ---- 一键生成：新建语气的唯一主入口 ----
         // 设计前提：用户很懒。默认不该出现一张要手写 5 节的空表，
         // 而是「选/贴一段样本 → 生成 → 看一眼 → 保存」：名称、说明与 5 节一起写好。
@@ -6747,6 +6729,7 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
             'aria-labelledby': `${baseId}-tone-composer-title`,
           },
           h('h2', { className: 'mcs-section-title', id: `${baseId}-tone-composer-title` }, text(COPY.tonesComposerTitle)),
+            // 数据去向：配了宿主模型就把样本发给它提炼，没有就在本地统计。缩成一行，不删。
             h('p', { className: 'mcs-note' }, text(COPY.tonesComposerHint)),
             h(ChipGroup, {
               items: [
@@ -7381,6 +7364,8 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
         const baseId = useId()
         const [view, setView] = useState('start')
         const [preset, setPreset] = useState(PRESETS[0].id)
+        // 热点页的档位：与开始页分开记（理由见 HOT_KEY 那一段）。
+        const [hotPreset, setHotPreset] = useState(readHotPreset)
         // 风格与配色也是这次交付的一部分：选择记在本机，下次打开还是上次那一套。
         const [choice, setChoice] = useState(readChoice)
         // 成片规格与音色同理：换平台是常事，记着上次那套比每次重新点五下强。
@@ -7422,8 +7407,6 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
         const [works, setWorks] = useState(EMPTY_WORKS)
         // 热点页懒加载：没切到热点页之前不发请求（不占面板启动时间，也不白花 AIHOT 的调用额度）。
         const [hot, setHot] = useState(EMPTY_HOT)
-        // 热点页的产物档位：和开始页那一档分开存（HOT_KEY），换页不会互相改掉对方的选择。
-        const [hotPreset, setHotPreset] = useState(readHotPreset)
         // 热点页勾选的热点（按 hotKey 记，不按名次）：2–5 条串成一条内容。
         // 不落盘：勾选是这一次的动作，不是长期偏好；刷新后按新列表把已经不存在的条目剔掉。
         const [pickedHot, setPickedHot] = useState([])
@@ -7988,7 +7971,7 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
         }
 
         const choosePreset = (next) => {
-          setPreset(next)
+          setPreset(normalizePreset(next))
           setStatus('idle')
           setError('')
         }
@@ -8186,16 +8169,20 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
           }), fill(t(COPY.hotMashupStarted), { n: list.length }), '', '', () => setPickedHot([]))
         }
 
-        /** 热点页的档位：选择立刻落盘，换回这一页还是上次那一档。 */
+        /**
+         * 热点页换档：写自己那份偏好，不动开始页的选择。
+         *
+         * 顺带清掉页头那行提示与兜底文本：它们描述的是一次**已经结束**的动作（刚复制完 /
+         * 复制失败），换了档之后再说就是旧话。不要判断 `copyFallback !== null` ——
+         * 这个闭包可能是失败之前那一帧渲染出来的，读到旧值就会把兜底文本留在屏幕上
+         * （点的是当前档位时连重渲染都不会发生）。
+         */
         const chooseHotPreset = (id) => {
-          setHotPreset(id)
-          writeHotPreset(id)
-          // 档位变了，上一档的兜底文本就不该继续摆着；连带着那句「复制失败」的提示也一起收掉，
-          // 否则会留下一句指向已经被撤掉的文本区的话。
-          if (copyFallback !== null) {
-            setCopyFallback(null)
-            setNotice('')
-          }
+          const value = normalizePreset(id)
+          setHotPreset(value)
+          writeHotPreset(value)
+          setCopyFallback(null)
+          setNotice('')
         }
 
         /**
@@ -8306,7 +8293,7 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
           tone,
           tones,
           onTone: chooseTone,
-          // 管理入口只在有语气库接口时才给：老宿主没有 webServer 时按钮不该画出来。
+          // 语气库接口读不出来时不给入口：画一颗只会报错的按钮更糟。
           onManageTones: tones.status === 'error' ? undefined : () => changeView('tones'),
           onStart: start,
           error,
@@ -8335,6 +8322,8 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
           video,
           // 写作方式同理：草稿里会写「写作已定」，热点页上得先有一行名字，不能是隐形设置。
           writerEntry: hotWriter.id === DEFAULT_WRITER ? null : hotWriter,
+          // 语气同样会整段写进草稿：热点页那一行摘要里要能看见它。
+          toneEntry: findTone(tones, tone),
           fallback: copyFallback,
           picked: pickedHot,
           onPick: toggleHotPick,
@@ -8585,6 +8574,7 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
         STYLES,
         AUTO_CHOICE,
         CHOICE_KEY,
+        HOT_KEY,
         DEFAULT_CHOICE,
         ICONS,
         PRESET_ART,
@@ -8616,6 +8606,9 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
         videoFrame,
         normalizeChoice,
         readChoice,
+        normalizePreset,
+        readHotPreset,
+        writeHotPreset,
         writeChoice,
         WRITERS,
         WRITER_KEY,
@@ -8655,10 +8648,6 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
         tonesAgentPrompt,
         TonePicker,
         TonesPage,
-        HOT_KEY,
-        normalizeHotPreset,
-        readHotPreset,
-        writeHotPreset,
         MASHUP_MIN,
         MASHUP_MAX,
         hotKey,

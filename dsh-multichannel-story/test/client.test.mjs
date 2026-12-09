@@ -613,13 +613,23 @@ test('开始页：标题、三档预设、主按钮只写「开始」', () => {
   assert.equal(radios.length, 3, '三档预设都要可点')
   assert.equal(radios.filter((radio) => radio.props['aria-checked'] === true).length, 1)
   assert.equal(byRole(tree, 'radiogroup').length, 4)
+  // 顺序按「先定做成什么，再定长什么样，最后是成片细节」：风格排在成片规格之前。
   assert.deepEqual(
     byRole(tree, 'radiogroup').map((group) => group.props['aria-label']),
-    [internals.COPY.pickTitle.zh, internals.COPY.sizeLabel.zh, internals.COPY.voiceLabel.zh, internals.COPY.styleLabel.zh],
+    [internals.COPY.pickTitle.zh, internals.COPY.styleLabel.zh, internals.COPY.sizeLabel.zh, internals.COPY.voiceLabel.zh],
   )
-  // 读屏名只读标题，说明走 describedby；不能把整段介绍塞进按钮名。
+  // 读屏名只读标题，规格行走 describedby；不能把整段介绍塞进按钮名。
   assert.equal(radios[1].props['aria-labelledby'], 'test-preset-video-title')
   assert.equal(radios[1].props['aria-describedby'], 'test-preset-video-desc')
+  const specs = byClassAll(tree, 'mcs-preset-desc').flatMap((node) => texts(node))
+  assert.deepEqual(
+    specs,
+    internals.PRESETS.map((preset) => preset.desc.zh),
+    '每张产物卡各写一行「这一档出什么」',
+  )
+  for (const preset of internals.PRESETS) {
+    assert.ok(preset.desc.zh.length <= 30, `规格行只留事实，不写解释性长句：${preset.desc.zh}`)
+  }
 
   const cta = byClass(tree, 'mcs-cta')
   assert.ok(cta !== undefined, '应有一个主按钮')
@@ -859,7 +869,10 @@ test('视频规格选择器：换平台换像素与安全区，点音色送出 i
   assert.ok(shown.includes('1080×1920'), shown)
   assert.ok(shown.includes('抖音'), '默认档的说明行要点名平台')
   assert.ok(shown.includes('安全区'), '说明行要写清留多少空')
-  assert.ok(shown.includes(internals.COPY.videoNote.zh), '要说清选了会写进指令')
+  // 一行事实就够：不再有「换平台改这一组就好…选完会写进指令」那段说明。
+  assert.equal(internals.COPY.videoNote, undefined, '整段视频说明已从界面移除')
+  // 「点一下试听」不写在页面上：试听按钮自己说了。只有不可用 / 失败才占一行。
+  assert.equal(byClass(vertical, 'mcs-voice-hint'), undefined, '可用时不再画试听说明行')
 
   // 换成横屏档：说明行跟着换成 1920×1080 与 B站
   const wide = internals.VIDEO_SIZES.find((item) => item.id === 'wide')
@@ -1088,7 +1101,14 @@ test('选择器：自动档不画色卡，选定风格才出现该风格的配�
   const props = { onStyle: () => {}, onTheme: () => {}, text, baseId: 'test' }
   const auto = internals.StylePicker({ ...props, choice: { style: 'auto', theme: 'auto' } })
   assert.equal(byClassAll(auto, 'mcs-theme').length, 0, '自动档不该出现配色色卡')
-  assert.ok(texts(auto).includes(internals.COPY.styleAutoNote.zh), '自动档要说清下一步')
+  // 自动档只剩一排胶囊：不解释「技能会先给建议」，也不写「选完会写进指令」。
+  assert.deepEqual(
+    texts(auto),
+    [internals.COPY.styleTitle.zh, internals.COPY.styleAuto.zh, ...internals.STYLES.map((style) => style.name.zh)],
+    '自动档只有标题与「自动 / 杂志风 / 瑞士风」，没有第二行说明',
+  )
+  assert.equal(internals.COPY.styleAutoNote, undefined)
+  assert.equal(internals.COPY.stylePinnedNote, undefined)
   assert.equal(byClassAll(auto, 'mcs-theme-chip').length, 0)
 
   for (const style of internals.STYLES) {
@@ -1945,7 +1965,8 @@ test('作品页：空状态说清「作品就是目录」，并给出去开始�
   assert.ok(all.includes(internals.COPY.worksEmptyBody.zh))
   assert.equal(byClass(tree, 'mcs-path'), undefined, '作品页不显示存放位置路径')
   assert.equal(byClass(tree, 'mcs-works-desc'), undefined, '作品页不再有顶部说明段')
-  assert.equal(byClass(tree, 'mcs-works-count').children[0], '0 份作品')
+  // 空的时候不再重复「0 份作品」：下面的空态已经在说这件事。
+  assert.equal(byClass(tree, 'mcs-works-count'), undefined, '没有作品时不画计数行')
   // 没有文件管理器时不画「在文件夹中打开」：不留死按钮。
   assert.ok(!all.includes(internals.COPY.worksOpenFolder.zh))
   const goStart = byClassAll(tree, 'mcs-ghost').find((button) => texts(button).includes(internals.COPY.worksGoStart.zh))
@@ -3140,13 +3161,33 @@ test('热点页：按名次列出标题、信源、最新进展与来龙去脉�
   const story = byClass(tree, 'mcs-hot-story')
   assert.equal(story.props.href, 'https://aihot.news/api/v1/agent/stories/x')
 
-  assert.equal(byClass(tree, 'mcs-hot-note').children[0], sampleHot().note, '上游说明按纯文本显示')
+  // 上游那句说明不再占一整段：收进来源名的 title，想核对的人仍能悬停看到。
+  assert.equal(byClass(tree, 'mcs-hot-note'), undefined, '页面上不再有独立的说明段')
+  assert.equal(byClass(tree, 'mcs-hot-source-name').props.title, sampleHot().note, '说明挂到来源名的 title 上')
   assert.ok(texts(tree).some((line) => line.endsWith('更新')), '要有「刚刚更新」这类相对时间')
 
   byClassAll(tree, 'mcs-hot-use')[0].props.onClick()
   assert.equal(started.length, 1)
   assert.equal(started[0].title, '一条热点')
   assert.equal(byClassAll(tree, 'mcs-hot-use')[0].props['aria-label'], '按「一条热点」做一条内容')
+
+  // 成片尺寸、音色、写作方式与语气只在开始页能改：页脚这个出口不能因为收敛版面而消失。
+  let went = 0
+  const withFoot = internals.HotPage({
+    hot: sampleHot(),
+    text: (leaf) => leaf.zh,
+    onRefresh: () => {},
+    onStart: () => {},
+    onGoStart: () => {
+      went += 1
+    },
+  })
+  const foot = byClass(withFoot, 'mcs-hot-foot')
+  assert.ok(foot !== undefined, '热点页要有回开始页的出口')
+  const footLink = flatten(foot).find((element) => element.type === 'button')
+  assert.equal(texts(footLink)[0], internals.COPY.hotGoStart.zh)
+  footLink.props.onClick()
+  assert.equal(went, 1)
 })
 
 test('热点页：加载中 / 没有热点 / 读取失败各有说明，失败能重试', () => {
@@ -3367,7 +3408,7 @@ test('热点页档位记在本机：坏值回默认档，选择落盘', () => {
   storage.set(internals.HOT_KEY, 'nope')
   assert.equal(internals.readHotPreset(), 'deck', '认不出的值要回默认档，不能让面板起不来')
   storage.delete(internals.HOT_KEY)
-  assert.equal(internals.normalizeHotPreset(undefined), 'deck')
+  assert.equal(internals.normalizePreset(undefined), 'deck')
 })
 
 test('热点接口地址按文档 base 解析，刷新带 force=1', async () => {
@@ -3428,6 +3469,14 @@ test('热点串烧：每条一个勾选框，选满 5 条后未勾的禁用并�
   assert.equal(byAnyClass(none, 'mcs-hot-mash-copy').props.disabled, true)
   assert.equal(byAnyClass(none, 'mcs-hot-mash-clear').props.disabled, true)
   assert.equal(byAnyClass(none, 'mcs-hot-mash-start').props.title, '先勾选 2–5 条热点', '禁用要说明原因')
+  // 但 title 对键盘与读屏用户是不可达的（disabled 按钮不进 Tab），
+  // 所以规则必须另有一个可关联的节点，两个动作按钮都指过去。
+  const ruleId = byAnyClass(none, 'mcs-hot-mash-start').props['aria-describedby']
+  assert.equal(typeof ruleId, 'string', '动作按钮要挂 aria-describedby')
+  const rule = byClassAll(none, 'mcs-sr-only').find((node) => node.props.id === ruleId)
+  assert.ok(rule !== undefined, '说明节点要在树里，且 id 对得上')
+  assert.ok(texts(rule)[0].includes('2–5'), `说明要写出条数规则：${texts(rule)[0]}`)
+  assert.equal(byAnyClass(none, 'mcs-hot-mash-copy').props['aria-describedby'], ruleId, '两个动作按钮用同一条说明')
 
   const one = render([keys[0]])
   assert.equal(byAnyClass(one, 'mcs-hot-mash-start').props.disabled, true, '只有一条还是不能串')
@@ -3612,7 +3661,6 @@ test('面板：热点页「做这条」开新会话，草稿里写热点与存�
 
 test('面板：热点页换档后「做这条」按那一档写草稿，档位记在本机', async () => {
   stubHotFetch()
-  storage.delete(internals.HOT_KEY)
   try {
     const fake = fakeContext()
     const mounted = mountPanel(fake)
@@ -3651,6 +3699,18 @@ test('面板：热点页换档后「做这条」按那一档写草稿，档位�
     const prompt = fake.started[0][1].prompt
     assert.ok(prompt.includes('只要网页长文'), prompt)
     assert.ok(!prompt.includes('小红书'), '选了单页档，草稿里不该还写着卡片')
+    // 开始页是另一份选择：热点页换档不该把它悄悄改掉。
+    navTo(mounted.tree, 'start').props.onClick()
+    await settle()
+    const startView = flatten(mounted.tree).find((element) => element.props.id === 'test-start-view')
+    const startRadios = flatten(byRole(startView, 'radiogroup')[0])
+      .filter((element) => element.props.role === 'radio')
+    const startChecked = startRadios.find((radio) => radio.props['aria-checked'] === true)
+    assert.equal(startRadios.filter((radio) => radio.props['aria-checked'] === true).length, 1, '开始页也要只剩一个选中档')
+    assert.ok(
+      texts(startChecked).includes(internals.PRESETS[0].title.zh),
+      '热点页换档不能改掉开始页那一档',
+    )
   } finally {
     delete globalThis.fetch
     storage.delete(internals.HOT_KEY)
@@ -3721,7 +3781,10 @@ test('面板：来源胶囊可切换，latest 来源标「最新发布」并按 
     assert.ok(texts(mounted.tree).some((line) => line.includes('已选 0 / 5 条')), '换来源要把勾选清空')
     assert.ok(requested.some((url) => url.includes('/api/hot?') && url.includes('source=sspai')), '切换来源要按新来源请求')
     assert.ok(texts(mounted.tree).some((line) => line.includes(internals.COPY.hotTitleLatest.zh)), 'latest 来源的页面标题是「最新发布」')
-    assert.ok(texts(mounted.tree).some((line) => line.includes(internals.COPY.hotSourceHintLatest.zh)), '要说明这是发布时间倒序，不是热度榜')
+    // 不再另起一句解释「这是发布时间倒序」：标题自己就切成了「最新发布」，
+    // 每条的时间词也从「最新进展」换成「发布于」。
+    assert.ok(texts(mounted.tree).some((line) => line.includes(internals.COPY.hotTitleLatest.zh)), '标题要换成「最新发布」')
+    assert.equal(internals.COPY.hotSourceHintLatest, undefined, '来源说明句已移除')
     assert.ok(texts(mounted.tree).some((line) => line.includes('一条少数派条目')), '新来源的条目要渲染出来')
     assert.ok(texts(mounted.tree).some((line) => line.includes('发布于 12-07 18:52')), 'latest 来源的时间要说「发布于」')
     assert.ok(!texts(mounted.tree).some((line) => line.includes('最新进展 12-07 18:52')), '不能把它说成「最新进展」')
@@ -3900,7 +3963,7 @@ test('面板：热点页「复制」把选题与写作要求写进剪贴板；�
     navTo(mounted.tree, 'hot').props.onClick()
     await settle()
 
-    byClassAll(mounted.tree, 'mcs-hot-copy')[0].props.onClick()
+    flatten(mounted.tree).filter((element) => hasClass(element, 'mcs-hot-copy'))[0].props.onClick()
     await settle()
     assert.equal(writes.length, 1)
     assert.ok(writes[0].includes('《一条热点》'), writes[0])
@@ -3914,7 +3977,7 @@ test('面板：热点页「复制」把选题与写作要求写进剪贴板；�
       value: { language: 'zh-CN', clipboard: { writeText: () => Promise.reject(new Error('denied')) } },
       configurable: true,
     })
-    byClassAll(mounted.tree, 'mcs-hot-copy')[0].props.onClick()
+    flatten(mounted.tree).filter((element) => hasClass(element, 'mcs-hot-copy'))[0].props.onClick()
     await settle()
     const area = byClass(mounted.tree, 'mcs-hot-copytext')
     assert.ok(area !== undefined, '复制失败要把全文摆出来')
@@ -3935,7 +3998,7 @@ test('面板：热点页「复制」把选题与写作要求写进剪贴板；�
     assert.ok(!texts(mounted.tree).some((line) => line.includes('没能自动复制')), '提示也要一起收掉')
 
     // 切走再切回来：上一页那次失败的兜底文本与提示都不该留到这一页。
-    byClassAll(mounted.tree, 'mcs-hot-copy')[0].props.onClick()
+    flatten(mounted.tree).filter((element) => hasClass(element, 'mcs-hot-copy'))[0].props.onClick()
     await settle()
     assert.ok(byClass(mounted.tree, 'mcs-hot-copytext') !== undefined, '先制造一次失败')
     navTo(mounted.tree, 'start').props.onClick()
@@ -3948,7 +4011,6 @@ test('面板：热点页「复制」把选题与写作要求写进剪贴板；�
     if (hadSecure) globalThis.window.isSecureContext = false
     else delete globalThis.window.isSecureContext
     delete globalThis.fetch
-    storage.delete(internals.HOT_KEY)
   }
 })
 
@@ -4209,7 +4271,8 @@ test('面板：开始页选过写作方式，热点页会把它写成一行（�
     await settle()
     navTo(mounted.tree, 'hot').props.onClick()
     await settle()
-    const note = texts(mounted.tree).find((line) => line.includes('写作方式沿用开始页'))
+    // 档位下面那一行摘要里点名，不再单独一段「写作方式沿用开始页：…；要换去开始页选」。
+    const note = texts(mounted.tree).find((line) => line.includes('写作：'))
     assert.ok(note !== undefined, '选了写作方式就要在热点页写出来，不能是隐形设置')
     assert.ok(note.includes(writer.title.zh), note)
 
@@ -4340,8 +4403,11 @@ test('热点页：三档胶囊标出当前档位，每条带「复制」与读�
   )
   assert.deepEqual(radios.map((radio) => texts(radio)[0]), internals.PRESETS.map((preset) => preset.title.zh))
 
-  const copyButtons = byClassAll(page, 'mcs-hot-copy')
+  // 每条右侧两枚按钮：主操作「做这条」是胶囊，次要的「复制」只用文字色区分。
+  const copyButtons = flatten(page).filter((element) => hasClass(element, 'mcs-hot-copy'))
   assert.equal(copyButtons.length, hot.items.length, '每条热点都要有「复制」')
+  assert.equal(texts(copyButtons[0])[0], internals.COPY.hotCopy.zh, '「复制」要有可见文字，不靠猜图标')
+  assert.equal(copyButtons[0].props.title, internals.COPY.hotCopyTip.zh, '悬停要能读全说明')
   assert.ok(copyButtons[0].props['aria-label'].includes('一条热点'), '读屏名要带这条热点的标题')
   copyButtons[0].props.onClick()
   assert.equal(copied.length, 1)
@@ -4369,6 +4435,32 @@ test('热点页：三档胶囊标出当前档位，每条带「复制」与读�
   assert.equal(area.props.readOnly, true)
 })
 
+test('热点页：摘要一行写完语气（没有语气时不写），不另起说明段', () => {
+  const noop = () => {}
+  const base = {
+    hot: sampleHot(),
+    text: (leaf) => leaf.zh,
+    onRefresh: noop,
+    onStart: noop,
+    onCopy: noop,
+    onGoStart: noop,
+  }
+  const quiet = internals.HotPage(base)
+  assert.ok(!texts(quiet).some((line) => line.includes('语气：')), '没有语气时摘要里不该出现这一项')
+
+  const tone = { id: 'restrained', name: { zh: '克制陈述', en: 'Restrained' }, hint: { zh: '调查报道', en: 'Reports' }, body: '## 声音\n短句。' }
+  const page = internals.HotPage({ ...base, toneEntry: tone })
+  const line = texts(page).find((text) => text.includes(internals.COPY.hotToneNote.zh.replace('{name}', '')))
+  assert.ok(line !== undefined, '选了语气就要在摘要里点名，不能是隐形设置')
+  assert.ok(line.includes('克制陈述'), line)
+  // 同一件事只说一遍：不再单独再挂一行说明。
+  assert.equal(
+    texts(page).filter((text) => text.includes('语气：')).length,
+    1,
+    '摘要里只出现一次',
+  )
+})
+
 test('热点页：开始页选了写作方式就写一行名字，自动档保持安静', () => {
   const noop = () => {}
   const base = {
@@ -4380,11 +4472,11 @@ test('热点页：开始页选了写作方式就写一行名字，自动档保�
     onGoStart: noop,
   }
   const quiet = internals.HotPage(base)
-  assert.ok(!texts(quiet).some((line) => line.includes('写作方式沿用')), '自动档不该多出一行')
+  assert.ok(!texts(quiet).some((line) => line.includes('写作：')), '自动档不该多出一行')
 
   const entry = internals.writerEntry('khazix-writer', internals.writerOptions(['khazix-writer'], []))
   const page = internals.HotPage({ ...base, writerEntry: entry })
-  const note = texts(page).find((line) => line.includes('写作方式沿用开始页'))
+  const note = texts(page).find((line) => line.includes('写作：'))
   assert.ok(note !== undefined, '选了写作方式就要把这件事摆出来，不能是隐形设置')
   assert.ok(note.includes(entry.title.zh), '名字要能读出来')
 })
@@ -5023,8 +5115,11 @@ test('音色试听：旧音频的迟到事件不会覆盖当前状态（切音�
   await settle()
   const button = byClass(ctx.tree, 'mcs-voice-play')
   assert.equal(button.props['aria-pressed'], 'false')
+  // 迟到的 error 既不能改按钮状态，也不该冒出一行提示：可用时这一行本来就不画，
+  // 「试听失败」只在真的失败时出现。
+  assert.equal(byClass(ctx.tree, 'mcs-voice-hint'), undefined, '迟到的事件不该凭空冒出一行提示')
   assert.ok(
-    texts(ctx.tree).join(' ').includes(internals.COPY.voicePreviewHint.zh),
+    !texts(ctx.tree).join(' ').includes(internals.COPY.voicePreviewFailed.zh),
     '迟到的 error 不能把提示改成「试听失败」',
   )
 })
@@ -5076,7 +5171,9 @@ test('写作方式：装了的技能才出现，选项来自清单', () => {
   assert.ok(all.includes(internals.WRITERS[1].title.zh), '装了的技能要列出来')
   assert.ok(!all.includes(internals.WRITERS[2].title.zh), '没装的不该出现')
   // 默认停在「自动」，说明文字解释默认档做了什么。
-  assert.ok(all.includes(internals.COPY.writerAutoNote.zh))
+  // 自动档不再解释「不指定写作技能会怎样」：整组只剩标题 + 胶囊。
+  assert.equal(internals.COPY.writerAutoNote, undefined, '自动档的说明段已移除')
+  assert.equal(byClassAll(tree, 'mcs-note').length, 0, '自动档不该多出一行说明')
 })
 
 test('写作方式：选了具体技能，读屏名与指令都要带上', () => {
@@ -5347,7 +5444,9 @@ test('写作方式：选中具体技能时显示它自己的说明，不只是�
   })
   const all = texts(view)
   assert.ok(all.includes(writer.desc.zh), '两个写作技能的区别要写在界面上')
-  assert.ok(all.includes(internals.COPY.writerPinnedNote.zh), '仍然保留「会写进指令」的说明')
+  // 只留选中那条自己的口气说明，不再补「选完会写进指令」。
+  assert.equal(internals.COPY.writerPinnedNote, undefined, '「会写进指令」那段已移除')
+  assert.equal(byClassAll(view, 'mcs-note').length, 1, '选中具体技能时只留它自己那一行说明')
 })
 
 
@@ -5575,7 +5674,8 @@ test('TonePicker：自动 + 每条一个单选，说明行跟着选择走', () =
   const radios = byRole(autoTree, 'radio')
   assert.deepEqual(radios.map((radio) => radio.props['aria-checked']), [true, false, false, false])
   assert.deepEqual(radios.map((radio) => radio.props.id), ['t-tone-auto', 't-tone-restrained', 't-tone-plain-talk', 't-tone-p-aaaaaaaa'])
-  assert.ok(texts(autoTree).includes(internals.COPY.tonesAutoNote.zh), '自动档要说明「不加语气规范」')
+  assert.equal(internals.COPY.tonesAutoNote, undefined, '自动档的说明段已移除')
+  assert.equal(byClassAll(autoTree, 'mcs-note').length, 0, '自动档只剩胶囊，不再多一行说明')
 
   const picked = internals.TonePicker({ tones, tone: 'restrained', onTone: () => {}, text: zhLeaf, baseId: 't' })
   const pickedRadios = byRole(picked, 'radio')
@@ -5587,16 +5687,29 @@ test('TonePicker：自动 + 每条一个单选，说明行跟着选择走', () =
   assert.equal(texts(picked).filter((line) => line.includes(internals.COPY.tonesPinnedClause.zh)).length, 1, '同一件事只说一遍')
 })
 
-test('TonePicker：没有管理入口时整块不渲染，不画一颗点不动的按钮', () => {
+test('TonePicker：「管理语气库」入口还在，但和摘要同一行，不另占一段', () => {
   const tones = toneFixture()
-  const withManage = internals.TonePicker({
-    tones, tone: internals.DEFAULT_TONE, onTone: () => {}, text: zhLeaf, baseId: 't', onManage: () => {},
+  let opened = 0
+  const view = internals.TonePicker({
+    tones,
+    tone: internals.DEFAULT_TONE,
+    onTone: () => {},
+    text: zhLeaf,
+    baseId: 't',
+    onManage: () => {
+      opened += 1
+    },
   })
-  const manage = byClass(withManage, 'mcs-ghost')
-  assert.equal(manage.props.disabled, undefined)
-  assert.equal(typeof manage.props.onClick, 'function')
-  const without = internals.TonePicker({ tones, tone: internals.DEFAULT_TONE, onTone: () => {}, text: zhLeaf, baseId: 't' })
-  assert.equal(byClass(without, 'mcs-ghost'), undefined, '没有入口就别画按钮')
+  const line = byClass(view, 'mcs-tone-line')
+  assert.ok(line !== undefined, '摘要与管理入口在同一行')
+  const manage = flatten(line).find((element) => element.type === 'button')
+  assert.ok(manage !== undefined, '入口不能因为收敛版面而消失')
+  assert.equal(texts(manage)[0], internals.COPY.tonesManage.zh)
+  manage.props.onClick()
+  assert.equal(opened, 1)
+  // 没有语气库接口（老宿主）时不画这颗按钮：点了只会报错。
+  const legacy = internals.TonePicker({ tones, tone: internals.DEFAULT_TONE, onTone: () => {}, text: zhLeaf, baseId: 't' })
+  assert.equal(byClass(legacy, 'mcs-tone-line'), undefined, '自动档 + 没入口时整行不画')
 })
 
 test('语气库页：系统页签列内置条目，来源徽章与字数都在', () => {

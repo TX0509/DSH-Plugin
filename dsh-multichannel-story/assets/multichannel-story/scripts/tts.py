@@ -785,6 +785,56 @@ def no_credentials_hint(provider):
             "  只用免费内置音色可以不改（spec 里 provider 留 edge）。")
 
 
+def _current_umask():
+    """读取当前进程 umask（POSIX）。"""
+    mask = os.umask(0)
+    os.umask(mask)
+    return mask
+
+
+def _umask_mode():
+    """普通输出文件应有的权限：0o666 & ~umask（umask 022 时即 0644）。"""
+    return 0o666 & ~_current_umask()
+
+
+def _chmod_umask(path):
+    """POSIX 上把最终产物权限恢复成 0o666 & ~umask；Windows 跳过。"""
+    if os.name == "nt":
+        return
+    try:
+        os.chmod(path, _umask_mode())
+    except OSError:
+        pass
+
+
+def _new_temp_file(directory, prefix, suffix):
+    """在同一目录新建独占的随机临时文件（mkstemp：O_EXCL + 0600），返回 (fd, path)。
+
+    不能再用固定的 `vo.mp3.tmp` / `vo.mp3.json.tmp`：目录里若预先放了同名符号链接，
+    ffmpeg 或 open() 会顺着链接写到别处。随机文件名 + 独占创建即使链接还在也不会被跟随。
+    mkstemp 固定建 0600 文件；POSIX 上按当前 umask 调成普通输出文件权限（umask 022 → 0644），
+    这样直接按路径写入的 provider / ffmpeg 落盘后的产物权限与以前一致。
+    """
+    try:
+        fd, path = tempfile.mkstemp(prefix=prefix, suffix=suffix, dir=directory)
+    except OSError as error:
+        sys.exit(f"无法在输出目录创建临时文件：{directory}（{error}）")
+    if os.name != "nt":
+        try:
+            os.fchmod(fd, _umask_mode())
+        except OSError as error:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+            try:
+                os.remove(path)
+            except OSError:
+                pass
+            sys.exit(f"无法设置临时文件权限：{path}（{error}）")
+    return fd, path
+
+
 def synthesize_with_retry(index, sid, text, provider, voice, rate, pitch, path):
     """单句合成：最多 3 次尝试，退避 0.5s / 1s；仍失败就给出可操作的退出信息。"""
     last_error = None
@@ -881,12 +931,14 @@ def main():
             os.makedirs(os.path.dirname(out), exist_ok=True)
         except OSError as error:
             sys.exit(f"输出目录无法创建：{os.path.dirname(out)}（{error}）")
-        tmp = f"{out}.{os.getpid()}.part"
+        tmp_fd, tmp = _new_temp_file(os.path.dirname(out), ".vo-", ".part")
+        os.close(tmp_fd)
         try:
             synthesize(args.provider, args.text.strip(), voice, args.rate, args.pitch, tmp)
             if not os.path.exists(tmp) or os.path.getsize(tmp) == 0:
                 raise ProviderError("合成结果为空")
             os.replace(tmp, out)
+            _chmod_umask(out)
         except ProviderAuthError as error:
             sys.exit(f"试听合成失败：上游拒绝了 API Key（unauthorized）：{error}")
         except ProviderError as error:
@@ -946,8 +998,10 @@ def main():
         except OSError as e:
             sys.exit(f"--workdir 无法创建：{args.workdir}（{e}）")
 
-    out_tmp = out_path + ".tmp"
-    side_tmp = out_side + ".tmp"
+    out_dir = os.path.dirname(out_path)
+    out_tmp = None
+    side_tmp = None
+    side_fd = None
     work = None
     try:
         work = tempfile.mkdtemp(prefix="tts-", dir=args.workdir)
@@ -996,7 +1050,9 @@ def main():
                 print("  - " + p, file=sys.stderr)
             return 1
 
-        # 混音：先写 out.tmp，校验通过后再 os.replace，失败不会留下半条音轨。
+        # 混音：先写到同目录的随机独占临时文件，校验通过后再 os.replace，失败不会留下半条音轨。
+        out_fd, out_tmp = _new_temp_file(out_dir, ".vo-", ".mp3.tmp")
+        os.close(out_fd)
         cmd = ["ffmpeg", "-y", "-loglevel", "error"]
         for m in metas:
             cmd += ["-i", os.path.join(work, m["file"])]
@@ -1055,6 +1111,8 @@ def main():
                 warnings.append(f"真峰 {_fmt_db(peak)} dBFS 高于上限 {TRUE_PEAK_LIMIT} dBFS（有削波风险）")
 
         os.replace(out_tmp, out_path)
+        out_tmp = None
+        _chmod_umask(out_path)
         side = {
             "provider": spec["provider"],
             "voice": spec["voice"],
@@ -1070,10 +1128,14 @@ def main():
                          "measured_TP": peak if peak is not None and math.isfinite(peak) else None},
             "segments": metas,
         }
-        with open(side_tmp, "w", encoding="utf-8") as f:
+        side_fd, side_tmp = _new_temp_file(out_dir, ".vo-side-", ".json.tmp")
+        with os.fdopen(side_fd, "w", encoding="utf-8") as f:
+            side_fd = None
             json.dump(side, f, ensure_ascii=False, indent=1)
             f.write("\n")
         os.replace(side_tmp, out_side)
+        side_tmp = None
+        _chmod_umask(out_side)
 
         print(f"\n✓ 生成 {args.out}  {out_dur:.2f}s / total_duration {total:.2f}s")
         print(f"  响度 {_fmt_db(lufs)} LUFS（目标 {loud['I']} ±{LOUDNESS_TOLERANCE}）"
@@ -1084,7 +1146,14 @@ def main():
         return 0
     finally:
         # 失败时也清掉半成品，避免下次被 --force 保护挡在门外。
+        if side_fd is not None:
+            try:
+                os.close(side_fd)
+            except OSError:
+                pass
         for leftover in (out_tmp, side_tmp):
+            if leftover is None:
+                continue
             try:
                 os.remove(leftover)
             except OSError:

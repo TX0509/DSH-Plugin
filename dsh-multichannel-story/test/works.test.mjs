@@ -350,6 +350,33 @@ test('扫描：超过上限时截断并标记', (t) => {
   assert.equal(truncated, true)
 })
 
+test('扫描：先按 updatedAt 排序再取前 MAX_WORKS，名字靠后的新作品不被目录名顺序挤掉', (t) => {
+  const root = tempDir(t, 'mcs-root-')
+  const total = MAX_WORKS + 2
+  for (let index = 0; index < total; index += 1) {
+    // 旧作品的名字排在前面（a-*），最新的两份名字排在最后（z-*）：
+    // 若边按名字扫描边截断，它们会被前 MAX_WORKS 条旧作品挡在门外。
+    const newest = index >= MAX_WORKS
+    const name = newest
+      ? `z-new-${String(index).padStart(2, '0')}`
+      : `a-old-${String(index).padStart(2, '0')}`
+    const file = join(root, name, 'index.html')
+    put(file, 'x')
+    touch(file, newest ? 10 + (total - index) : 10_000 + index)
+  }
+  const { items, total: count, truncated } = scanWorks(root)
+  assert.equal(count, total)
+  assert.equal(items.length, MAX_WORKS)
+  assert.equal(truncated, true)
+  assert.deepEqual(
+    items.slice(0, 2).map((work) => work.id),
+    [`z-new-${String(total - 1).padStart(2, '0')}`, `z-new-${String(total - 2).padStart(2, '0')}`],
+    '最新两份作品必须排在列表最前',
+  )
+  assert.equal(items[0].updatedAt > items[1].updatedAt, true, '按更新时间倒序')
+  assert.equal(items.some((work) => work.id.startsWith('z-new-')), true)
+})
+
 test('describeWork：不是项目目录就返回 null', (t) => {
   const dir = tempDir(t, 'mcs-dir-')
   assert.equal(describeWork(dir, 'empty'), null)
@@ -416,6 +443,26 @@ test('文件服务：作品目录本身是链接、指到存放位置外时也�
   // 但即使有人直接拼 URL，文件服务也必须拒绝——这是第二层。
   assert.equal(resolveWorkFile(root, 'linked-work', 'secret.txt'), null)
   assert.equal(resolveWorkFile(root, 'linked-work', 'index.html'), null)
+})
+
+test('文件服务：作品目录是存放位置自身的符号链接别名时拒绝', (t) => {
+  const root = tempDir(t, 'mcs-root-')
+  put(join(root, 'real-work', 'index.html'), '<html></html>')
+  put(join(root, 'real-work', 'secret.txt'), 'top secret')
+  try {
+    linkDir(root, join(root, 'root-alias'))
+  } catch {
+    t.skip('这个平台/权限不允许建符号链接')
+    return
+  }
+  // root-alias → root 本身：realWork === realRoot。不拒绝的话
+  // `/works/root-alias/real-work/secret.txt` 会被当成合法作品文件读出去。
+  assert.equal(resolveWorkFile(root, 'root-alias', 'real-work/index.html'), null)
+  assert.equal(resolveWorkFile(root, 'root-alias', 'real-work/secret.txt'), null)
+  // 真实作品照常可读。
+  const hit = resolveWorkFile(root, 'real-work', 'index.html')
+  assert.ok(hit !== null)
+  assert.equal(hit.file, realpathSync(join(root, 'real-work', 'index.html')))
 })
 
 // ---------------------------------------------------------------- 风格 / 配色

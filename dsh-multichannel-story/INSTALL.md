@@ -6,8 +6,19 @@ Host 半区只向 `ctx.skills` 注册一个技能；客户端半区提供**可�
 
 ## 1. 前提
 
-- DSH `0.2.2-rc.5`（或满足 `engines.dsh` 的版本），Node `>= 20`。
+- DSH `0.2.2-rc.5 || 0.3.0-rc.2`（与 `package.json` 的 `engines.dsh` 一致，只声明这两个实测版本），Node `>= 20`。
 - 本插件目录保持在本机固定位置（安装方式是 `link:`，挪走会让 profile 里的引用悬空）。
+
+**兼容性与验证状态**
+
+| 宿主 / 环境 | 状态 |
+| --- | --- |
+| DSH `0.3.0-rc.2`（本轮，当前环境：macOS 应用外壳） | 在当前 `0.3.0-rc.2` 环境完成**自动化测试、包检查、登记检查与未鉴权路由探测**（自动化测试使用 Node v26.13.0；`/multichannel-story/api/works` 无凭据返回 401，伪造跨站 `Origin` / `Host` 返回 403）；**真实宿主界面与 Desktop 重启未验证** |
+| DSH `0.2.2-rc.5` | 既有记录：源码契约核对、当时环境的 Web 宿主界面验证与截图；本轮没有在 Desktop 真机上复测这些界面项 |
+| Windows 11（Node v24） | 既有轮次的单测、静态检查与作品接口真实 HTTP 冒烟；**本轮未在 Windows 复测**，宿主窗口内的界面渲染仍未验证 |
+| Linux | 未验证 |
+
+`engines.dsh` 用精确集合 `0.2.2-rc.5 || 0.3.0-rc.2` 只声明两个实测版本。DSH 校验时使用 semver 的 `includePrerelease: true`；在此语义下只有 `0.2.2-rc.5` 与 `0.3.0-rc.2` 满足，`0.2.2-rc.6`、`0.2.3-rc.1`、`0.3.0-rc.0`、`0.3.0-rc.1`、`0.3.0-rc.3` 与正式版 `0.3.0` 都被排除（之前的范围写法会在 `includePrerelease: true` 下误放其中未验证的预发布版）。`0.2.2-rc.1` 只按文档核对过等价性、没有实机运行，同样不在声明集合内。
 
 ## 2. 安装到 Desktop 与 Web
 
@@ -17,7 +28,7 @@ Host 半区只向 `ctx.skills` 注册一个技能；客户端半区提供**可�
 plugin_manager(action="install_bundle", target="<本插件目录的绝对路径>")
 ```
 
-`plugin_manager` 会把包放进目标 profile 的 `node_modules`、把包名写进 `dsh.profile.bundles`，并立即激活。
+`plugin_manager` 会把包放进目标 profile 的 `node_modules`、把包名写进 `dsh.profile.bundles`；写完后仍需宿主重新加载或完全重启才会稳定生效（Desktop 必须完全退出再打开），不要把它当作立即激活。
 
 或者用本仓库的双端安装脚本（不需要 pnpm，也不依赖 `plugin_manager`）：
 
@@ -25,7 +36,7 @@ plugin_manager(action="install_bundle", target="<本插件目录的绝对路径>
 cd <本插件目录>
 node scripts/install.mjs              # 默认处理 web 与 desktop 两个 profile
 node scripts/install.mjs --profile web
-node scripts/install.mjs --check      # 只检查，不改文件
+node scripts/install.mjs --check      # 只核对链接与登记，不改文件（不验证宿主加载）
 node scripts/install.mjs --dry-run    # 只打印计划
 ```
 
@@ -38,7 +49,7 @@ node scripts/install.mjs --dry-run    # 只打印计划
 
 **Desktop 用户请先完全退出应用（⌘Q）再运行脚本**：profile 由 Electron 独占管理，应用运行中的写入可能在退出时被回写覆盖（安装器会以冲突报错并回滚，但最好别触发）。
 
-**安装或升级后请完全退出并重新打开 DSH。** Desktop 只刷新页面不会重建 bundle；Web 端通常刷新即可，但重启更稳。
+**安装或升级后请完全退出并重新打开 DSH。** Desktop 只刷新页面不会重建 bundle 与客户端模块；Web 端也请重启以确保新的 bundle 列表生效。还没重启时界面上的旧状态不能用来判断安装是否成功。
 
 ## 2.1 按平台安装
 
@@ -71,7 +82,7 @@ node scripts\install.mjs             # 建的是 junction（通常不需要管�
 - 新建会话，技能目录里应有 `multichannel-story`；输入 `/multichannel-story` 可直接调用。
 - 若本机还有手工安装的 `~/.agents/skills/multichannel-story`，**加载的是那份用户副本**（用户级 rank 500 优先于插件的 bundled 600）。要确认插件里的副本生效，先把用户目录那份改名，再重启 DSH 看技能目录。
 - 左侧边栏出现「内容工作台」入口，点开是插件页面（产物说明 + 「开始做一条内容」+ 入口开关）。
-- 命令行自检：`node scripts/install.mjs --check`。
+- 命令行自检：`node scripts/install.mjs --check`。它**只核对 `node_modules` 链接指向与 profile 的 `dependencies` / `dsh.profile.bundles` 登记，不验证宿主能否加载插件，也不验证宿主版本是否兼容**；它会尝试探测本机宿主版本并打印插件的 `engines.dsh` 作为提示，但最终是否加载仍以完全重启后的 **设置 → 插件** 与开发者工具为准。
 - 仓库自检（两端都适用）：`node --test`、`node scripts/check-package.cjs .`、`node assets/multichannel-story/scripts/mcs.mjs preflight --page --cards`。
 
 Windows 上额外看这几项（本轮没有 Windows 真机，这部分是给你照着走的清单）：
@@ -79,7 +90,7 @@ Windows 上额外看这几项（本轮没有 Windows 真机，这部分是给你
 | 检查 | 期望 |
 | --- | --- |
 | `dir "%USERPROFILE%\.dsh\profiles\desktop\node_modules"` | `dsh-multichannel-story` 是 `<JUNCTION>`，不是真实目录 |
-| `node --test` | 全部通过；1 项「真实上游比对」按设计跳过（需要 `MCS_REQUIRE_UPSTREAM=1`）。缺 Python 的机器上 `tts` / `scaffold` 两组会整组跳过（共约 31 项从未跑过）——这不是失败，但别把它当成「Python 链路已验证」 |
+| `node --test` | 应全部通过（本轮未在 Windows 复测）；「真实上游比对」按设计需要 `MCS_REQUIRE_UPSTREAM=1` 才跑，缺 Python 时 `tts` / `scaffold` 相关用例会跳过——跳过不是失败，但别把它们当成「Python 链路已验证」 |
 | `node assets/multichannel-story/scripts/mcs.mjs preflight --page --cards` | 缺哪个依赖就照输出的安装命令补（winget / pip） |
 | 工作台「风格与配色」 | 色卡能点、方向键能换档、窄面板自动换行 |
 | 工作台左侧导航 | 品牌下方是分组「创作」（开始 / 热点 / 作品），设置固定在列底部，当前页是实心墨色行；把面板拉窄到 880px 以下会收成顶部一行（断点理由见插件 README） |
@@ -90,13 +101,13 @@ Windows 上额外看这几项（本轮没有 Windows 真机，这部分是给你
 - 左侧边栏出现「内容工作台」入口，点开是工作台：左侧一列导航（分组「创作」：开始 / 热点 / 作品，底部固定：设置），右侧是内容。热点页见 3.3。开始页 = 三档产物预设（每张卡片右端一张装饰缩略图）+ 风格与配色 + 成片规格与音色（**只在「含视频」档位出现**：四个平台档 + 自定义宽高、八个音色 + 一个「试听」按钮）+ 「开始」按钮（可见文字只有「开始」）+ 一行状态提示（导语、检查清单、四步流程与提示词预览都已移除）；作品页见 3.2；设置页是两个分组标题（`入口与偏好` + `存放位置`，15px，不是页面大标题）。
 - 缩略图是**内联 SVG 线稿**（图形数据在 `client.js`，包内没有图片文件），颜色跟随主题 token，所以亮色/暗色都不需要另配图。**看不到缩略图**时先确认插件已装到当前 profile、并已完全重启；当前版本以 **设置 → 插件** 里显示的为准，不要照本文件里的版本号。
 - 主按钮写进草稿的是**自然语言指令**（点名 `multichannel-story` 技能），不是斜杠命令：这样已有草稿时追加进去也能生效；斜杠命令仍可手动输入。指令末尾会另起一段留一行内容占位「（内容：把文章全文贴在这里，或把文件上传到输入框；有推文 / 网页链接、原帖截图也一并贴进来，贴完再发送）」——写入的是模板，内容仍要你自己给：贴正文、用输入框自带的上传/附件，或把 X/推文链接与现成截图贴进来。
-- 「试听」用**成片同一个引擎、同一个声音**（同 provider / voice id、同 `rate`/`pitch`）合成一句台词，由 Host 调用技能里的同一份 `tts.py --synth-one` 生成、落盘缓存到 `$DSH_HOME/multichannel-story/voice-samples/`，每个音色只生成一次。默认引擎 `edge` 需要本机 `python3 -c "import edge_tts"` 能过（`python3 -m pip install edge-tts`）；没装时按钮变成「重新检测」并写明原因，点一下会重新探测，**不影响「开始」**；装好后不用重启 DSH、也不用刷新页面，再点一下即可（Host 侧结果缓存 30 秒）。多个 python 时用 `DSH_PYTHON=/path/to/python` 指定，见 3.5（也会自动找 `~/.local/opt/*/bin/python3` 与 Homebrew 前缀）。
+- 「试听」用**成片同一个引擎、同一个声音**（同 provider / voice id、同 `rate`/`pitch`）合成一句台词，由 Host 调用技能里的同一份 `tts.py --synth-one` 生成、落盘缓存到 `$DSH_HOME/multichannel-story/voice-samples/`，每个音色只生成一次。默认引擎 `edge` 需要本机 `python3 -c "import edge_tts"` 能过（`python3 -m pip install edge-tts`）；没装时按钮变成「重新检测」并写明原因，点一下会重新探测，**不影响「开始」**；装好后不用重启 DSH、也不用刷新页面，再点一下即可（Host 侧结果缓存 30 秒）。多个 python 时用 `DSH_PYTHON=/path/to/python` 指定，见插件 README 的「音色试听」一节（也会自动找 `~/.local/opt/*/bin/python3` 与 Homebrew 前缀）。
 - **换引擎（可选）**：在 工作台 → 设置 →「配音引擎」里粘贴 Key 并保存（也可以手写 `$DSH_HOME/multichannel-story/tts.json`）；保存后开始页会多出「配音引擎」一组（换引擎会一起换成该引擎的音色）；试听与成片都读同一份配置，Key 不会离开 Host 半区。写法和自检命令见 `README.md` 的「配音引擎」一节。没填 Key 的引擎不会出现，默认仍是免费的 edge。
 - 若装了 `dsh-better-sidebar`，右侧栏也会多一个同名标签页（没装自动跳过）。
 - 默认显示入口；工作台里的开关与 **设置 → 插件 → 内容工作台 → 配置** 里的开关是同一个偏好。
 - 关掉入口只是隐藏 UI：`/multichannel-story` 和技能目录里那一条始终可用；关掉时若正停在工作台会自动回到会话。
 - 偏好存在浏览器 `localStorage`（键 `dsh-multichannel-story:sidebar-entry`，值 `on`/`off`）。换浏览器或换机器后会回到默认（显示）。
-- 想彻底去掉入口与工作台：停用或卸载插件；客户端半区随插件激活/卸载自动注册和注销。
+- 想彻底去掉入口与工作台：停用或卸载插件；客户端半区随插件激活/卸载自动注册和注销，停用/卸载后要宿主重新加载或完全重启才稳定生效（见第 4 节）。
 
 ## 3.2 存放位置与作品页
 
@@ -106,7 +117,7 @@ Windows 上额外看这几项（本轮没有 Windows 真机，这部分是给你
 - 作品 = 存放位置下的一个子目录（含顶层 HTML、`cards/output/` 图片、顶层 mp4 或 pdf 任一即可）。**没有登记步骤**：磁盘上删掉目录，列表里就没了。
 - 作品页是封面卡片网格：点封面在面板里打开预览（网页 / 长图 / PDF / 视频，网页产物右下角自带配色与字体设置），底部文件条可在同一份作品的产物之间切换；「做同款」按这套风格新开一条，「继续编辑」在这份作品的原目录上接着改（这两个动作都会把存放位置复用/登记成一个工作区，会话才写得进作品目录），「删除」先把目录改名移进 `<存放位置>/.trash/`（作品页不再列出，文件还在，可手动拖回）。先要一次确认，不会一键销毁。
 - 作品接口沿用宿主的准入（Host/Origin 围栏 + 浏览器会话），所以**直接用 `curl` 访问会得到 401/403**，这属于预期，不是坏了；要看接口内容请在登录后的页面里访问，或临时用宿主提供的调试方式。
-- 卸载插件**不会**删除存放位置、里面的作品，或 `config.json`；要清理请自己删。
+- 卸载插件**不会**自动删除存放位置、里面的作品、`config.json`（存放位置）、`tones.json`（个人语气库）或自持技能池 `skills/`；共享的 `voice-samples/` 与 `tts.json` 只有在卸载脚本确认所有 profile 都不再安装时才清理，条件见第 4 节。
 - 作品页依赖宿主提供 Web 服务。纯 CLI / headless 宿主上这一页会写「这个宿主没提供作品接口」，技能与「开始」页不受影响。
 
 ## 3.3 热点页（两个来源可切，个人自用）
@@ -162,7 +173,14 @@ node scripts/install.mjs --uninstall
 # plugin_manager(action="remove_bundle", target="dsh-multichannel-story")
 ```
 
-卸载后技能立即从目录消失；profile `package.json` 的备份文件可以手动删除（它们只在排障时有用）。脚本卸载时还会顺手清掉音色试听缓存 `$DSH_HOME/multichannel-story/voice-samples`（不动 `config.json` 里的存放位置，也不动作品）；用应用内插件管理卸载时不会删这份缓存，可手动 `rm -rf`。卸载写盘失败时会还原登记并保留链接，不会留下「登记没了、链接还在」的孤儿。
+停用或卸载后不要假设当前界面立即变化：宿主需要重新加载或完全重启，插件与技能才会稳定退出目录与界面；Desktop 必须完全退出（⌘Q）再打开，只刷新页面不够。profile `package.json` 的备份文件可以手动删除（它们只在排障时有用）。卸载写盘失败时会还原登记并保留链接，不会留下「登记没了、链接还在」的孤儿。
+
+**脚本卸载时的清理规则**（`install.mjs --uninstall`）：
+
+- 只有当选中的与检测到的**所有 profile 都不再安装本插件**（`node_modules` 入口、`dsh.profile.bundles` 与 `dependencies` 登记都已没有；读不出来的 profile 保守视为仍安装），并且本次卸载没有任何 profile 失败时，才清理共享的 `$DSH_HOME/multichannel-story/voice-samples/` 试听缓存，并删除同目录的 `tts.json`（其中含明文配音 Key）。清理失败只给出 `[warn]`，不算卸载失败，可按提示手动删。
+- 只要还有任一 profile 仍安装着本插件（例如只卸了 `web`、Desktop 仍在用；或本轮只对某个 profile 执行卸载而另一个仍保留安装），`voice-samples/` 与 `tts.json` **都会保留**，不会把另一端还在用的试听缓存或 Key 清掉；等最后一个 profile 也卸载成功时再一起清理。`--dry-run` 只预演，不清理任何文件。
+- **始终不会自动删除**：`$DSH_HOME/multichannel-story/config.json`（存放位置）、`tones.json`（你自建的语气库）、`skills/`（自持技能池副本），以及存放位置里的作品和 `.trash/`。需要清理时请手动删除这些文件/目录。
+- 用应用内插件管理停用或卸载不经过安装脚本，也不会自动删除 `voice-samples/` 或 `tts.json`；可在完全退出 DSH 后手动删除缓存目录与 `tts.json`（Windows 在 `%USERPROFILE%\.dsh\multichannel-story\` 下，其他环境在 `$DSH_HOME/multichannel-story/` 下）。
 
 ## 5. 换机 / 迁移
 
@@ -175,7 +193,7 @@ node scripts/install.mjs --uninstall
 
 | 现象 | 原因 / 处理 |
 | --- | --- |
-| 插件列表里看不到这一行 | 没装到当前 profile；或装完没有完全重启 DSH。先 `node scripts/install.mjs --check` |
+| 插件列表里看不到这一行 | 没装到当前 profile；或装完没有完全重启 DSH；或当前宿主版本不在已验证的 `engines.dsh` 范围内。先 `node scripts/install.mjs --check`（只验证链接与登记，不验证宿主加载），再完全重启后核对插件列表与开发者工具 |
 | 卸载时报「是真实目录（复制式安装）」 | `node_modules/dsh-multichannel-story` 不是链接而是拷贝（`plugin_manager` 或手动 `cp` 装的）。安装器不会删用户目录：确认要卸载就手动删掉该目录，再跑 `--uninstall` 清登记 |
 | 卸载时报「链接指向…不是本插件目录」 | 那个 profile 当前装的是另一个 checkout。去它自己的目录执行 `--uninstall`，或先手动删除链接；安装器不会替你清掉别人的链接与登记 |
 | 技能在目录里但加载失败 | 插件目录被移动/删除，或 `assets/multichannel-story/SKILL.md` 丢失/带 BOM。重新安装或重跑 `node scripts/sync-assets.mjs` |

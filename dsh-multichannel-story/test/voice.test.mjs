@@ -434,6 +434,113 @@ test('sample：同一音色并发只生成一次（单飞）', async (t) => {
   assert.equal(generationCalls, 1, '并发三次只跑一次 python')
 })
 
+test('reset：保存 Key 时只清探测缓存，不清在途单飞，不会重复合成同一音色', async (t) => {
+  const dir = tempDir(t)
+  const synthChildren = []
+  let synthCalls = 0
+  const spawnImpl = (command, args) => {
+    if (isProbeCall(args)) return fakeChild({ code: 0, stdout: '{"available": true, "reason": null}\n' })
+    synthCalls += 1
+    const child = new EventEmitter()
+    child.stdout = new EventEmitter()
+    child.stderr = new EventEmitter()
+    child.kill = () => {}
+    synthChildren.push({ child, args })
+    return child
+  }
+  const service = createVoiceService({ spawnImpl, cacheDir: dir, candidates: [['py1', []]] })
+  const id = VOICE_SAMPLES[2].id
+  const first = service.sample(id)
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  assert.equal(synthChildren.length, 1, '第一路合成已经起来')
+
+  // 模拟设置页保存 Key 触发的 reset：在途任务仍然有效，后一个 sample 必须复用它。
+  service.reset()
+  const second = service.sample(id)
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  assert.equal(synthCalls, 1, 'reset 之后不能为同一音色再起一次合成')
+  assert.equal(synthChildren.length, 1)
+
+  writeOutFile(synthChildren[0].args, 4096)
+  synthChildren[0].child.emit('close', 0)
+  const [a, b] = await Promise.all([first, second])
+  assert.deepEqual(a, b)
+  assert.equal(synthCalls, 1)
+})
+
+test('dispose：杀掉当前探测后不再尝试后续 python 候选，也不再生成或写缓存', async (t) => {
+  const dir = tempDir(t)
+  const spawned = []
+  let killed = null
+  const spawnImpl = (command, args) => {
+    spawned.push({ command, args })
+    const child = new EventEmitter()
+    child.stdout = new EventEmitter()
+    child.stderr = new EventEmitter()
+    child.kill = (signal) => {
+      killed = signal
+      setImmediate(() => child.emit('close', null))
+    }
+    return child
+  }
+  const service = createVoiceService({
+    spawnImpl,
+    cacheDir: dir,
+    candidates: [['py1', []], ['py2', []]],
+  })
+  const id = VOICE_SAMPLES[3].id
+  const pending = service.sample(id).catch((error) => error)
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  assert.deepEqual(spawned.map((item) => item.command), ['py1'], '第一个候选已经被拉起')
+
+  service.dispose()
+  const error = await pending
+  assert.equal(killed, 'SIGKILL')
+  assert.equal(error?.code, 'disposed', '停用后应立刻收束为 disposed')
+  assert.deepEqual(spawned.map((item) => item.command), ['py1'], '不能继续 spawn 第二个候选')
+  assert.equal(spawned.some((item) => isGenerateCall(item.args)), false, '不能发起合成')
+  assert.equal(existsSync(join(dir, `${id}.mp3`)), false, '不能写入缓存')
+  assert.deepEqual(await service.capability(), { available: false, reason: 'disposed' })
+  await assert.rejects(service.sample(id), (failure) => failure.code === 'disposed')
+})
+
+test('dispose：在途 capability 统一收敛成 unavailable/disposed，cachedSample 不再读旧缓存', async (t) => {
+  const dir = tempDir(t)
+  const id = VOICE_SAMPLES[4].id
+  let mode = 'hang'
+  const spawnImpl = (command, args) => {
+    if (isProbeCall(args) && mode === 'ok') return fakeChild({ code: 0, stdout: '{"available": true, "reason": null}\n' })
+    if (isGenerateCall(args) && mode === 'ok') {
+      setImmediate(() => writeOutFile(args, 4096))
+      return fakeChild({ code: 0 })
+    }
+    const child = new EventEmitter()
+    child.stdout = new EventEmitter()
+    child.stderr = new EventEmitter()
+    child.kill = () => {
+      setImmediate(() => child.emit('close', null))
+    }
+    return child
+  }
+  const service = createVoiceService({ spawnImpl, cacheDir: dir, candidates: [['py1', []]] })
+  // 先探测在途时 dispose：capability 不应 reject。
+  const pending = service.capability('edge').then((value) => ({ value }), (error) => ({ error }))
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  service.dispose()
+  const settled = await pending
+  assert.equal(settled.error, undefined, 'capability 对外不应因 dispose 而 reject')
+  assert.deepEqual(settled.value, { available: false, reason: 'disposed' })
+
+  // 另起一个已生成样本的实例：dispose 后 cachedSample 不能再从磁盘/内存复活旧样本。
+  mode = 'ok'
+  const second = createVoiceService({ spawnImpl, cacheDir: dir, candidates: [['py1', []]] })
+  await second.sample(id)
+  assert.ok(second.cachedSample(id), 'dispose 前缓存可用')
+  second.dispose()
+  assert.equal(second.cachedSample(id), null, 'dispose 后实例永久失效')
+  await assert.rejects(second.sample(id), (failure) => failure.code === 'disposed')
+})
+
 test('sample：没有可用 python 时抛出可解释的依赖错误（不是笼统失败）', async (t) => {
   const dir = tempDir(t)
   const service = createVoiceService({ spawnImpl: makeSpawn(t, { probe: 'missing' }), cacheDir: dir })

@@ -8,7 +8,8 @@ const { hashFile } = require('./asset-hash.cjs')
 const assetIgnore = require('./asset-ignore.cjs')
 
 const { splitThemes } = require(path.join(__dirname, 'theme-block.cjs'))
-const { auditPlatform } = require(path.join(__dirname, 'platform-audit.cjs'))
+const { auditPlatform, rootRuntimeModules } = require(path.join(__dirname, 'platform-audit.cjs'))
+const { scanJavaScript } = require(path.join(__dirname, 'js-source-scan.cjs'))
 
 const pkg = path.resolve(process.argv[2] ?? '.')
 let problems = 0
@@ -42,14 +43,101 @@ check(
   (manifest.files ?? []).some((entry) => typeof entry === 'string' && entry.startsWith('locale/')),
   'files[] 里需要有以 locale/ 开头的条目',
 )
-// files[] 漏掉运行时模块时，打包产物会少文件、插件加载直接 ERR_MODULE_NOT_FOUND。
-// 这里按 index.js 的顶层相对 import 兜底：新加的本地模块必须同时进 files[]。
-const localImports = [...read('index.js').matchAll(/from\s+'\.\/([\w.-]+\.js)'/gu)].map((match) => match[1])
-const uncoveredImports = localImports.filter((name) => !(manifest.files ?? []).includes(name))
-check('files[] covers index.js imports', uncoveredImports.length === 0, uncoveredImports.join(', '))
+// files[] 漏掉运行时模块或数据文件时，打包产物会少文件、插件加载直接 ERR_MODULE_NOT_FOUND
+// 或运行到一半才报 ENOENT。下面用词法扫描器从代码 token 中提取依赖：
+// 注释、普通字符串、无插值模板与正则里的 import/require 文本不算调用；
+// 静态 import/export ... from、副作用 import、动态 import() 与 require() 都扫，
+// 动态调用的参数支持无插值模板、字符串字面量与简单 + 拼接；无法静态求值的动态调用直接失败。
+const rootRuntime = rootRuntimeModules(pkg)
+const normalizeEntry = (entry) => String(entry).replace(/^\.\//u, '').replace(/\/+$/u, '')
+const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')
+const globRegExp = (pattern) => {
+  const segments = normalizeEntry(pattern).split('/').filter((segment) => segment !== '')
+  let regex = '^'
+  for (let index = 0; index < segments.length; index += 1) {
+    const segment = segments[index]
+    if (segment === '**') {
+      // `**` 是完整路径段：后面还有段时可匹配零个或多个目录，末尾时匹配其余路径。
+      regex += index === segments.length - 1 ? '.*' : '(?:[^/]+/)*'
+      continue
+    }
+    for (const ch of segment) {
+      if (ch === '*') regex += '[^/]*'
+      else if (ch === '?') regex += '[^/]'
+      else regex += escapeRegExp(ch)
+    }
+    if (index < segments.length - 1) regex += '/'
+  }
+  return new RegExp(`${regex}$`, 'u')
+}
+const coveredByFiles = (relative) => (manifest.files ?? []).some((entry) => {
+  if (typeof entry !== 'string' || entry === '') return false
+  const normalized = normalizeEntry(entry)
+  if (normalized === relative) return true
+  // npm 的目录条目会递归包含目录下的所有文件；只在磁盘上确实是包内目录时才算。
+  const abs = path.join(pkg, normalized)
+  if (relative.startsWith(`${normalized}/`) && fs.existsSync(abs) && fs.statSync(abs).isDirectory()) return true
+  // glob 按路径段匹配：`*` 不跨 `/`，`**` 跨目录，`?` 匹配单个非 `/` 字符。
+  return /[*?]/u.test(normalized) && globRegExp(normalized).test(relative)
+})
+const unpackedRootRuntime = rootRuntime.filter((name) => !coveredByFiles(name))
+check('files[] covers root runtime modules', unpackedRootRuntime.length === 0, unpackedRootRuntime.join(', '))
+
+const runtimeSources = []
+const sourceScanErrors = []
+for (const file of rootRuntime) {
+  try {
+    runtimeSources.push({ file, ...scanJavaScript(read(file)) })
+  } catch (error) {
+    sourceScanErrors.push(`${file}: ${error.message}`)
+  }
+}
+check('runtime sources lexically scan', sourceScanErrors.length === 0, sourceScanErrors.join('; '))
+const runtimeImports = new Set()
+const unresolvedImports = []
+const unresolvedDynamic = []
+for (const { file, references, unresolvedDynamic: dynamicProblems } of runtimeSources) {
+  for (const problem of dynamicProblems) {
+    // 运行时源码里不允许出现无法静态求值的 import(expr) / require(expr)：fail-closed。
+    unresolvedDynamic.push(`${file} -> ${problem.callee}(${problem.expression})`)
+  }
+  for (const { specifier } of references) {
+    if (!/^\.{1,2}\//u.test(specifier)) continue
+    const clean = specifier.replace(/[?#].*$/u, '')
+    const abs = path.resolve(pkg, clean)
+    const relative = path.relative(pkg, abs).split(path.sep).join('/')
+    const inside = relative !== '' && !relative.startsWith('../') && relative !== '..' && !path.isAbsolute(relative)
+    if (!inside || !fs.existsSync(abs) || !fs.statSync(abs).isFile()) {
+      unresolvedImports.push(`${file} -> ${specifier}`)
+      continue
+    }
+    runtimeImports.add(relative)
+  }
+}
+check('runtime relative imports resolve inside package', unresolvedImports.length === 0, unresolvedImports.join(', '))
+check('runtime dynamic imports are statically analyzable', unresolvedDynamic.length === 0, unresolvedDynamic.join('; '))
+const unpackedImports = [...runtimeImports].sort().filter((relative) => !coveredByFiles(relative))
+check('files[] covers runtime module imports', unpackedImports.length === 0, unpackedImports.join(', '))
+
+// Host 运行时会读的数据文件与技能脚本：缺文件或漏进 files[] 都要在交付前失败。
+const RUNTIME_DATA_FILES = [
+  'tones.builtin.json',
+  'assets/multichannel-story/SKILL.md',
+  'assets/multichannel-story/scripts/list-recipes.mjs',
+  'assets/multichannel-story/scripts/mcs.mjs',
+  'assets/multichannel-story/scripts/page-post.mjs',
+  'assets/multichannel-story/scripts/scaffold-video.py',
+  'assets/multichannel-story/scripts/tts.py',
+  'assets/multichannel-story/scripts/video-fonts.mjs',
+]
+const missingRuntimeData = RUNTIME_DATA_FILES.filter((relative) => !fs.existsSync(path.join(pkg, relative)))
+check('runtime data files exist', missingRuntimeData.length === 0, missingRuntimeData.join(', '))
+const unpackedRuntimeData = RUNTIME_DATA_FILES
+  .filter((relative) => fs.existsSync(path.join(pkg, relative)) && !coveredByFiles(relative))
+check('files[] covers runtime data files', unpackedRuntimeData.length === 0, unpackedRuntimeData.join(', '))
 // files[] 里列了但磁盘上不存在的条目，会让 npm pack / 安装后少文件。
 const missingEntries = (manifest.files ?? [])
-  .filter((entry) => !entry.includes('*'))
+  .filter((entry) => !/[*?]/u.test(entry))
   .filter((entry) => !fs.existsSync(path.join(pkg, entry)))
 check('files[] entries exist', missingEntries.length === 0, missingEntries.join(', '))
 
@@ -143,7 +231,7 @@ const hasRawControl = (text) => [...text].some((char) => {
   const code = char.codePointAt(0)
   return code < 9 || (code > 13 && code < 32) || code === 127
 })
-const controlFiles = ['index.js', 'client.js', 'works.js', 'hot.js']
+const controlFiles = rootRuntime
   .filter((file) => fs.existsSync(path.join(pkg, file)))
   .filter((file) => hasRawControl(read(file)))
 check('runtime sources have no raw control bytes', controlFiles.length === 0, controlFiles.join(', '))

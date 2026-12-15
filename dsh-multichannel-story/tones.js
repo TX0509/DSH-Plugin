@@ -362,20 +362,26 @@ export function createToneStore({ dshHome = defaultDshHome(), builtinDir = built
    *
    * @param {object | null} envelope readRaw 读到的整个 JSON 对象
    * @param {unknown[]} entries 完整原始数组
+   * @returns {{ error: string } | undefined} 序列化后超字节上限时返回错误（此时磁盘不会被改动）
    */
   const writeRaw = (envelope, entries) => {
-    mkdirSync(directory, { recursive: true, mode: 0o700 })
     const payload = {
       ...(envelope !== null && typeof envelope === 'object' && !Array.isArray(envelope) ? envelope : {}),
       tones: entries,
     }
     if (!('version' in payload)) payload.version = 1
+    const serialized = `${JSON.stringify(payload, null, 2)}\n`
+    // 检查的是落盘后的 UTF-8 字节数（与 readRaw 的 stats.size 同一把尺子），不是字符数：
+    // 中文一个字 3 字节，按字符数放行会写出一个 readRaw 判为 file-too-large 的文件，整库自锁。
+    // 必须在 mkdir / 建临时文件 / rename 之前拦下，超限时磁盘一个字节都不改。
+    if (Buffer.byteLength(serialized, 'utf8') > MAX_FILE_BYTES) return { error: 'file-too-large' }
+    mkdirSync(directory, { recursive: true, mode: 0o700 })
     const tmp = `${file}.${process.pid}-${Math.random().toString(36).slice(2, 10)}`
     let handle
     try {
       handle = openSync(tmp, 'wx', 0o600)
       try {
-        writeSync(handle, `${JSON.stringify(payload, null, 2)}\n`)
+        writeSync(handle, serialized)
         fsyncSync(handle)
       } finally {
         closeSync(handle)
@@ -411,6 +417,7 @@ export function createToneStore({ dshHome = defaultDshHome(), builtinDir = built
     } catch {
       // 平台不支持目录 fsync
     }
+    return undefined
   }
 
   /**
@@ -439,8 +446,7 @@ export function createToneStore({ dshHome = defaultDshHome(), builtinDir = built
   const commit = (raw, entries) => {
     if (typeof beforeWrite === 'function') beforeWrite(file)
     if (!unchanged(raw.stamp)) return { error: 'conflict' }
-    writeRaw(raw.envelope, entries)
-    return undefined
+    return writeRaw(raw.envelope, entries)
   }
 
   /**
@@ -461,6 +467,9 @@ export function createToneStore({ dshHome = defaultDshHome(), builtinDir = built
     const { tones, positions } = project(raw.entries)
     const updatedAt = new Date().toISOString()
     if (id === '') {
+      // 硬上限按文件里的**原始条数**算（包括界面上认不出来的那些）：到了 MAX_STORE_ENTRIES
+      // 还追加，就会写出第 201 条，下一次 readRaw 直接判 file-too-large，整库自锁。
+      if (raw.entries.length >= MAX_STORE_ENTRIES) return { error: 'file-too-large' }
       // 上限管的是「新建」：文件里原本就超量时，用户仍然可以删掉，只是不能再加。
       if (tones.length >= MAX_PERSONAL_TONES) return { error: 'too-many' }
       // 认不出来（dropped）但 id 形状合法的条目也在文件里，一起算进已用 id：

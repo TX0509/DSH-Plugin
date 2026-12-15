@@ -15,19 +15,24 @@
  * 面板每次请求都现读，所以往池子里放东西不用重启。
  */
 
-import { createHash } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import { homedir } from 'node:os'
 import {
+  closeSync,
   copyFileSync,
   existsSync,
+  fsyncSync,
+  linkSync,
   lstatSync,
   mkdirSync,
+  openSync,
   readFileSync,
   readdirSync,
   realpathSync,
   renameSync,
   rmSync,
   statSync,
+  unlinkSync,
   writeFileSync,
 } from 'node:fs'
 import { join, relative, resolve, sep } from 'node:path'
@@ -47,8 +52,25 @@ export const MAX_DESCRIPTION = 160
 export const MAX_FILES = 400
 export const MAX_BYTES = 40 * 1024 * 1024
 
-/** 技能名就是目录名：小写、数字、连字符，避免大小写不敏感的文件系统上撞名。 */
-const NAME_PATTERN = /^[a-z0-9][a-z0-9-]*$/u
+/**
+ * 严格 kebab 名：DSH 技能注册表只接受这种形状，新拷进池子的目录名也必须过这一关。
+ * 旧版本写进池子的目录名可能带尾随 / 连续连字符，读取时另用 LEGACY_NAME_PATTERN 兼容。
+ */
+export const POOL_NAME_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/u
+
+/** 旧版本允许的池内目录名（只读兼容、清理与报错用，不再用于新建）。 */
+const LEGACY_NAME_PATTERN = /^[a-z0-9][a-z0-9-]*$/u
+
+/**
+ * 登记表旁的跨进程互斥锁与等待上限：读改写 MANIFEST 时持有，写完 / 出错都释放。
+ * 锁本身是一个带完整 owner JSON 的硬链接文件（见 acquireManifestLock）；损坏 / 空锁的
+ * 恢复宽限必须明显小于等待超时，否则空锁会一直等到超时。
+ */
+const MANIFEST_LOCK = `${POOL_MANIFEST}.lock`
+const LOCK_TIMEOUT_MS = 15_000
+const LOCK_EMPTY_GRACE_MS = 1_000
+const LOCK_RETRY_MAX_MS = 40
+const lockSleeper = new Int32Array(new SharedArrayBuffer(4))
 
 /** 复制时跳过的目录 / 文件：都不是运行时需要的东西。 */
 const SKIP = new Set(['node_modules', '.git', '.DS_Store', 'Thumbs.db', '__pycache__'])
@@ -152,23 +174,346 @@ function fileHashes(dir) {
   return Object.fromEntries(listFiles(dir).map((rel) => [rel, hashFile(join(dir, rel))]))
 }
 
-/** 读登记表；没有或读坏了都回一份空表（池子只是增强项，坏掉不该让面板起不来）。 */
-export function readManifest(dshHome = defaultDshHome()) {
+/** 普通对象：拒绝 null / 数组 / 标量；JSON 解析产物只可能是普通对象或数组。 */
+function isPlainObject(value) {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return false
+  const proto = Object.getPrototypeOf(value)
+  return proto === Object.prototype || proto === null
+}
+
+/** 原型键：写进普通对象时走 `__proto__` setter / 读时撞到继承成员，全部拒绝。 */
+const RESERVED_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
+
+const hasOwn = (object, key) => Object.prototype.hasOwnProperty.call(object, key)
+
+/** 只写 own property：即使 key 是 `__proto__` 也不会改对象原型（正常路径已提前拒绝）。 */
+function setOwn(object, key, value) {
+  Object.defineProperty(object, key, { value, writable: true, enumerable: true, configurable: true })
+}
+
+function isSafePoolId(value, pattern) {
+  return typeof value === 'string' && !RESERVED_KEYS.has(value) && pattern.test(value)
+}
+
+/**
+ * 读并校验登记表。
+ *
+ * 返回值区分「没有登记表 / 合法」与「登记表损坏」：
+ *   - `ok: true`：没有文件（空表）或内容合法；
+ *   - `ok: false`：读不了、JSON 坏了、顶层 / `skills` 不是普通对象、某条 record 不是普通对象、
+ *     或出现原型键。此时 `manifest` 仍尽量带着合法条目给只读界面用，但写路径必须拒绝写回，
+ *     绝不能把损坏的表静默替换成空表再覆盖，丢掉用户还能手工恢复的内容。
+ *
+ * 空表 / 读坏时的 read-only 视图始终是全新 `{ skills: {} }`，不共享任何外部对象。
+ */
+function loadManifest(dshHome = defaultDshHome()) {
   const file = join(poolRoot(dshHome), POOL_MANIFEST)
+  let text
   try {
-    const raw = JSON.parse(readFileSync(file, 'utf8'))
-    return raw !== null && typeof raw === 'object' && typeof raw.skills === 'object' && raw.skills !== null
-      ? raw
-      : { skills: {} }
+    text = readFileSync(file, 'utf8')
+  } catch (error) {
+    if (error?.code === 'ENOENT') return { ok: true, exists: false, manifest: { skills: {} } }
+    return { ok: false, error: 'manifest-unreadable', manifest: { skills: {} } }
+  }
+  let raw
+  try {
+    raw = JSON.parse(text)
   } catch {
-    return { skills: {} }
+    return { ok: false, error: 'manifest-corrupt', manifest: { skills: {} } }
+  }
+  if (!isPlainObject(raw) || !hasOwn(raw, 'skills') || !isPlainObject(raw.skills)) {
+    return { ok: false, error: 'manifest-corrupt', manifest: { skills: {} } }
+  }
+  let corrupt = false
+  const manifest = {}
+  for (const key of Object.keys(raw)) {
+    if (key === 'skills') continue
+    if (RESERVED_KEYS.has(key)) {
+      corrupt = true
+      continue
+    }
+    setOwn(manifest, key, raw[key])
+  }
+  const skills = {}
+  for (const key of Object.keys(raw.skills)) {
+    const record = raw.skills[key]
+    if (RESERVED_KEYS.has(key) || !LEGACY_NAME_PATTERN.test(key) || !isPlainObject(record)) {
+      corrupt = true
+      continue
+    }
+    setOwn(skills, key, record)
+  }
+  setOwn(manifest, 'skills', skills)
+  return corrupt
+    ? { ok: false, error: 'manifest-corrupt', manifest }
+    : { ok: true, exists: true, manifest }
+}
+
+/**
+ * 读登记表（只读、永不抛错）：没有、读坏或形状不对都回合法条目组成的新表。
+ * 写路径不走这个宽松入口，而是用 loadManifest 的 `ok` 判断是否拒绝覆盖损坏的表。
+ */
+export function readManifest(dshHome = defaultDshHome()) {
+  return loadManifest(dshHome).manifest
+}
+
+/** 同步小睡：锁被别的进程占着时让出 CPU，等下一次尝试。 */
+function sleepSync(ms) {
+  Atomics.wait(lockSleeper, 0, 0, ms)
+}
+
+/** 持锁 pid 是否还活着；EPERM（活着但没权限发信号）也算活着。 */
+function pidIsAlive(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false
+  if (pid === process.pid) return true
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (error) {
+    // 只有权限不足能证明进程还在；ESRCH / EINVAL / 超出范围都说明查不到这个 pid。
+    return error?.code === 'EPERM' || error?.code === 'EACCES'
   }
 }
 
+/** 解析锁里的 owner：新协议是完整 JSON（pid + token），兼容旧协议的 `<pid>-...` 文本。 */
+function parseLockOwner(raw) {
+  const text = String(raw ?? '').trim()
+  if (text === '') return null
+  if (text.startsWith('{')) {
+    try {
+      const data = JSON.parse(text)
+      if (isPlainObject(data) && typeof data.token === 'string' && data.token !== ''
+        && Number.isInteger(data.pid) && data.pid > 0) {
+        return { pid: data.pid, token: data.token, legacy: false }
+      }
+    } catch {
+      // 半截 JSON / 坏锁：按损坏锁走宽限回收。
+    }
+    return null
+  }
+  const match = /^(\d+)-/u.exec(text)
+  if (match === null) return null
+  const pid = Number(match[1])
+  return Number.isInteger(pid) && pid > 0 ? { pid, token: null, legacy: true } : null
+}
+
+/**
+ * 看锁路径当前是什么。锁路径在正常协议里是一个普通文件（完整 owner JSON）；
+ * 也兼容目录型锁（例如外部用 `mkdir <lock>` + `owner.json` 留下的旧锁）。
+ * `lstatSync` 的 ENOENT 表示锁已经不在：返回 exists:false，让调用方重试，
+ * 绝不能把 ENOENT 当成「陈旧」后盲目删路径（可能误删别人刚拿到的新锁）。
+ */
+function lockSnapshot(lockPath) {
+  let stats
+  try {
+    stats = lstatSync(lockPath)
+  } catch (error) {
+    if (error?.code === 'ENOENT') return { exists: false }
+    throw error
+  }
+  let raw = ''
+  if (stats.isDirectory()) {
+    try {
+      raw = readFileSync(join(lockPath, 'owner.json'), 'utf8')
+    } catch {
+      raw = ''
+    }
+  } else if (stats.isFile()) {
+    try {
+      raw = readFileSync(lockPath, 'utf8')
+    } catch {
+      raw = ''
+    }
+  }
+  return { exists: true, stats, owner: parseLockOwner(raw) }
+}
+
+/**
+ * 锁是否可回收：
+ *   - 有完整 owner 且 pid 活着：**永不**可回收，无论锁已经存在多久（没有 age 抢锁）；
+ *   - 有完整 owner 但 pid 已死：立即视为陈旧；
+ *   - 空 / 损坏 / 不认识的锁：从它自身的 mtime 起等 LOCK_EMPTY_GRACE_MS 宽限，
+ *     宽限必须小于 LOCK_TIMEOUT_MS，避免空锁一直等到超时。
+ */
+function staleLockInfo(snapshot) {
+  if (!snapshot.exists) return null
+  const { stats, owner } = snapshot
+  if (owner !== null) {
+    if (pidIsAlive(owner.pid)) return null
+    const identity = owner.token !== null
+      ? `token:${owner.token}`
+      : `legacy:${owner.pid}:${stats.ino}:${stats.mtimeMs}:${stats.size}`
+    return { key: identity, reason: 'dead-owner' }
+  }
+  const mtime = Number.isFinite(stats.mtimeMs) ? stats.mtimeMs : 0
+  if (Date.now() - mtime < LOCK_EMPTY_GRACE_MS) return null
+  return {
+    key: `corrupt:${stats.isDirectory() ? 'd' : 'f'}:${stats.ino}:${stats.mtimeMs}:${stats.size}`,
+    reason: 'empty-grace',
+  }
+}
+
+/**
+ * 回收陈旧锁：用按陈旧代际（owner token / 空锁 inode + mtime）命名的原子 mkdir claim 目录
+ * 选举唯一清理者。只有拿到 claim 的进程才复查并删除锁；其他进程拿不到 claim 时退避重试，
+ * 不会忙等，也不会绕过 acquireManifestLock 的超时。
+ */
+function tryReapStaleLock(lockPath, stale) {
+  const claimKey = createHash('sha256').update(stale.key).digest('hex').slice(0, 24)
+  const claimPath = `${lockPath}.reap-${claimKey}`
+  try {
+    mkdirSync(claimPath, { mode: 0o700 })
+  } catch (error) {
+    // 另一个进程正在回收：或 ENOENT 说明路径刚好被释放，交给调用方退避 / 重试。
+    if (error?.code === 'EEXIST' || error?.code === 'ENOENT') return false
+    throw error
+  }
+  try {
+    // 复查：拿到 claim 的这段时间里锁可能已正常释放并换了新主人。
+    const current = lockSnapshot(lockPath)
+    if (!current.exists) return true
+    const again = staleLockInfo(current)
+    if (again === null || again.key !== stale.key) return false
+    if (current.stats.isDirectory()) rmSync(lockPath, { recursive: true, force: true })
+    else unlinkSync(lockPath)
+    return true
+  } catch (error) {
+    if (error?.code === 'ENOENT') return true
+    throw error
+  } finally {
+    try {
+      rmSync(claimPath, { recursive: true, force: true })
+    } catch {
+      // claim 清理失败不覆盖已完成的回收结果；最坏只多留一个不可用的 reap 目录。
+    }
+  }
+}
+
+/**
+ * 取登记表的跨进程互斥锁。
+ *
+ * 协议（POSIX / Windows 通用）：
+ *   1. 先在池根目录独占创建一个内容**完整**的私有 owner 文件
+ *      `${lockPath}.owner-${token}`（JSON：pid + 随机 token）；
+ *   2. 用 `linkSync(ownerPath, lockPath)` 原子地把锁路径指向这份完整文件。link 创建路径的
+ *      瞬间锁就已带完整 owner token，绝不会出现「可见的空锁 / 半截锁」；路径已存在则 EEXIST；
+ *   3. 私有 owner 链接在 finally 里移除，锁路径保留为唯一链接；
+ *   4. 释放时再次读取锁路径，只有 owner token 仍是自己才 unlink，绝不误删后继者的新锁。
+ *
+ * 等锁时每轮都检查 deadline，包括陈旧锁回收拿不到 claim 的情况；退避上限 LOCK_RETRY_MAX_MS。
+ */
+function acquireManifestLock(root) {
+  const lockPath = join(root, MANIFEST_LOCK)
+  const token = `${process.pid}-${Date.now()}-${randomBytes(12).toString('hex')}`
+  const ownerPath = `${lockPath}.owner-${token}`
+  mkdirSync(root, { recursive: true })
+  const deadline = Date.now() + LOCK_TIMEOUT_MS
+  let ownerCreated = false
+  try {
+    for (let attempt = 0; ; attempt += 1) {
+      if (Date.now() >= deadline) {
+        throw Object.assign(new Error('pool manifest lock timeout'), { code: 'pool-lock-timeout' })
+      }
+      if (!ownerCreated) {
+        let handle
+        try {
+          handle = openSync(ownerPath, 'wx', 0o600)
+          ownerCreated = true
+          writeFileSync(handle, `${JSON.stringify({ pid: process.pid, token, createdAt: Date.now() })}\n`, 'utf8')
+        } finally {
+          if (handle !== undefined) closeSync(handle)
+        }
+      }
+      try {
+        linkSync(ownerPath, lockPath)
+        break
+      } catch (error) {
+        if (error?.code !== 'EEXIST') throw error
+        const snapshot = lockSnapshot(lockPath)
+        if (!snapshot.exists) {
+          // ENOENT race：锁刚被释放，不删任何东西，立刻回到循环重试 link。
+          attempt -= 1
+          continue
+        }
+        const stale = staleLockInfo(snapshot)
+        if (stale !== null && tryReapStaleLock(lockPath, stale)) {
+          attempt = -1
+          continue
+        }
+        const delay = Math.min(LOCK_RETRY_MAX_MS, 4 + attempt * 2 + Math.floor(Math.random() * 5))
+        sleepSync(delay)
+      }
+    }
+  } finally {
+    if (ownerCreated) {
+      try {
+        unlinkSync(ownerPath)
+      } catch {
+        // 私有 owner 链接正常应能删掉；失败不覆盖主流程结果。
+      }
+    }
+  }
+  return () => {
+    try {
+      const snapshot = lockSnapshot(lockPath)
+      if (snapshot.exists && snapshot.owner !== null && snapshot.owner.token === token) unlinkSync(lockPath)
+    } catch {
+      // 锁已不在 / 已不是我们的：不删后继者的新锁。
+    }
+  }
+}
+
+/** 在跨进程锁内执行一次 MANIFEST 读改写；异常路径也一定释放锁。 */
+function withManifestLock(dshHome, fn) {
+  const release = acquireManifestLock(poolRoot(dshHome))
+  try {
+    return fn()
+  } finally {
+    release()
+  }
+}
+
+/**
+ * 原子写登记表：同目录独占创建临时文件 → 写入 → fsync → rename 覆盖。
+ * 失败时清掉临时文件；锁由调用方（withManifestLock）负责释放。
+ */
 function writeManifest(dshHome, manifest) {
   const root = poolRoot(dshHome)
   mkdirSync(root, { recursive: true })
-  writeFileSync(join(root, POOL_MANIFEST), `${JSON.stringify(manifest, null, 2)}\n`, 'utf8')
+  const file = join(root, POOL_MANIFEST)
+  const tmp = `${file}.tmp-${process.pid}-${randomBytes(6).toString('hex')}`
+  let handle
+  try {
+    // 独占创建（O_EXCL）：预先放一个同名符号链接也替换不到，临时名也更难撞上。
+    handle = openSync(tmp, 'wx', 0o600)
+    writeFileSync(handle, `${JSON.stringify(manifest, null, 2)}\n`, 'utf8')
+    // 先把内容刷到盘上再 rename：断电 / 崩溃时不会留下写了一半的登记表。
+    fsyncSync(handle)
+    closeSync(handle)
+    handle = undefined
+    renameSync(tmp, file)
+  } catch (error) {
+    if (handle !== undefined) {
+      try {
+        closeSync(handle)
+      } catch {
+        // 关不掉也继续清理。
+      }
+    }
+    try {
+      rmSync(tmp, { force: true })
+    } catch {
+      // 清理失败不覆盖原始错误。
+    }
+    throw error
+  }
+}
+
+/** SKILL.md frontmatter 能不能作为池内候选：名字严格 kebab，说明非空。 */
+function skillMetaError(meta) {
+  if (typeof meta?.name !== 'string' || !POOL_NAME_PATTERN.test(meta.name)) return 'bad-name'
+  if (typeof meta?.description !== 'string' || meta.description.trim() === '') return 'no-description'
+  return null
 }
 
 /**
@@ -177,24 +522,34 @@ function writeManifest(dshHome, manifest) {
  * 每个条目都重新读一遍 SKILL.md 的 frontmatter——池子里的文件可能被手工改过，
  * 登记表只是副本来源与校验用的，不是界面数据的唯一来源。
  * @param {string} [dshHome]
- * @returns {{ root: string, entries: { name: string, description: string, path: string, version: string, license: string, source: string, files: number }[] }}
+ * @returns {{ root: string, entries: { id: string, name: string, declaredName: string, description: string, path: string, version: string, license: string, source: string, files: number }[] }}
  */
 export function readPool(dshHome = defaultDshHome()) {
   const root = poolRoot(dshHome)
-  const manifest = readManifest(dshHome)
+  const entries = listPoolEntries(root, readManifest(dshHome))
+  return { root, entries }
+}
+
+/**
+ * 按目录名列出池内条目（调用方决定用哪份 manifest；锁内的写路径传同一份）。
+ * `id` 是目录名（唯一、可用来开关 / 删除），`name` 仍是展示名（frontmatter 声明名，
+ * 声明名不合规或缺失时退回目录名）；`declaredName` 保留原始声明，供 provider 校验。
+ */
+function listPoolEntries(root, manifest) {
   const entries = []
   let dirs = []
   try {
     dirs = readdirSync(root, { withFileTypes: true })
-      .filter((entry) => entry.isDirectory() && NAME_PATTERN.test(entry.name))
+      .filter((entry) => entry.isDirectory() && LEGACY_NAME_PATTERN.test(entry.name))
       .map((entry) => entry.name)
       .sort()
   } catch {
     // 没有池子目录 = 空池子，不是错误。
-    return { root, entries }
+    return entries
   }
-  for (const name of dirs) {
-    const dir = join(root, name)
+  for (const id of dirs) {
+    if (RESERVED_KEYS.has(id)) continue
+    const dir = join(root, id)
     const file = join(dir, 'SKILL.md')
     if (!existsSync(file)) continue
     let meta = { name: '', description: '' }
@@ -204,40 +559,47 @@ export function readPool(dshHome = defaultDshHome()) {
       // 读不动就跳过这一个：不让一个坏目录挡住整份清单。
       continue
     }
-    const recorded = manifest.skills?.[name] ?? {}
+    const recorded = hasOwn(manifest.skills, id) && isPlainObject(manifest.skills[id]) ? manifest.skills[id] : {}
+    const declaredName = typeof meta.name === 'string' ? meta.name : ''
     const description = typeof meta.description === 'string' ? meta.description : ''
     entries.push({
+      // 目录名才是身份：声明名可以改、可以重复，目录名不会（client 用 id 操作开关）。
+      id,
       // 默认关闭：这个功能上线前拷进来的副本不该突然出现在所有会话的技能目录里。
       enabled: recorded.enabled === true,
-      name: NAME_PATTERN.test(meta.name) ? meta.name : name,
+      // 展示名保持旧语义：frontmatter 声明名（宽松白名单）优先，否则退回目录名。
+      name: LEGACY_NAME_PATTERN.test(declaredName) ? declaredName : id,
+      declaredName,
       description: description.length > MAX_DESCRIPTION ? `${description.slice(0, MAX_DESCRIPTION - 1)}…` : description,
       // 池内绝对路径：写进草稿指令时模型要靠它去找 SKILL.md 与 references/。
       path: file,
       version: typeof recorded.version === 'string' ? recorded.version : '',
       license: typeof recorded.license === 'string' ? recorded.license : '',
       source: typeof recorded.source === 'string' ? recorded.source : '',
-      files: typeof recorded.files === 'object' && recorded.files !== null ? Object.keys(recorded.files).length : 0,
+      files: isPlainObject(recorded.files) ? Object.keys(recorded.files).length : 0,
     })
   }
-  return { root, entries }
+  return entries
 }
 
 /**
  * 把一个技能目录拷进池子。
  *
  * 约束都写在返回的错误码里，调用方（`scripts/pool.mjs`）原样转述：
- *   - `bad-name`：名字不合规（它会变成目录名）；
+ *   - `bad-name`：目录名或 SKILL.md 声明的技能名不是严格 kebab；
+ *   - `no-description`：SKILL.md 没有非空的 description（启用后在技能目录里也会被过滤掉）；
  *   - `no-source` / `no-skill`：来源不存在或里面没有 SKILL.md；
  *   - `too-large`：文件数或体积超过上限；
  *   - `inside-pool`：来源本身就在池子里（重复拷贝）；
- *   - `exists`：池子里已经有同名技能，需要先 `--force`。
+ *   - `exists`：池子里已经有同名技能，需要先 `--force`；
+ *   - `manifest-corrupt` / `manifest-unreadable`：登记表损坏或读不了，写路径拒绝覆盖。
  * @param {{ name: string, sourcePath: string, dshHome?: string, license?: string, licenseFile?: string, source?: string, force?: boolean }} options
  *   `licenseFile` 是可选的许可证正文（上游通常把 LICENSE 放在仓库根）：给了就拷成副本里的 `LICENSE`。
  * @returns {{ entry?: object, error?: string, copied?: number }}
  */
 export function addToPool({ name, sourcePath, dshHome = defaultDshHome(), license = '', licenseFile = '', source = '', force = false }) {
   const id = String(name ?? '').trim()
-  if (!NAME_PATTERN.test(id)) return { error: 'bad-name' }
+  if (!isSafePoolId(id, POOL_NAME_PATTERN)) return { error: 'bad-name' }
   const src = resolve(String(sourcePath ?? ''))
   if (!existsSync(src) || !statSync(src).isDirectory()) return { error: 'no-source' }
   const realSource = realPath(src)
@@ -262,10 +624,20 @@ export function addToPool({ name, sourcePath, dshHome = defaultDshHome(), licens
   let bytes = 0
   for (const rel of files) bytes += statSync(join(realSource, rel)).size
   if (bytes > MAX_BYTES) return { error: 'too-large' }
+  // 明显坏的条目在落盘前就拒绝：否则拷进池子也启用不了，界面还会留一条坏记录。
+  let meta
+  try {
+    meta = readFrontmatter(skillFile)
+  } catch {
+    return { error: 'no-skill' }
+  }
+  const metaError = skillMetaError(meta)
+  if (metaError !== null) return { error: metaError }
 
-  // 先拷到临时目录再整体换位：中途失败不会在池子里留下半个技能。
-  const staging = `${target}.staging-${process.pid}`
-  const backup = `${target}.backup-${process.pid}`
+  // 先在锁外把文件拷到临时目录：拷贝慢，不占着登记表锁；换位与登记表更新再进锁。
+  const suffix = `${process.pid}-${randomBytes(6).toString('hex')}`
+  const staging = `${target}.staging-${suffix}`
+  const backup = `${target}.backup-${suffix}`
   rmSync(staging, { recursive: true, force: true })
   try {
     for (const rel of files) {
@@ -279,42 +651,92 @@ export function addToPool({ name, sourcePath, dshHome = defaultDshHome(), licens
       copyFileSync(licenseFile, join(staging, 'LICENSE'))
     }
     mkdirSync(join(target, '..'), { recursive: true })
-    // 覆盖也用换位：旧副本先挪成 backup，失败再挪回来——绝不出现「旧的删了、新的没进来」。
-    const hadTarget = existsSync(target)
-    if (hadTarget) renameSync(target, backup)
-    try {
-      // rename 在同一个卷上，换位是原子的。
-      renameSync(staging, target)
-    } catch (error) {
-      if (hadTarget) renameSync(backup, target)
-      throw error
-    }
-    if (hadTarget) rmSync(backup, { recursive: true, force: true })
   } catch (error) {
-    rmSync(staging, { recursive: true, force: true })
-    rmSync(backup, { recursive: true, force: true })
+    try {
+      rmSync(staging, { recursive: true, force: true })
+    } catch {
+      // 清理失败不覆盖原始错误。
+    }
     throw error
   }
 
-  const meta = readFrontmatter(join(target, 'SKILL.md'))
-  const manifest = readManifest(dshHome)
-  manifest.skills ??= {}
-  manifest.skills[id] = {
-    name: meta.name,
-    description: meta.description,
-    source: String(source ?? ''),
-    license: String(license ?? ''),
-    // 有正文才有这份文件名；只有名字时留空，不假装授权文本在池子里。
-    licenseFile: existsSync(join(target, 'LICENSE')) ? 'LICENSE' : '',
-    // 上游 SKILL.md 的 frontmatter 里没有版本号这一项（只解析 name / description），
-    // 所以这里留空，不假装能读到。
-    version: '',
-    addedAt: new Date().toISOString(),
-    files: fileHashes(target),
+  try {
+    // 文件换位与登记表更新放在同一把锁里：setPoolEnabled 不会在「旧副本已移走、新副本未就位」
+    // 的瞬间看到缺失目录，也不会在 addToPool 写回登记表时丢掉刚设置的 enabled。
+    const outcome = withManifestLock(dshHome, () => {
+      const loaded = loadManifest(dshHome)
+      if (!loaded.ok) return { error: loaded.error }
+      const manifest = loaded.manifest
+      const hadTarget = existsSync(target)
+      if (hadTarget && !force) return { error: 'exists' }
+      // 覆盖也用换位：旧副本先挪成 backup，失败再挪回来——绝不出现「旧的删了、新的没进来」。
+      if (hadTarget) renameSync(target, backup)
+      try {
+        // rename 在同一个卷上，换位是原子的。
+        renameSync(staging, target)
+      } catch (error) {
+        if (hadTarget) {
+          try {
+            renameSync(backup, target)
+          } catch (restoreError) {
+            // 回滚也失败：backup 是旧副本的唯一一份，必须原样留着给用户手工恢复；
+            // 绝不在这里或外层 catch 里删它。
+            error.backup = backup
+            error.restoreError = restoreError
+          }
+        }
+        throw error
+      }
+      const previous = hasOwn(manifest.skills, id) && isPlainObject(manifest.skills[id])
+        ? manifest.skills[id]
+        : null
+      const record = {
+        name: meta.name,
+        description: meta.description,
+        source: String(source ?? ''),
+        license: String(license ?? ''),
+        // 有正文才有这份文件名；只有名字时留空，不假装授权文本在池子里。
+        licenseFile: existsSync(join(target, 'LICENSE')) ? 'LICENSE' : '',
+        // 上游 SKILL.md 的 frontmatter 里没有版本号这一项（只解析 name / description），
+        // 所以这里留空，不假装能读到。
+        version: '',
+        addedAt: new Date().toISOString(),
+        files: fileHashes(target),
+      }
+      // --force 换源不能把用户已经打开的开关改回关闭；未知值仍按旧语义当关闭。
+      if (previous !== null && (previous.enabled === true || previous.enabled === false)) {
+        record.enabled = previous.enabled
+      }
+      setOwn(manifest.skills, id, record)
+      writeManifest(dshHome, manifest)
+      if (hadTarget) {
+        try {
+          rmSync(backup, { recursive: true, force: true })
+        } catch {
+          // 新副本与登记表都已就位；旧 backup 清理失败不影响结果。
+        }
+      }
+      // 返回的条目必须按目录 id 找得到：声明名可能与目录名不同，也可能有重名。
+      return { entry: listPoolEntries(root, manifest).find((item) => item.id === id) }
+    })
+    if (outcome.error !== undefined) {
+      try {
+        rmSync(staging, { recursive: true, force: true })
+      } catch {
+        // 清理失败不覆盖返回的错误码。
+      }
+      return { error: outcome.error }
+    }
+    return { entry: outcome.entry, copied: files.length }
+  } catch (error) {
+    // 只清理 staging；backup 只在「新副本已换位成功并写完登记表」后删除。
+    try {
+      rmSync(staging, { recursive: true, force: true })
+    } catch {
+      // 清理失败不覆盖原始错误。
+    }
+    throw error
   }
-  writeManifest(dshHome, manifest)
-  const { entries } = readPool(dshHome)
-  return { entry: entries.find((item) => item.name === id) ?? entries.find((item) => item.name === meta.name), copied: files.length }
 }
 
 /**
@@ -326,29 +748,57 @@ export function addToPool({ name, sourcePath, dshHome = defaultDshHome(), licens
  * @returns {{ entry?: object, error?: string }}
  */
 export function setPoolEnabled({ name, enabled, dshHome = defaultDshHome() }) {
-  const id = String(name ?? '').trim()
-  if (!NAME_PATTERN.test(id)) return { error: 'bad-name' }
-  const dir = join(poolRoot(dshHome), id)
-  if (!existsSync(join(dir, 'SKILL.md'))) return { error: 'not-found' }
-  const manifest = readManifest(dshHome)
-  manifest.skills ??= {}
-  const meta = readFrontmatter(join(dir, 'SKILL.md'))
-  const record = manifest.skills[id] ?? {
-    name: meta.name === '' ? id : meta.name,
-    description: meta.description,
-    source: '',
-    license: '',
-    licenseFile: existsSync(join(dir, 'LICENSE')) ? 'LICENSE' : '',
-    version: '',
-    addedAt: new Date().toISOString(),
-    // 手工拷进池子的技能没有登记记录：这里补全哈希，`verifyPool` 才不会把它报成「未登记」。
-    files: fileHashes(dir),
-  }
-  // 登记表里只认 true / false：其它值一律当关闭，不猜用户的意图。
-  record.enabled = enabled === true
-  manifest.skills[id] = record
-  writeManifest(dshHome, manifest)
-  return { entry: readPool(dshHome).entries.find((item) => item.name === id) }
+  const requested = String(name ?? '').trim()
+  // 旧目录名可能不符合严格 kebab：仍允许按目录 id 操作 / 报出条目问题。
+  if (!isSafePoolId(requested, LEGACY_NAME_PATTERN)) return { error: 'bad-name' }
+  const root = poolRoot(dshHome)
+  if (!existsSync(root)) return { error: 'not-found' }
+  return withManifestLock(dshHome, () => {
+    const loaded = loadManifest(dshHome)
+    if (!loaded.ok) return { error: loaded.error }
+    const manifest = loaded.manifest
+    const entries = listPoolEntries(root, manifest)
+    // 1) 先按目录 id 精确匹配（新调用方 / client 用 id，永远优先）。
+    let target = entries.find((item) => item.id === requested)
+    if (target === undefined) {
+      // 2) 兼容旧调用：按 frontmatter 声明名匹配，且只有唯一一条时映射到它的目录。
+      const matches = entries.filter((item) => item.declaredName === requested || item.name === requested)
+      if (matches.length > 1) return { error: 'ambiguous' }
+      if (matches.length === 1) target = matches[0]
+    }
+    if (target === undefined) return { error: 'not-found' }
+    const dir = join(root, target.id)
+    const file = join(dir, 'SKILL.md')
+    let meta
+    try {
+      meta = readFrontmatter(file)
+    } catch {
+      return { error: 'not-found' }
+    }
+    // 明显坏条目（非法名字 / 空说明）不给启用：启用了 provider 也会滤掉它。
+    const metaError = skillMetaError(meta)
+    if (metaError !== null) return { error: metaError }
+    const previous = hasOwn(manifest.skills, target.id) && isPlainObject(manifest.skills[target.id])
+      ? manifest.skills[target.id]
+      : null
+    const record = previous ?? {
+      name: meta.name,
+      description: meta.description,
+      source: '',
+      license: '',
+      licenseFile: existsSync(join(dir, 'LICENSE')) ? 'LICENSE' : '',
+      version: '',
+      addedAt: new Date().toISOString(),
+      // 手工拷进池子的技能没有登记记录：这里补全哈希，`verifyPool` 才不会把它报成「未登记」。
+      files: fileHashes(dir),
+    }
+    // 登记表里只认 true / false：其它值一律当关闭，不猜用户的意图。
+    record.enabled = enabled === true
+    setOwn(manifest.skills, target.id, record)
+    writeManifest(dshHome, manifest)
+    // 返回的条目按目录 id 找：name 只是展示名，声明名与目录名可以不同。
+    return { entry: listPoolEntries(root, manifest).find((item) => item.id === target.id) }
+  })
 }
 
 /**
@@ -357,19 +807,26 @@ export function setPoolEnabled({ name, enabled, dshHome = defaultDshHome() }) {
  */
 export function removeFromPool(name, dshHome = defaultDshHome()) {
   const id = String(name ?? '').trim()
-  if (!NAME_PATTERN.test(id)) return { error: 'bad-name' }
-  const target = join(poolRoot(dshHome), id)
-  const realRoot = realPath(poolRoot(dshHome))
-  // 目录名已经是白名单了，这里再按真实路径确认一次「确实在池子里」。
-  if (!existsSync(target) || !statSync(target).isDirectory()) return { error: 'not-found' }
-  if (!realPath(target).startsWith(`${realRoot}${sep}`)) return { error: 'outside-pool' }
-  rmSync(target, { recursive: true, force: true })
-  const manifest = readManifest(dshHome)
-  if (manifest.skills?.[id] !== undefined) {
-    delete manifest.skills[id]
-    writeManifest(dshHome, manifest)
-  }
-  return { removed: true }
+  if (!isSafePoolId(id, LEGACY_NAME_PATTERN)) return { error: 'bad-name' }
+  const root = poolRoot(dshHome)
+  if (!existsSync(root)) return { error: 'not-found' }
+  return withManifestLock(dshHome, () => {
+    // 先确认登记表没坏：坏表时不删目录，也不把坏表覆盖成空表。
+    const loaded = loadManifest(dshHome)
+    if (!loaded.ok) return { error: loaded.error }
+    const manifest = loaded.manifest
+    const target = join(root, id)
+    const realRoot = realPath(root)
+    // 目录名已经是白名单了，这里再按真实路径确认一次「确实在池子里」。
+    if (!existsSync(target) || !statSync(target).isDirectory()) return { error: 'not-found' }
+    if (!realPath(target).startsWith(`${realRoot}${sep}`)) return { error: 'outside-pool' }
+    rmSync(target, { recursive: true, force: true })
+    if (hasOwn(manifest.skills, id)) {
+      delete manifest.skills[id]
+      writeManifest(dshHome, manifest)
+    }
+    return { removed: true }
+  })
 }
 
 /**
@@ -382,17 +839,17 @@ export function verifyPool(dshHome = defaultDshHome()) {
   const root = poolRoot(dshHome)
   const bad = []
   let checked = 0
-  for (const [name, record] of Object.entries(manifest.skills ?? {})) {
+  for (const [name, record] of Object.entries(manifest.skills)) {
     const dir = join(root, name)
     if (!existsSync(dir)) {
       bad.push({ name, reason: 'missing' })
       continue
     }
-    const recorded = record?.files ?? {}
+    const recorded = isPlainObject(record?.files) ? record.files : {}
     const actual = listFiles(dir).filter((rel) => rel !== POOL_MANIFEST)
     for (const rel of actual) {
       checked += 1
-      if (typeof recorded[rel] !== 'string') {
+      if (!hasOwn(recorded, rel) || typeof recorded[rel] !== 'string') {
         // 池子里多出文件是允许的（自己加的 notes 之类），但要让用户知道。
         bad.push({ name, reason: 'unrecorded', file: rel })
         continue

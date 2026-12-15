@@ -7,7 +7,7 @@
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import test from 'node:test'
@@ -79,7 +79,17 @@ class Communicate:
              "-i", "sine=frequency=220:sample_rate=24000:duration=" + str(duration),
              "-af", "volume=0.01", wav],
             check=True, capture_output=True)
-        os.replace(wav, path)
+        if os.environ.get("EDGE_TTS_DIRECT_WRITE") == "1":
+            with open(wav, "rb") as src:
+                data = src.read()
+            with open(path, "wb") as dst:
+                dst.write(data)
+            try:
+                os.remove(wav)
+            except OSError:
+                pass
+        else:
+            os.replace(wav, path)
 
 
 async def list_voices():
@@ -322,6 +332,128 @@ test('重试 2 次仍失败时退出码非 0，并指出第几句/id 与建议',
   assert.match(output, /建议/u)
   assert.ok(!existsSync(join(workspace.dir, 'vo.mp3')))
   assert.ok(!readdirSync(workspace.dir).some((name) => name.endsWith('.tmp')))
+})
+
+test('预置的 vo.mp3.tmp / vo.mp3.json.tmp 符号链接不会被跟随，随机临时文件用完即清', (t) => {
+  const reason = skipReason()
+  if (reason !== false) {
+    t.skip(reason)
+    return
+  }
+  if (process.platform === 'win32') {
+    t.skip('Windows 创建符号链接需要额外权限')
+    return
+  }
+  const workspace = makeWorkspace(t)
+  writeSpec(workspace.dir, BASE_SPEC)
+  const victim = join(workspace.dir, 'victim.txt')
+  writeFileSync(victim, '原始内容不能被动', 'utf8')
+  const outTmpLink = join(workspace.dir, 'vo.mp3.tmp')
+  const sideTmpLink = join(workspace.dir, 'vo.mp3.json.tmp')
+  symlinkSync(victim, outTmpLink)
+  symlinkSync(victim, sideTmpLink)
+
+  const { code, output } = runTts(workspace, ['spec.json', '--out', 'vo.mp3'])
+  assert.equal(code, 0, output)
+  assert.equal(readFileSync(victim, 'utf8'), '原始内容不能被动', 'ffmpeg 不能顺着 vo.mp3.tmp 写到链接目标')
+  assert.ok(existsSync(join(workspace.dir, 'vo.mp3')))
+  assert.equal(readSidecar(join(workspace.dir, 'vo.mp3.json')).segments.length, 2)
+  const leftovers = readdirSync(workspace.dir).filter((name) => name.startsWith('.vo-'))
+  assert.deepEqual(leftovers, [], `随机临时文件应全部清理：${leftovers.join(', ')}`)
+})
+
+test('混音阶段失败时随机临时文件会被清理，已预置的符号链接目标保持不变', (t) => {
+  const reason = skipReason()
+  if (reason !== false) {
+    t.skip(reason)
+    return
+  }
+  if (process.platform === 'win32') {
+    t.skip('用 shell 包装替身 ffmpeg，仅在 POSIX 上跑')
+    return
+  }
+  const workspace = makeWorkspace(t)
+  writeSpec(workspace.dir, BASE_SPEC)
+  const victim = join(workspace.dir, 'victim.txt')
+  writeFileSync(victim, '原始内容不能被动', 'utf8')
+  symlinkSync(victim, join(workspace.dir, 'vo.mp3.tmp'))
+  symlinkSync(victim, join(workspace.dir, 'vo.mp3.json.tmp'))
+
+  // 假 ffmpeg：只有混音（-filter_complex）失败，edge_tts 桩合成单句时仍转发给真 ffmpeg。
+  const realFfmpeg = spawnSync('sh', ['-c', 'command -v ffmpeg'], { encoding: 'utf8' }).stdout.trim()
+  const binDir = join(workspace.dir, 'bin')
+  mkdirSync(binDir, { recursive: true })
+  const wrapper = join(binDir, 'ffmpeg')
+  writeFileSync(wrapper, [
+    '#!/bin/sh',
+    'case " $* " in',
+    '  *" -filter_complex "*) echo "simulated mix failure" >&2; exit 1 ;;',
+    'esac',
+    `exec ${JSON.stringify(realFfmpeg)} "$@"`,
+  ].join('\n') + '\n', 'utf8')
+  chmodSync(wrapper, 0o755)
+
+  const { code, output } = runTts(workspace, ['spec.json', '--out', 'vo.mp3'], {
+    PATH: `${binDir}:${process.env.PATH}`,
+  })
+  assert.equal(code, 1, output)
+  assert.match(output, /混音失败/u)
+  assert.equal(readFileSync(victim, 'utf8'), '原始内容不能被动', '失败路径也不能顺着符号链接写')
+  assert.equal(existsSync(join(workspace.dir, 'vo.mp3')), false)
+  const leftovers = readdirSync(workspace.dir).filter((name) => name.startsWith('.vo-') || name.endsWith('.part'))
+  assert.deepEqual(leftovers, [], `失败后不能留下半成品临时文件：${leftovers.join(', ')}`)
+})
+
+test('--synth-one 失败时不留下随机 .part 临时文件', (t) => {
+  const reason = skipReason()
+  if (reason !== false) {
+    t.skip(reason)
+    return
+  }
+  const workspace = makeWorkspace(t)
+  const { code, output } = runTts(
+    workspace,
+    ['--synth-one', '--provider', 'edge', '--voice', 'zh-CN-YunjianNeural',
+     '--text', '试听失败路径', '--out', 'voice.mp3'],
+    { EDGE_TTS_FAIL_TIMES: '9' },
+  )
+  assert.equal(code, 1, output)
+  assert.equal(existsSync(join(workspace.dir, 'voice.mp3')), false)
+  const leftovers = readdirSync(workspace.dir).filter((name) => name.endsWith('.part'))
+  assert.deepEqual(leftovers, [], `失败后不能留下 .part：${leftovers.join(', ')}`)
+})
+
+test('权限：umask 022 下 mkstemp 临时文件与最终 mp3 / sidecar / --synth-one 都是 0644', (t) => {
+  const reason = skipReason()
+  if (reason !== false) {
+    t.skip(reason)
+    return
+  }
+  if (process.platform === 'win32') {
+    t.skip('POSIX 权限位断言，Windows 跳过')
+    return
+  }
+  const oldMask = process.umask(0o022)
+  t.after(() => process.umask(oldMask))
+  const workspace = makeWorkspace(t)
+  writeSpec(workspace.dir, BASE_SPEC)
+  const mode = (file) => statSync(file).mode & 0o777
+
+  // 桩直接 open(path, "wb") 写 provider 收到的路径：路径权限来自 tts.py 的 mkstemp 临时文件。
+  const direct = runTts(workspace, ['spec.json', '--out', 'vo.mp3'], { EDGE_TTS_DIRECT_WRITE: '1' })
+  assert.equal(direct.code, 0, direct.output)
+  assert.equal(mode(join(workspace.dir, 'vo.mp3')), 0o644, '混音产物应为 0644')
+  assert.equal(mode(join(workspace.dir, 'vo.mp3.json')), 0o644, 'sidecar 应为 0644')
+
+  const single = runTts(
+    workspace,
+    ['--synth-one', '--provider', 'edge', '--voice', 'zh-CN-YunjianNeural',
+     '--text', '权限检查', '--out', 'probe.mp3'],
+    { EDGE_TTS_DIRECT_WRITE: '1' },
+  )
+  assert.equal(single.code, 0, single.output)
+  assert.equal(mode(join(workspace.dir, 'probe.mp3')), 0o644, '--synth-one 产物应为 0644')
+  assert.deepEqual(readdirSync(workspace.dir).filter((name) => name.endsWith('.part')), [])
 })
 
 test('tts.py 语法可解析（不生成 __pycache__）', (t) => {

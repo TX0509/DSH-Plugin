@@ -17,11 +17,11 @@
     "scripts/build-cards.sh": "6203f25a9f4fe69191da3ae1f8876ff90a05aed9c8032bd8aac8eb60796c1c84",
     "scripts/build-page.sh": "b6c2034b9b0cde718f6289e031f9559c009529931b29945a686c49f5bd21032a",
     "scripts/list-recipes.mjs": "939c7cf53460782e9e66249bb0085c8649274258d2b0a08a2c37e79025fce55c",
-    "scripts/mcs.mjs": "b487458bc9a04765bca334ce978b442dddd72d4f478dd6e429e9ea1b33cccdf1",
+    "scripts/mcs.mjs": "948aff3782f7cbd7ee6abe79ea8bb8e3feb6745b31165541d07f0540cff75f7a",
     "scripts/page-post.mjs": "a81164e8c83f6469e24d541219cef25e6798f834f3079bbc3db5a5957ab6d2b0",
     "scripts/preflight.sh": "5111c7f8fe41a641a9e92d28bfd5625a5e170289bf475934192eb723bfadb939",
-    "scripts/scaffold-video.py": "bff542c57619a8d652a695ef962b8c2683f6f66370d7b62f21b32f81d32c654d",
-    "scripts/tts.py": "3e726ccf849b65baf5803a84c42084a531f6303f17a3a7f4be63f1379ff2e5c1",
+    "scripts/scaffold-video.py": "04407a9cfa360617afc4f466a01bbaaa25a9f23c1c5f88819e807dff27f47f45",
+    "scripts/tts.py": "cc7b9c97568af5e452032c35ef5136034d3b8fc73458ea5a269ecbc7001014d6",
     "scripts/verify-av.sh": "b2d6a9486f1124f563a815eccbeb6fe16ef3333c4ecdae8edef05c9f5394d7db",
     "scripts/video-fonts.mjs": "68c14da8bb4e1800376120e695555331c3aa4ceb7098508bbe1ecdbcd91fb27b"
   }

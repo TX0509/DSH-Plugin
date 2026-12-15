@@ -456,6 +456,8 @@ export function createVoiceService({
   const readyPython = new Map()
   /** 正在跑的子进程：插件停用/升级时一起收掉，别留一个最长 30 秒的后台 python。 */
   const children = new Set()
+  /** dispose() 之后这个实例永久失效：在途探测循环与生成流程都不得再 spawn / 写缓存。 */
+  let disposed = false
   const spawnTracked = (command, args, options) => {
     const child = spawnImpl(command, args, options)
     try {
@@ -506,6 +508,7 @@ export function createVoiceService({
    * 找不到任何 python 时就是 no-python——云端引擎也要 python 才能合成（ffmpeg 链路同源）。
    */
   const probe = async (provider) => {
+    if (disposed) throw failure('disposed')
     const hit = capabilityCache.get(provider)
     if (hit !== undefined) {
       const ttl = hit.value.available ? CAPABILITY_TTL_MS : CAPABILITY_NEGATIVE_TTL_MS
@@ -516,6 +519,7 @@ export function createVoiceService({
     let value = { available: false, reason: 'no-python' }
     const startedAt = now()
     for (const [command, prefix] of candidates) {
+      if (disposed) throw failure('disposed')
       const remaining = probeBudgetMs - (now() - startedAt)
       if (remaining <= 0) {
         // 预算用完就收手：宁可报「探测不完」也不要让客户端超时后一无所知。
@@ -528,6 +532,7 @@ export function createVoiceService({
         [...prefix, script, '--probe', '--provider', provider],
         Math.min(probePerCandidateMs, remaining),
       )
+      if (disposed) throw failure('disposed')
       if (result.missing) continue
       sawPython = true
       if (result.code === 0) {
@@ -570,10 +575,13 @@ export function createVoiceService({
    * 不看退出码——它成功退出也可能报 no-edge-tts。
    */
   const findPython = async (provider) => {
+    if (disposed) throw failure('disposed')
     let sawPython = false
     let unusable = false
     for (const [command, prefix] of candidates) {
+      if (disposed) throw failure('disposed')
       const result = await runCommand(spawnTracked, command, [...prefix, script, '--probe', '--provider', provider], probePerCandidateMs)
+      if (disposed) throw failure('disposed')
       if (result.missing) continue
       sawPython = true
       if (result.code === 0) {
@@ -603,6 +611,7 @@ export function createVoiceService({
   }
 
   const generate = async (provider, id) => {
+    if (disposed) throw failure('disposed')
     if (!isKnownVoice(provider, id)) throw failure('bad-voice')
     const hit = cached(provider, id)
     if (hit !== null) return hit
@@ -610,10 +619,12 @@ export function createVoiceService({
     // 先按引擎能力过一道：没装 edge_tts / 没配 Key 时应该直接说清缺什么，
     // 而不是起一个必然失败的 python 再把错误笼统报成 tts-failed。
     const capability = await probe(provider)
+    if (disposed) throw failure('disposed')
     if (capability.available !== true) throw failure(capability.reason ?? 'unavailable')
 
     // 复用探测通过的那个解释器：别再多起一次 probe，也别挑到一个没装依赖的 python。
     const { command, prefix } = readyPython.get(provider) ?? (await findPython(provider))
+    if (disposed) throw failure('disposed')
     try {
       mkdirSync(cacheDir, { recursive: true })
     } catch {
@@ -639,6 +650,10 @@ export function createVoiceService({
       } catch {
         // 删不掉也不影响结论
       }
+    }
+    if (disposed) {
+      cleanup()
+      throw failure('disposed')
     }
     if (result.timedOut) {
       cleanup()
@@ -678,8 +693,14 @@ export function createVoiceService({
   return {
     /** 本机能否用这个引擎试听（带 TTL，装好依赖/填好 Key 后 30 秒内即可用，不必重启）。 */
     capability: (provider = DEFAULT_PROVIDER) => {
+      if (disposed) return Promise.resolve({ available: false, reason: 'disposed' })
       if (!PROVIDERS.includes(provider)) return Promise.resolve({ available: false, reason: 'bad-provider' })
-      return probe(provider)
+      // dispose 发生在探测途中时，probe 内部会以 disposed 结束在途子进程；
+      // 对外的 capability 契约应统一 resolve 成 unavailable/disposed，而不是有时 reject、有时 resolve。
+      return probe(provider).catch((error) => {
+        if (error?.code === 'disposed') return { available: false, reason: 'disposed' }
+        throw error
+      })
     },
     /**
      * 取一段试听 mp3：命中磁盘缓存直接回，否则合成一次。
@@ -687,6 +708,7 @@ export function createVoiceService({
      * @param {string} [provider] 引擎（默认 edge）
      */
     sample: async (id, provider = DEFAULT_PROVIDER) => {
+      if (disposed) throw failure('disposed')
       if (!PROVIDERS.includes(provider)) throw failure('bad-provider')
       if (!isKnownVoice(provider, id)) throw failure('bad-voice')
       const hit = cached(provider, id)
@@ -695,7 +717,8 @@ export function createVoiceService({
       const pending = inflight.get(key)
       if (pending !== undefined) return pending
       const request = generate(provider, id).finally(() => {
-        inflight.delete(key)
+        // 只删除自己：reset() 之后可能有新的同名请求，旧请求的收尾不能误删新记录。
+        if (inflight.get(key) === request) inflight.delete(key)
       })
       inflight.set(key, request)
       return request
@@ -707,6 +730,7 @@ export function createVoiceService({
      * @returns {{ file: string, bytes: number } | null}
      */
     cachedSample: (id, provider = DEFAULT_PROVIDER) => {
+      if (disposed) return null
       if (!PROVIDERS.includes(provider)) throw failure('bad-provider')
       if (!isKnownVoice(provider, id)) throw failure('bad-voice')
       return cached(provider, id)
@@ -716,6 +740,7 @@ export function createVoiceService({
      * 磁盘上的样本不删（那是用户下次还要用的缓存；卸载清理由 install.mjs --uninstall 负责）。
      */
     dispose: () => {
+      disposed = true
       for (const child of children) {
         try {
           child.kill?.('SIGKILL')
@@ -725,14 +750,13 @@ export function createVoiceService({
       }
       children.clear()
       ready.clear()
-      inflight.clear()
       capabilityCache.clear()
       readyPython.clear()
     },
     /** 测试与排障用：清掉进程内缓存（不动磁盘）。 */
     reset: () => {
       ready.clear()
-      inflight.clear()
+      // 只清探测缓存与解释器缓存；在途合成不能被 reset 抹掉单飞记录，否则会重复调用付费 TTS。
       capabilityCache.clear()
       readyPython.clear()
     },

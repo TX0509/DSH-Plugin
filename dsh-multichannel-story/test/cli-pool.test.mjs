@@ -6,7 +6,7 @@
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import test from 'node:test'
@@ -110,4 +110,64 @@ test('未知命令：退出码 2 并列出可用命令', (t) => {
   const result = run(dshHome, ['nonsense'])
   assert.equal(result.code, 2, result.out)
   assert.match(result.out, /list \/ add \/ enable \/ disable \/ remove \/ check/u)
+})
+
+test('list：目录 id 与声明名不同 / 声明名重名时把目录 id 也显示出来', (t) => {
+  const dshHome = tempDir(t, 'mcs-cli-dsh-')
+  const writeSource = (id, declaredName, description) => {
+    const dir = join(dshHome, 'skills', id)
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, 'SKILL.md'), `---\nname: ${declaredName}\ndescription: ${description}\n---\n\n# 正文\n`, 'utf8')
+  }
+  writeSource('dir-one', 'declared-shared', '第一条')
+  writeSource('dir-two', 'declared-shared', '第二条')
+  writeSource('plain-skill', 'plain-skill', '第三条')
+  assert.equal(run(dshHome, ['add', 'dir-one']).code, 0)
+  assert.equal(run(dshHome, ['add', 'dir-two']).code, 0)
+  assert.equal(run(dshHome, ['add', 'plain-skill']).code, 0)
+
+  const listed = run(dshHome, ['list'])
+  assert.equal(listed.code, 0, listed.out)
+  assert.match(listed.out, /declared-shared（id: dir-one）/u)
+  assert.match(listed.out, /declared-shared（id: dir-two）/u)
+  assert.match(listed.out, /- plain-skill {2}\[/u, 'id 与展示名一致且不重名时不额外加 id 标注')
+})
+
+test('remove：复用中文错误映射（bad-name / not-found / outside-pool / manifest-corrupt）', (t) => {
+  const dshHome = tempDir(t, 'mcs-cli-dsh-')
+  const badName = run(dshHome, ['remove', 'Bad Name'])
+  assert.equal(badName.code, 1, badName.out)
+  assert.match(badName.out, /技能名只能用/u)
+
+  const missing = run(dshHome, ['remove', 'nope'])
+  assert.equal(missing.code, 1, missing.out)
+  assert.match(missing.out, /池子里没有这个技能/u)
+  assert.equal(missing.out.includes('not-found'), false)
+
+  const poolDir = join(dshHome, 'multichannel-story', 'skills')
+  mkdirSync(poolDir, { recursive: true })
+  const outside = join(tempDir(t, 'mcs-cli-out-'), 'real-skill')
+  mkdirSync(outside, { recursive: true })
+  try {
+    symlinkSync(outside, join(poolDir, 'linked-out'), process.platform === 'win32' ? 'junction' : 'dir')
+  } catch (error) {
+    if (['EPERM', 'EACCES', 'ENOTSUP'].includes(error?.code)) {
+      t.skip('这个平台/权限不允许建目录链接')
+      return
+    }
+    throw error
+  }
+  const outsideResult = run(dshHome, ['remove', 'linked-out'])
+  assert.equal(outsideResult.code, 1, outsideResult.out)
+  assert.match(outsideResult.out, /目标不在池子目录内/u)
+  assert.equal(outsideResult.out.includes('outside-pool'), false)
+  assert.equal(existsSync(outside), true, '越界链接目标不能被删')
+
+  const corruptHome = tempDir(t, 'mcs-cli-corrupt-')
+  const corruptPool = join(corruptHome, 'multichannel-story', 'skills')
+  mkdirSync(corruptPool, { recursive: true })
+  writeFileSync(join(corruptPool, 'MANIFEST.json'), '[]', 'utf8')
+  const corrupt = run(corruptHome, ['remove', 'whatever'])
+  assert.equal(corrupt.code, 1, corrupt.out)
+  assert.match(corrupt.out, /登记表 MANIFEST\.json 已损坏/u)
 })

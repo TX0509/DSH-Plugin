@@ -188,18 +188,136 @@ test('--uninstall 顺手清理试听缓存，但只在真卸载时（--dry-run /
   mkdirSync(samples, { recursive: true })
   writeFileSync(join(samples, 'zh-CN-YunjianNeural.mp3'), Buffer.alloc(2048, 1))
   writeFileSync(join(configDir, 'config.json'), '{"root":"/tmp/works"}\n')
+  writeFileSync(join(configDir, 'tts.json'), '{"providers":{"doubao":{"apiKey":"sk-test-secret"}}}\n', 'utf8')
 
   // 预演与检查：缓存必须留着（用户还没决定卸载）。
   runInstall(home, ['--uninstall', '--dry-run'])
   assert.equal(existsSync(samples), true, '--dry-run 不许删缓存')
+  assert.equal(existsSync(join(configDir, 'tts.json')), true, '--dry-run 不许删 tts.json')
   runInstall(home, ['--check'])
   assert.equal(existsSync(samples), true, '--check 不许删缓存')
+  assert.equal(existsSync(join(configDir, 'tts.json')), true, '--check 不许删 tts.json')
 
   assert.equal(runInstall(home, []).code, 0)
   const removed = runInstall(home, ['--uninstall'])
   assert.equal(removed.code, 0, removed.output)
   assert.equal(existsSync(samples), false, '卸载要清掉试听缓存')
+  assert.equal(existsSync(join(configDir, 'tts.json')), false, '卸载要删掉含明文 API Key 的 tts.json')
   assert.equal(existsSync(join(configDir, 'config.json')), true, '不能顺手删用户的存放位置配置')
+})
+
+test('--uninstall 只卸一个 profile 时保留共享试听缓存与 tts.json，最后一个卸完才清理', (t) => {
+  const { home, manifestPath, linkPath } = fakeDshHome(t)
+  const desktop = addProfile(home, 'desktop')
+  const configDir = join(home, 'multichannel-story')
+  const samples = join(configDir, 'voice-samples')
+  mkdirSync(samples, { recursive: true })
+  writeFileSync(join(samples, 'zh-CN-YunjianNeural.mp3'), Buffer.alloc(512, 2))
+  writeFileSync(join(configDir, 'tts.json'), '{"providers":{"minimax":{"apiKey":"sk-test-secret"}}}\n', 'utf8')
+  writeFileSync(join(configDir, 'config.json'), '{"root":"/tmp/works"}\n')
+
+  assert.equal(runInstall(home, []).code, 0)
+  const first = runInstall(home, ['--uninstall', '--profile', 'web'])
+  assert.equal(first.code, 0, first.output)
+  assert.ok(!readManifest(manifestPath).dsh.profile.bundles.includes(PLUGIN_NAME), 'web 应已卸载')
+  assert.ok(!existsSync(linkPath))
+  assert.ok(readManifest(desktop.manifestPath).dsh.profile.bundles.includes(PLUGIN_NAME), 'desktop 仍安装')
+  assert.equal(existsSync(samples), true, 'desktop 还在用时不能删共享试听缓存')
+  assert.equal(existsSync(join(configDir, 'tts.json')), true, 'desktop 还在用时不能删共享 tts.json')
+
+  const last = runInstall(home, ['--uninstall', '--profile', 'desktop'])
+  assert.equal(last.code, 0, last.output)
+  assert.ok(!readManifest(desktop.manifestPath).dsh.profile.bundles.includes(PLUGIN_NAME))
+  assert.equal(existsSync(samples), false, '最后一个 profile 卸载后应清理试听缓存')
+  assert.equal(existsSync(join(configDir, 'tts.json')), false, '最后一个 profile 卸载后应删除 tts.json')
+  assert.equal(existsSync(join(configDir, 'config.json')), true, '存放位置配置仍保留')
+})
+
+test('--uninstall：兄弟 profile 坏 manifest / 仅登记依赖或 bundles / 仅剩链接时都保守保留共享数据', (t) => {
+  const cases = [
+    ['坏 manifest', (home, desktopDir) => {
+      writeFileSync(join(desktopDir, 'package.json'), '{"dsh":{"profile":{"bundles":["dsh-multichannel-story"', 'utf8')
+    }],
+    ['仅 dependencies 登记', (home, desktopDir) => {
+      writeFileSync(join(desktopDir, 'package.json'), JSON.stringify({
+        name: 'dsh-profile-desktop',
+        dependencies: { [PLUGIN_NAME]: DEP_SPEC },
+        dsh: { profile: { bundles: [] } },
+      }, null, 2) + '\n', 'utf8')
+    }],
+    ['仅 bundles 登记', (home, desktopDir) => {
+      writeFileSync(join(desktopDir, 'package.json'), JSON.stringify({
+        name: 'dsh-profile-desktop',
+        dependencies: {},
+        dsh: { profile: { bundles: [PLUGIN_NAME] } },
+      }, null, 2) + '\n', 'utf8')
+    }],
+    ['缺 manifest 但还有插件链接', (home, desktopDir) => {
+      linkTo(PLUGIN_DIR, join(desktopDir, 'node_modules', PLUGIN_NAME))
+    }],
+  ]
+  for (const [label, setupSibling] of cases) {
+    const { home } = fakeDshHome(t)
+    const desktopDir = join(home, 'profiles', 'desktop')
+    mkdirSync(desktopDir, { recursive: true })
+    setupSibling(home, desktopDir)
+    const configDir = join(home, 'multichannel-story')
+    const samples = join(configDir, 'voice-samples')
+    mkdirSync(samples, { recursive: true })
+    writeFileSync(join(samples, 'zh-CN-YunjianNeural.mp3'), Buffer.alloc(256, 3))
+    writeFileSync(join(configDir, 'tts.json'), '{"providers":{"doubao":{"apiKey":"sk-test-secret"}}}\n', 'utf8')
+
+    assert.equal(runInstall(home, ['--profile', 'web']).code, 0, label)
+    const removed = runInstall(home, ['--uninstall', '--profile', 'web'])
+    assert.equal(removed.code, 0, `${label}: ${removed.output}`)
+    assert.equal(existsSync(samples), true, `${label}：不能删仍在用的共享试听缓存`)
+    assert.equal(existsSync(join(configDir, 'tts.json')), true, `${label}：不能删仍在用的 tts.json`)
+    assert.ok(!/已清理试听缓存|已删除含明文/u.test(removed.output), `${label}：不应报告已清理共享数据`)
+  }
+})
+
+test('detectProfiles 接受符号链接形式的 profile 目录', (t) => {
+  const home = makeDir(t, 'mcs-install-link-')
+  const realProfile = makeDir(t, 'mcs-real-profile-')
+  writeFileSync(join(realProfile, 'package.json'), JSON.stringify({
+    name: 'dsh-profile-web',
+    private: true,
+    dependencies: {},
+    dsh: { profile: { bundles: [] } },
+  }, null, 2) + '\n', 'utf8')
+  const profilesRoot = join(home, 'profiles')
+  mkdirSync(profilesRoot, { recursive: true })
+  symlinkSync(realProfile, join(profilesRoot, 'web'), process.platform === 'win32' ? 'junction' : 'dir')
+
+  const checked = runInstall(home, ['--check'])
+  assert.equal(checked.code, 1, checked.output)
+  assert.match(checked.output, /目标 profile: web/u, '没有 --profile 时也要自动检测到链接形式的 profile')
+  assert.match(checked.output, /\[FAIL\] web/u)
+  assert.ok(!/没有检测到任何 DSH profile/u.test(checked.output))
+
+  const installed = runInstall(home, [])
+  assert.equal(installed.code, 0, installed.output)
+  assert.match(installed.output, /目标 profile: web/u)
+  assert.ok(readManifest(join(realProfile, 'package.json')).dsh.profile.bundles.includes(PLUGIN_NAME))
+  assert.ok(existsSync(join(realProfile, 'node_modules', PLUGIN_NAME)))
+})
+
+test('--check 明确说明不验证宿主兼容性，并在能检测到宿主版本时给出提示', (t) => {
+  const { home, profileDir } = fakeDshHome(t)
+  assert.equal(runInstall(home, []).code, 0)
+  const checked = runInstall(home, ['--check'])
+  assert.equal(checked.code, 0, checked.output)
+  assert.match(checked.output, /不验证宿主兼容性/u)
+  assert.match(checked.output, /engines\.dsh/u)
+  assert.match(checked.output, /未能检测到本机 DSH 版本/u)
+
+  const hostPkg = join(profileDir, 'node_modules', '@deepseek-ai', 'dsh')
+  mkdirSync(hostPkg, { recursive: true })
+  writeFileSync(join(hostPkg, 'package.json'), JSON.stringify({ name: '@deepseek-ai/dsh', version: '0.2.2-rc.5' }) + '\n', 'utf8')
+  const detected = runInstall(home, ['--check'])
+  assert.equal(detected.code, 0, detected.output)
+  assert.match(detected.output, /检测到宿主版本 0\.2\.2-rc\.5/u)
+  assert.match(detected.output, /不验证宿主兼容性/u)
 })
 
 test('--uninstall 遇到指向别处的链接时拒绝动手（不留孤儿登记）', (t) => {

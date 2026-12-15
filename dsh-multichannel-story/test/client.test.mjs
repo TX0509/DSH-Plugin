@@ -2511,12 +2511,14 @@ test('保存存放位置：调用接口、更新页面、给出结果；失败�
   const input = flatten(mounted.tree).find((element) => element.type === 'input')
   input.props.onChange({ target: { value: '~/Documents/新位置' } })
   byClass(mounted.tree, 'mcs-cta mcs-cta-inline').props.onClick()
-  assert.equal(byClass(mounted.tree, 'mcs-cta mcs-cta-inline').props.disabled, true, '保存中禁用，避免连点')
+  assert.equal(byClass(mounted.tree, 'mcs-cta mcs-cta-inline').props['aria-disabled'], 'true', '保存中标记不可点，避免连点')
+  assert.equal(byClass(mounted.tree, 'mcs-cta mcs-cta-inline').props.disabled, undefined, '忙碌态不要用原生 disabled：焦点会被摘掉')
   await settle()
   assert.deepEqual(saved, ['~/Documents/新位置'])
   assert.equal(snapshots.length, 1)
   assert.equal(snapshots[0].root, '~/Documents/新位置')
-  assert.equal(byClass(mounted.tree, 'mcs-cta mcs-cta-inline').props.disabled, false)
+  assert.equal(byClass(mounted.tree, 'mcs-cta mcs-cta-inline').props['aria-disabled'], undefined)
+  assert.equal(byClass(mounted.tree, 'mcs-cta mcs-cta-inline').props.disabled, undefined)
   assert.ok(texts(mounted.tree).includes(internals.COPY.locationSaved.zh))
 
   // 失败：显示对应错误码的说明，输入框内容保留，让人改完再存。
@@ -2583,7 +2585,7 @@ test('目录选择：有系统选择器时选完只填进输入框，保存仍�
   assert.ok(note !== undefined, '选完要给一条状态说明')
   assert.deepEqual(note.children, [picked])
   assert.ok(pathInput(mounted.tree).props['aria-describedby'].includes('test-location-note'), '状态说明要挂到输入框上')
-  assert.equal(byClass(mounted.tree, 'mcs-cta mcs-cta-inline').props.disabled, false)
+  assert.equal(byClass(mounted.tree, 'mcs-cta mcs-cta-inline').props.disabled, undefined)
 })
 
 test('目录选择：取消时输入框不动，也不报错', async () => {
@@ -2593,24 +2595,30 @@ test('目录选择：取消时输入框不动，也不报错', async () => {
   byClass(mounted.tree, 'mcs-ghost mcs-ghost-inline').props.onClick()
   await settle()
   assert.equal(pathInput(mounted.tree).props.value, sampleWorks().root, '取消不该改路径')
-  assert.equal(flatten(mounted.tree).some((element) => element.props.role === 'alert'), false, '取消不是错误')
+  const alerts = flatten(mounted.tree).filter((element) => element.props.role === 'alert')
+  assert.ok(alerts.length > 0, 'alert 节点常驻在无障碍树里（稳定角色）')
+  assert.ok(alerts.every((element) => texts(element).join('') === ''), '取消不是错误：alert 节点保持空白')
 })
 
-test('目录选择：系统对话框打开期间按钮、保存、恢复默认都禁用，输入框只读', async () => {
+test('目录选择：系统对话框打开期间按钮、保存、恢复默认都标记不可点，输入框只读', async () => {
   let release
   const gate = new Promise((resolve) => { release = resolve })
   const mounted = mount(internals.SettingsPage, settingsProps({ pickDirectory: () => gate }), { id: 'test' })
   byClass(mounted.tree, 'mcs-ghost mcs-ghost-inline').props.onClick()
   const busy = byClass(mounted.tree, 'mcs-ghost mcs-ghost-inline')
-  assert.equal(busy.props.disabled, true, '等系统对话框时不能连点')
+  assert.equal(busy.props['aria-disabled'], 'true', '等系统对话框时标记不可点，不能连点')
+  assert.equal(busy.props.disabled, undefined, '忙碌态不要用原生 disabled：焦点会被摘掉')
   assert.equal(busy.props['aria-busy'], 'true')
-  assert.equal(byClass(mounted.tree, 'mcs-cta mcs-cta-inline').props.disabled, true, '选择期间不能保存，避免存到选前的草稿')
-  assert.equal(byClassAll(mounted.tree, 'mcs-ghost').find((button) => texts(button).includes(internals.COPY.locationReset.zh)).props.disabled, true)
+  assert.equal(byClass(mounted.tree, 'mcs-cta mcs-cta-inline').props['aria-disabled'], 'true', '选择期间不能保存，避免存到选前的草稿')
+  assert.equal(byClass(mounted.tree, 'mcs-cta mcs-cta-inline').props.disabled, undefined)
+  assert.equal(byClassAll(mounted.tree, 'mcs-ghost').find((button) => texts(button).includes(internals.COPY.locationReset.zh)).props['aria-disabled'], 'true')
   assert.equal(pathInput(mounted.tree).props.readOnly, true, '选择期间输入框只读，避免结果覆盖用户输入')
   release('/tmp/picked')
   await settle()
-  assert.equal(byClass(mounted.tree, 'mcs-ghost mcs-ghost-inline').props.disabled, false)
-  assert.equal(byClass(mounted.tree, 'mcs-cta mcs-cta-inline').props.disabled, false)
+  assert.equal(byClass(mounted.tree, 'mcs-ghost mcs-ghost-inline').props['aria-disabled'], undefined)
+  assert.equal(byClass(mounted.tree, 'mcs-ghost mcs-ghost-inline').props.disabled, undefined)
+  assert.equal(byClass(mounted.tree, 'mcs-cta mcs-cta-inline').props['aria-disabled'], undefined)
+  assert.equal(byClass(mounted.tree, 'mcs-cta mcs-cta-inline').props.disabled, undefined)
   assert.equal(pathInput(mounted.tree).props.readOnly, false)
   assert.equal(pathInput(mounted.tree).props.value, '/tmp/picked')
 })
@@ -2629,7 +2637,7 @@ test('目录选择：宿主没有系统选择器时收起按钮，提示手输�
   assert.ok(message !== undefined, '能力说明要走 status，而不是字段错误')
   assert.deepEqual(message.children, [internals.COPY.locationPickUnavailable.zh])
   assert.ok(pathInput(mounted.tree).props['aria-describedby'].includes('test-location-note'), '说明要挂到输入框上')
-  assert.equal(byClass(mounted.tree, 'mcs-cta mcs-cta-inline').props.disabled, false, '手动填路径仍然可用')
+  assert.equal(byClass(mounted.tree, 'mcs-cta mcs-cta-inline').props.disabled, undefined, '手动填路径仍然可用')
   assert.equal(pathInput(mounted.tree).props['aria-invalid'], undefined, '缺选择器不是路径填错')
 })
 
@@ -4366,9 +4374,11 @@ test('热点页：开会话进行中（busy）时「做这条」禁用，避免�
     onGoStart: noop,
   }
   const idle = internals.HotPage(base)
-  assert.ok(byClassAll(idle, 'mcs-hot-use').every((button) => button.props.disabled === false))
+  assert.ok(byClassAll(idle, 'mcs-hot-use').every((button) => button.props.disabled === undefined))
+  assert.ok(byClassAll(idle, 'mcs-hot-use').every((button) => button.props['aria-disabled'] === undefined))
   const busy = internals.HotPage({ ...base, busy: true })
-  assert.ok(byClassAll(busy, 'mcs-hot-use').every((button) => button.props.disabled === true))
+  assert.ok(byClassAll(busy, 'mcs-hot-use').every((button) => button.props['aria-disabled'] === 'true'))
+  assert.ok(byClassAll(busy, 'mcs-hot-use').every((button) => button.props.disabled === undefined), '忙碌态不要用原生 disabled：焦点会被摘掉')
   // 「复制」只是读这条热点、不写会话：忙碌时不该跟着锁住，否则想先扔给 Gemini 也得等。
   assert.ok(byClassAll(busy, 'mcs-hot-copy').every((button) => button.props.disabled !== true))
 
@@ -4376,8 +4386,10 @@ test('热点页：开会话进行中（busy）时「做这条」禁用，避免�
   const picked = base.hot.items.map((item) => internals.hotKey(item))
   const readyMash = internals.HotPage({ ...base, picked })
   assert.equal(byAnyClass(readyMash, 'mcs-hot-mash-start').props.disabled, false)
+  assert.equal(byAnyClass(readyMash, 'mcs-hot-mash-start').props['aria-disabled'], undefined)
   const busyMash = internals.HotPage({ ...base, picked, busy: true })
-  assert.equal(byAnyClass(busyMash, 'mcs-hot-mash-start').props.disabled, true, '串烧要开会话，busy 时也要锁')
+  assert.equal(byAnyClass(busyMash, 'mcs-hot-mash-start').props['aria-disabled'], 'true', '串烧要开会话，busy 时也要锁')
+  assert.equal(byAnyClass(busyMash, 'mcs-hot-mash-start').props.disabled, false, 'busy 是瞬态，不该用原生 disabled 摘焦点')
   assert.equal(byAnyClass(busyMash, 'mcs-hot-mash-copy').props.disabled, false, '复制串烧不写会话，不跟着锁')
 })
 
@@ -4567,7 +4579,7 @@ test('设置页：只有「没有接口 / 准入拦下」才锁死，瞬时 5xx 
   }
   // 瞬时故障（5xx / 断网）：设置页自己没有重试入口，锁住就等于把人堵死。
   for (const error of ['http-500', 'http-502', 'Failed to fetch']) {
-    assert.equal(saveButton(error).props.disabled, false, `${error} 不该锁死保存`)
+    assert.equal(saveButton(error).props.disabled, undefined, `${error} 不该锁死保存`)
   }
 })
 
@@ -4822,7 +4834,9 @@ test('设置页配音引擎：Key 格式不对 / 配置文件坏了给专门提�
   const legacy = mount(internals.TtsCredentialCard, { api: {}, text: ttsText, baseId: 't' })
   await settle()
   assert.equal(ttsInputs(legacy.tree).length, 2, '老宿主也要能画出输入框')
-  assert.equal(flatten(legacy.tree).some((element) => element.props.role === 'alert'), false, '不要常驻一条读不到状态的提示')
+  const legacyAlerts = flatten(legacy.tree).filter((element) => element.props.role === 'alert')
+  assert.ok(legacyAlerts.length > 0, 'alert 节点常驻（固定角色）')
+  assert.ok(legacyAlerts.every((element) => texts(element).join('') === ''), '空闲时不要挂错误文案')
   ttsInputs(legacy.tree)[0].props.onChange({ target: { value: 'sk-doubao-abcdef123456' } })
   buttonByText(legacy.tree, internals.COPY.ttsSave.zh).props.onClick()
   await settle()
@@ -7230,3 +7244,1356 @@ test('生成卡的样本框与表单的节内提示：限长、样式、焦点�
   mounted.unmount()
 })
 
+// ---------------------------------------------------------------- 客户端竞态 / 超时 / 同步回归
+
+/** 临时给极简 window 桩补上事件系统：用于验证跨面板广播 / 监听。 */
+function installWindowEvents(t) {
+  const target = globalThis.window
+  const keys = ['addEventListener', 'removeEventListener', 'dispatchEvent', 'Event']
+  const saved = {}
+  for (const key of keys) saved[key] = target[key]
+  const listeners = new Map()
+  target.addEventListener = (name, fn) => {
+    if (!listeners.has(name)) listeners.set(name, new Set())
+    listeners.get(name).add(fn)
+  }
+  target.removeEventListener = (name, fn) => {
+    listeners.get(name)?.delete(fn)
+  }
+  target.dispatchEvent = (event) => {
+    for (const fn of [...(listeners.get(event.type) ?? [])]) fn(event)
+    return true
+  }
+  target.Event = class {
+    constructor(type) {
+      this.type = type
+    }
+  }
+  t.after(() => {
+    for (const key of keys) {
+      if (saved[key] === undefined) delete target[key]
+      else target[key] = saved[key]
+    }
+  })
+  return { listeners }
+}
+
+test('面板：保存 / 删除语气的 POST 响应缺 extract 时保留旧模型能力', async () => {
+  const tones = toneFixture()
+  let personal = [...tones.personal]
+  globalThis.fetch = async (url, init) => {
+    const href = String(url)
+    if (href.endsWith('/api/tones')) {
+      if (init?.method === 'POST') {
+        const body = JSON.parse(init?.body ?? '{}')
+        if (body.action === 'save') {
+          const saved = {
+            id: body.id || 'p-ffffffff',
+            name: body.name,
+            hint: body.hint ?? '',
+            body: body.body,
+            builtIn: false,
+          }
+          personal = [...personal, saved]
+          // 老形状的 POST 响应：只有清单和 tone，没有 extract。
+          return { ok: true, status: 200, json: async () => ({ builtin: tones.builtin, personal, tone: saved }) }
+        }
+        if (body.action === 'remove') {
+          personal = personal.filter((item) => item.id !== body.id)
+          return { ok: true, status: 200, json: async () => ({ builtin: tones.builtin, personal }) }
+        }
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          builtin: tones.builtin,
+          personal,
+          extract: { available: true, canFetch: true, provider: 'p', model: 'm' },
+        }),
+      }
+    }
+    if (href.endsWith('/api/works')) {
+      return { ok: true, status: 200, json: async () => ({ root: '/tmp/w', displayRoot: '/tmp/w', defaultRoot: '/tmp/w', exists: true, items: [], total: 0 }) }
+    }
+    return { ok: false, status: 404, json: async () => ({ error: 'not-found' }) }
+  }
+  storage.delete(internals.TONE_KEY)
+  try {
+    const mounted = mountPanel(fakeContext())
+    await settle()
+    const page = () => rawFind(mounted.tree, (node) => node.type === internals.TonesPage)
+    assert.equal(page().props.tones.extract.available, true)
+    assert.equal(page().props.tones.extract.canFetch, true)
+
+    const saved = await page().props.onSave({ name: '新写的语气', hint: '', body: VOICE_LONG })
+    await settle()
+    assert.equal(saved.ok, true)
+    assert.equal(page().props.tones.extract.available, true, '保存响应缺 extract 不能把能力清成不可用')
+    assert.equal(page().props.tones.extract.canFetch, true)
+    assert.equal(page().props.tones.extract.model, 'm')
+
+    const removed = await page().props.onRemove('p-aaaaaaaa')
+    await settle()
+    assert.equal(removed.ok, true)
+    assert.equal(page().props.tones.extract.available, true, '删除响应缺 extract 也要保留能力')
+    assert.equal(page().props.tones.extract.canFetch, true)
+    assert.equal(page().props.tones.extract.provider, 'p')
+    mounted.unmount()
+  } finally {
+    delete globalThis.fetch
+    storage.delete(internals.TONE_KEY)
+  }
+})
+
+test('超时：模型抽取用独立 60s 信号，热点 / 普通请求仍 20s；错误按 name 归一', async () => {
+  assert.ok(internals.MODEL_CLIENT_TIMEOUT_MS >= 45000, '客户端超时要宽于 Host 的 45s 模型超时')
+  assert.ok(internals.MODEL_CLIENT_TIMEOUT_MS > internals.HOT_CLIENT_TIMEOUT_MS)
+  assert.equal(internals.HOT_CLIENT_TIMEOUT_MS, 20000)
+
+  const seenMs = []
+  const previous = globalThis.AbortSignal
+  globalThis.AbortSignal = {
+    timeout: (ms) => {
+      seenMs.push(ms)
+      return { aborted: false }
+    },
+  }
+  try {
+    const api = internals.createWorksApi(async () => ({ ok: true, status: 200, json: async () => ({ ok: true }) }))
+    await api.loadHot()
+    await api.skills()
+    await api.extractTone({ text: '样本' })
+    assert.deepEqual(seenMs, [20000, 20000, 60000], '只有模型抽取拿 60s，热点与清单仍是 20s')
+  } finally {
+    globalThis.AbortSignal = previous
+  }
+
+  const abortErr = Object.assign(new Error('aborted'), { name: 'AbortError', code: 20 })
+  const timeoutErr = Object.assign(new Error('timed out'), { name: 'TimeoutError', code: 23 })
+  const abortApi = internals.createWorksApi(async () => { throw abortErr })
+  await assert.rejects(() => abortApi.loadHot(), (error) => error.code === 'aborted' && error.message === 'aborted')
+  const timeoutApi = internals.createWorksApi(async () => { throw timeoutErr })
+  await assert.rejects(() => timeoutApi.extractTone({ url: 'https://example.com/a' }), (error) => error.code === 'timeout')
+  // 数字 code 是 DOM 旧式编号，不是业务码：按 name 归一，普通错误退回 message。
+  assert.equal(internals.errorCodeOf({ name: 'AbortError', code: 20, message: 'x' }), 'aborted')
+  assert.equal(internals.errorCodeOf({ name: 'TimeoutError', code: 23, message: 'x' }), 'timeout')
+  assert.equal(internals.errorCodeOf({ code: 500, message: 'boom' }), 'boom')
+  assert.equal(internals.toneFailure({ code: 500, message: 'conflict' }, null).error, 'conflict')
+  const numericApi = internals.createWorksApi(async () => { throw Object.assign(new Error('boom'), { code: 500 }) })
+  await assert.rejects(() => numericApi.load(), (error) => error.code === 'boom', '数字 code 不能原样当成业务码')
+})
+
+test('面板：模型抽取遇到 TimeoutError / AbortError 时返回 timeout / aborted，不把数字 code 当业务码', async () => {
+  let mode = 'timeout'
+  globalThis.fetch = async (url, init) => {
+    const href = String(url)
+    if (href.endsWith('/api/tones')) {
+      if (init?.method === 'POST') {
+        const error = Object.assign(new Error('request failed'), mode === 'timeout'
+          ? { name: 'TimeoutError', code: 23 }
+          : { name: 'AbortError', code: 20 })
+        throw error
+      }
+      return { ok: true, status: 200, json: async () => ({ builtin: [], personal: [], extract: { available: true, canFetch: true } }) }
+    }
+    if (href.endsWith('/api/works')) {
+      return { ok: true, status: 200, json: async () => ({ root: '/tmp/w', displayRoot: '/tmp/w', defaultRoot: '/tmp/w', exists: true, items: [], total: 0 }) }
+    }
+    return { ok: false, status: 404, json: async () => ({ error: 'not-found' }) }
+  }
+  try {
+    const mounted = mountPanel(fakeContext())
+    await settle()
+    const page = rawFind(mounted.tree, (node) => node.type === internals.TonesPage)
+    assert.deepEqual(await page.props.onExtractTone({ text: '样本' }), { ok: false, error: 'timeout' })
+    mode = 'abort'
+    assert.deepEqual(await page.props.onExtractTone({ text: '样本' }), { ok: false, error: 'aborted' })
+    mounted.unmount()
+  } finally {
+    delete globalThis.fetch
+  }
+})
+
+test('生成：从作品读正文在途时打开手写表单，迟到正文不覆盖表单', async () => {
+  let release
+  const gate = new Promise((resolve) => { release = resolve })
+  const mounted = mount(internals.TonesPage, tonePageProps({
+    workSamples: [{ id: 'w1', title: '一篇旧稿', path: 'article.md' }],
+    onReadWorkSample: () => gate,
+    onAnalyze: async () => ({ ok: true, stats: statsFixture() }),
+  }))
+  gotoPersonalTab(mounted)
+  generateButton(mounted).props.onClick()
+  assert.ok(sampleNoteOf(mounted).includes(internals.COPY.tonesComposerReading.zh))
+  openEmptyForm(mounted)
+  assert.equal(byId(mounted, 't-tone-name').props.value, '')
+  release('这是一篇旧稿的正文，句长与用词都从这里量。')
+  await settle()
+  assert.equal(byId(mounted, 't-tone-name').props.value, '', '迟到结果不能把内容写进手写表单')
+  assert.equal(byClass(mounted.tree, 'mcs-tone-preview'), undefined, '迟到结果不能盖掉已打开的表单')
+  assert.equal(sampleNoteOf(mounted), '', '迟到结果也不能往新表单的 live region 写提示')
+  mounted.unmount()
+})
+
+test('生成：从作品读正文在途时打开已有语气的编辑表单，迟到正文不覆盖编辑内容', async () => {
+  let release
+  const gate = new Promise((resolve) => { release = resolve })
+  const mounted = mount(internals.TonesPage, tonePageProps({
+    workSamples: [{ id: 'w1', title: '一篇旧稿', path: 'article.md' }],
+    onReadWorkSample: () => gate,
+    onAnalyze: async () => ({ ok: true, stats: statsFixture() }),
+  }))
+  gotoPersonalTab(mounted)
+  generateButton(mounted).props.onClick()
+  buttonWith(mounted.tree, internals.COPY.tonesEdit.zh).props.onClick()
+  assert.equal(byId(mounted, 't-tone-name').props.value, '我的语气')
+  release('这是一篇旧稿的正文，句长与用词都从这里量。')
+  await settle()
+  assert.equal(byId(mounted, 't-tone-name').props.value, '我的语气', '编辑中的表单内容不变')
+  assert.equal(byId(mounted, 't-tone-voice').props.value, '我自己的。')
+  assert.equal(byClass(mounted.tree, 'mcs-tone-preview'), undefined)
+  mounted.unmount()
+})
+
+test('提炼：读文件在途时打开手写表单，迟到文件内容不写进表单或样本框', async () => {
+  let releaseFile
+  const mounted = mount(internals.TonesPage, tonePageProps())
+  gotoPersonalTab(mounted)
+  const input = flatten(mounted.tree).find((element) => element.props.type === 'file')
+  const file = {
+    name: '稿子.txt',
+    size: 24,
+    text: () => new Promise((resolve) => { releaseFile = resolve }),
+  }
+  input.props.onChange({ target: { files: [file], value: 'x' } })
+  await settle(1)
+  openEmptyForm(mounted)
+  releaseFile('这是迟到的文件内容。')
+  await settle()
+  assert.equal(byId(mounted, 't-tone-name').props.value, '')
+  assert.equal(byClass(mounted.tree, 'mcs-tone-preview'), undefined)
+  assert.equal(sampleNoteOf(mounted), '', '迟到文件不能往表单提示行写东西')
+  // 关掉表单后样本框仍是空的，旧文件没有偷偷写回。
+  buttonWith(mounted.tree, internals.COPY.tonesCancel.zh).props.onClick()
+  assert.equal(byId(mounted, 't-tone-sample').props.value, '')
+  mounted.unmount()
+})
+
+test('提炼：连续选两次文件，先选的慢文件晚到时不覆盖后选的文件', async () => {
+  const releases = []
+  const mounted = mount(internals.TonesPage, tonePageProps())
+  gotoPersonalTab(mounted)
+  const input = () => flatten(mounted.tree).find((element) => element.props.type === 'file')
+  input().props.onChange({ target: { files: [{ name: 'a.txt', size: 10, text: () => new Promise((resolve) => { releases.push(resolve) }) }], value: 'a' } })
+  await settle(1)
+  input().props.onChange({ target: { files: [{ name: 'b.txt', size: 10, text: () => Promise.resolve('后来选的文件') }], value: 'b' } })
+  await settle()
+  releases[0]('先选的旧文件')
+  await settle()
+  assert.equal(byId(mounted, 't-tone-sample').props.value, '后来选的文件', '旧文件内容不能覆盖新选择')
+  mounted.unmount()
+})
+
+test('作品列表：删除成功后作废在途 GET，旧列表不会把已删作品复活', async () => {
+  const oldWork = {
+    id: 'w1',
+    title: '一条要删的',
+    kind: 'page',
+    entry: 'index.html',
+    cover: null,
+    files: [{ path: 'index.html' }],
+    counts: { pages: 1, cards: 0, covers: 0, videos: 0 },
+    updatedAt: new Date().toISOString(),
+    folder: '/tmp/works/w1',
+  }
+  let worksGets = 0
+  let releaseStale
+  globalThis.fetch = async (url, init) => {
+    const href = String(url)
+    if (href.endsWith('/api/works/remove')) {
+      return { ok: true, status: 200, json: async () => ({ root: '/tmp/works', displayRoot: '/tmp/works', defaultRoot: '/tmp/works', exists: true, items: [], total: 0 }) }
+    }
+    if (href.endsWith('/api/works')) {
+      worksGets += 1
+      if (worksGets === 1) {
+        return { ok: true, status: 200, json: async () => ({ root: '/tmp/works', displayRoot: '/tmp/works', defaultRoot: '/tmp/works', exists: true, items: [oldWork], total: 1 }) }
+      }
+      return new Promise((resolve) => {
+        releaseStale = () => resolve({ ok: true, status: 200, json: async () => ({ root: '/tmp/works', displayRoot: '/tmp/works', defaultRoot: '/tmp/works', exists: true, items: [oldWork], total: 1 }) })
+      })
+    }
+    return { ok: false, status: 404, json: async () => ({ error: 'not-found' }) }
+  }
+  try {
+    const mounted = mountPanel(fakeContext())
+    await settle()
+    // 进入作品页会刷新（第二次 GET 挂起），随后删除成功直接回新快照。
+    navTo(mounted.tree, 'works').props.onClick()
+    await settle(2)
+    assert.ok(worksGets >= 2)
+    const worksElement = rawFind(mounted.tree, (node) => node.type === internals.WorksPage)
+    worksElement.props.onRemove(oldWork)
+    await settle()
+    assert.equal(byClassAll(mounted.tree, 'mcs-work').length, 0, '删除成功后列表已空')
+    releaseStale()
+    await settle()
+    assert.equal(byClassAll(mounted.tree, 'mcs-work').length, 0, '旧 GET 晚到不能把作品复活')
+    mounted.unmount()
+  } finally {
+    delete globalThis.fetch
+  }
+})
+
+test('作品列表：保存存放位置成功后作废在途 GET，旧响应不回滚 root', async () => {
+  const oldWork = { id: 'old', title: '旧作品', kind: 'page', entry: 'index.html', cover: null, files: [], counts: {}, updatedAt: new Date().toISOString() }
+  const newWork = { id: 'new', title: '新作品', kind: 'page', entry: 'index.html', cover: null, files: [], counts: {}, updatedAt: new Date().toISOString() }
+  let worksGets = 0
+  let releaseStale
+  globalThis.fetch = async (url) => {
+    const href = String(url)
+    if (href.endsWith('/api/works')) {
+      worksGets += 1
+      if (worksGets === 1) {
+        return { ok: true, status: 200, json: async () => ({ root: '/tmp/old', displayRoot: '/tmp/old', defaultRoot: '/tmp/old', exists: true, items: [oldWork], total: 1 }) }
+      }
+      return new Promise((resolve) => {
+        releaseStale = () => resolve({ ok: true, status: 200, json: async () => ({ root: '/tmp/old', displayRoot: '/tmp/old', defaultRoot: '/tmp/old', exists: true, items: [oldWork], total: 1 }) })
+      })
+    }
+    return { ok: false, status: 404, json: async () => ({ error: 'not-found' }) }
+  }
+  try {
+    const mounted = mountPanel(fakeContext())
+    await settle()
+    const worksElement = rawFind(mounted.tree, (node) => node.type === internals.WorksPage)
+    worksElement.props.onRefresh()
+    await settle(2)
+    assert.ok(releaseStale !== undefined, '旧 root 的 GET 已在途')
+    const settings = rawFind(mounted.tree, (node) => node.type === internals.SettingsPage)
+    settings.props.onRootSaved({ root: '/tmp/new', displayRoot: '/tmp/new', defaultRoot: '/tmp/old', exists: true, items: [newWork], total: 1 })
+    await settle()
+    releaseStale()
+    await settle()
+    const worksNow = rawFind(mounted.tree, (node) => node.type === internals.WorksPage).props.works
+    assert.equal(worksNow.root, '/tmp/new', '旧 GET 不能把 root 回滚成旧路径')
+    assert.deepEqual(worksNow.items.map((item) => item.id), ['new'])
+    mounted.unmount()
+  } finally {
+    delete globalThis.fetch
+  }
+})
+
+test('设置页配音引擎：normalizeTtsCreds 保留 Host error，卡片把它作为 alert 呈现', async () => {
+  const normalized = internals.normalizeTtsCreds({ configPath: '/tmp/x/tts.json', providers: { doubao: {} }, error: 'config-invalid' })
+  assert.equal(normalized.error, 'config-invalid')
+  assert.equal(internals.normalizeTtsCreds({ providers: {} }).error, '')
+
+  const ctx = mount(internals.TtsCredentialCard, {
+    api: fakeTtsApi({ configPath: '/tmp/x/tts.json', providers: { doubao: { configured: false }, minimax: { configured: false } }, error: 'config-invalid' }),
+    text: ttsText,
+    baseId: 't',
+  })
+  await settle()
+  const alert = flatten(ctx.tree).find((element) => element.props.role === 'alert')
+  assert.ok(alert !== undefined, '读不出凭据文件时要给出 alert')
+  assert.ok(texts(alert).join('').includes(internals.COPY.ttsConfigInvalid.zh))
+  assert.ok(ttsInputs(ctx.tree)[0].props['aria-describedby'].includes('t-tts-error'), '输入框要关联读取错误')
+  ctx.unmount()
+})
+
+test('设置页配音引擎：非清除操作留空一律不 POST 空串（未配置时也不清别人刚存的 Key）', async () => {
+  const saved = []
+  let releaseGet
+  let configured = false
+  const data = () => ({
+    configPath: '/tmp/x/tts.json',
+    providers: { doubao: { configured, hint: configured ? '····3456' : '' }, minimax: { configured: false } },
+  })
+  const api = {
+    ttsCredentials: () => new Promise((resolve) => { releaseGet = () => resolve(data()) }),
+    saveTtsCredentials: async (provider, apiKey) => {
+      saved.push([provider, apiKey])
+      configured = apiKey !== ''
+      return data()
+    },
+  }
+  const ctx = mount(internals.TtsCredentialCard, { api, text: ttsText, baseId: 't' })
+  // 凭据还没读回来时点保存：留空也不能把空串发出去。
+  buttonByText(ctx.tree, internals.COPY.ttsSave.zh).props.onClick()
+  await settle()
+  assert.deepEqual(saved, [], '未加载完成时留空保存不发 POST')
+  releaseGet()
+  await settle()
+  assert.ok(texts(ctx.tree).join(' ').includes(internals.COPY.ttsNotConfigured.zh))
+  // 未配置状态下留空点保存同样不发空串。
+  buttonByText(ctx.tree, internals.COPY.ttsSave.zh).props.onClick()
+  await settle()
+  assert.deepEqual(saved, [], '未配置时留空保存也不发 POST')
+  assert.ok(texts(ctx.tree).join(' ').includes(internals.COPY.ttsBlankSave.zh))
+  ctx.unmount()
+})
+
+test('设置页配音引擎：监听 VOICE_CONFIG_EVENT 刷新凭据，自己保存后广播给另一面板', async (t) => {
+  installWindowEvents(t)
+  let state = {
+    configPath: '/tmp/x/tts.json',
+    providers: { doubao: { configured: false, hint: '' }, minimax: { configured: false, hint: '' } },
+  }
+  const api = {
+    ttsCredentials: async () => state,
+    saveTtsCredentials: async (provider, key) => {
+      state = {
+        configPath: '/tmp/x/tts.json',
+        providers: {
+          doubao: { configured: key !== '', hint: key === '' ? '' : '····3456' },
+          minimax: { configured: false, hint: '' },
+        },
+      }
+      return state
+    },
+  }
+  const a = mount(internals.TtsCredentialCard, { api, text: ttsText, baseId: 'a' })
+  const b = mount(internals.TtsCredentialCard, { api, text: ttsText, baseId: 'b' })
+  t.after(() => {
+    a.unmount()
+    b.unmount()
+  })
+  await settle()
+  assert.ok(texts(b.tree).join(' ').includes(internals.COPY.ttsNotConfigured.zh))
+
+  ttsInputs(a.tree)[0].props.onChange({ target: { value: 'sk-doubao-abcdef123456' } })
+  buttonByText(a.tree, internals.COPY.ttsSave.zh).props.onClick()
+  await settle()
+  assert.ok(texts(a.tree).join(' ').includes('····3456'))
+  assert.ok(texts(b.tree).join(' ').includes('····3456'), '另一面板收到事件后重新读取凭据')
+
+  // 外部（例如另一个面板清除）改完状态后广播一个通用事件：本卡片也要刷新。
+  state = {
+    configPath: '/tmp/x/tts.json',
+    providers: { doubao: { configured: false, hint: '' }, minimax: { configured: false, hint: '' } },
+  }
+  globalThis.window.dispatchEvent(new globalThis.window.Event(internals.VOICE_CONFIG_EVENT))
+  await settle()
+  assert.ok(texts(b.tree).join(' ').includes(internals.COPY.ttsNotConfigured.zh), '通用配置变更事件会触发重读')
+  assert.ok(texts(a.tree).join(' ').includes(internals.COPY.ttsNotConfigured.zh))
+})
+
+test('音色试听：探测在途时切换音色，旧探测回调不能拿旧音色开播', async (t) => {
+  const instances = installFakeAudio(t)
+  let releaseProbe
+  const api = fakeVoiceApi({
+    voiceCapability: () => new Promise((resolve) => { releaseProbe = resolve }),
+  })
+  const ctx = mount(internals.VideoPicker, voicePickerProps(api))
+  t.after(() => ctx.unmount())
+  // 能力探测还在途时点了试听。
+  byClass(ctx.tree, 'mcs-voice-play').props.onClick()
+  // 探测回来之前切换音色。
+  ctx.setProps({ video: { ...internals.DEFAULT_VIDEO, voice: internals.VOICES[1].id } })
+  await settle(1)
+  releaseProbe({ provider: 'edge', providers: { edge: { available: true } } })
+  await settle()
+  assert.equal(instances.length, 0, '旧回调不能用旧音色开播')
+  // 探测结果已经落到界面后，再点试听才用新音色播放。
+  byClass(ctx.tree, 'mcs-voice-play').props.onClick()
+  await settle()
+  assert.equal(instances.length, 1)
+  assert.match(instances[0].src, new RegExp(encodeURIComponent(internals.VOICES[1].id), 'u'))
+})
+
+test('音色试听：探测在途时切换引擎，旧回调不能拿旧引擎开播', async (t) => {
+  const instances = installFakeAudio(t)
+  let releaseProbe
+  const api = fakeVoiceApi({
+    voiceCapability: () => new Promise((resolve) => { releaseProbe = resolve }),
+    voiceSampleUrl: (voice, provider) => `/voice?voice=${encodeURIComponent(voice)}&provider=${provider}`,
+  })
+  const ctx = mount(internals.VideoPicker, voicePickerProps(api))
+  t.after(() => ctx.unmount())
+  byClass(ctx.tree, 'mcs-voice-play').props.onClick()
+  const doubaoVoice = internals.voicesOf('doubao')[0].id
+  ctx.setProps({ video: { ...internals.DEFAULT_VIDEO, engine: 'doubao', voice: doubaoVoice } })
+  await settle(1)
+  releaseProbe({ providers: { edge: { available: true }, doubao: { available: true } } })
+  await settle()
+  assert.equal(instances.length, 0, '旧引擎的点击不能起播')
+  byClass(ctx.tree, 'mcs-voice-play').props.onClick()
+  await settle()
+  assert.equal(instances.length, 1)
+  assert.match(instances[0].src, /provider=doubao/u)
+  assert.match(instances[0].src, new RegExp(encodeURIComponent(doubaoVoice), 'u'))
+})
+
+test('音色试听：配置变更事件作废在途探测并重新探测，旧响应不能盖掉新能力表', async (t) => {
+  installWindowEvents(t)
+  const resolvers = []
+  const api = fakeVoiceApi({
+    voiceCapability: () => new Promise((resolve) => { resolvers.push(resolve) }),
+  })
+  const ctx = mount(internals.VideoPicker, voicePickerProps(api))
+  t.after(() => ctx.unmount())
+  await settle(1)
+  assert.equal(resolvers.length, 1)
+  globalThis.window.dispatchEvent(new globalThis.window.Event(internals.VOICE_CONFIG_EVENT))
+  await settle(1)
+  assert.equal(resolvers.length, 2, '收到配置变更事件要立刻重新探测，不能复用旧请求')
+  resolvers[1]({ providers: { edge: { available: true } } })
+  await settle()
+  resolvers[0]({ providers: { edge: { available: false, reason: 'no-credentials' } } })
+  await settle()
+  const button = byClass(ctx.tree, 'mcs-voice-play')
+  assert.ok(texts(button).includes(internals.COPY.voicePreview.zh), '旧探测响应不能把新能力表改回不可用')
+  assert.equal(button.props['aria-busy'], undefined)
+})
+
+test('设置页：保存中 aria-disabled + 输入只读，重复点击 / 恢复默认不会重复提交', async () => {
+  let release
+  const saved = []
+  const mounted = mount(internals.SettingsPage, settingsProps({
+    api: fakeWorksApi({
+      setRoot: (path) => {
+        saved.push(path)
+        return new Promise((resolve) => { release = () => resolve(sampleWorks({ root: path })) })
+      },
+    }),
+  }), { id: 'test' })
+  pathInput(mounted.tree).props.onChange({ target: { value: '/tmp/new' } })
+  byClass(mounted.tree, 'mcs-cta mcs-cta-inline').props.onClick()
+  const busySave = byClass(mounted.tree, 'mcs-cta mcs-cta-inline')
+  assert.equal(busySave.props['aria-disabled'], 'true')
+  assert.equal(busySave.props.disabled, undefined, '保存中不要用原生 disabled 摘焦点')
+  assert.equal(pathInput(mounted.tree).props.readOnly, true, '保存中路径输入只读')
+  // 忙碌时再点保存 / 恢复默认都应被已有守卫挡住。
+  busySave.props.onClick()
+  byClassAll(mounted.tree, 'mcs-ghost').find((button) => texts(button).includes(internals.COPY.locationReset.zh)).props.onClick()
+  await settle()
+  assert.deepEqual(saved, ['/tmp/new'], '一次保存只提交一次')
+  assert.equal(pathInput(mounted.tree).props.readOnly, true, '请求在途期间仍只读')
+  release()
+  await settle()
+  assert.equal(pathInput(mounted.tree).props.readOnly, false)
+  assert.equal(byClass(mounted.tree, 'mcs-cta mcs-cta-inline').props['aria-disabled'], undefined)
+  mounted.unmount()
+})
+
+test('作品页刷新 / 热点页刷新：加载中 aria-disabled，重复点击不发第二次 GET', async () => {
+  let worksGets = 0
+  let hotGets = 0
+  let releaseWorks
+  let releaseHot
+  globalThis.fetch = async (url) => {
+    const href = String(url)
+    if (href.endsWith('/api/works')) {
+      worksGets += 1
+      if (worksGets === 1) {
+        return { ok: true, status: 200, json: async () => ({ root: '/tmp/works', displayRoot: '/tmp/works', defaultRoot: '/tmp/works', exists: true, items: [], total: 0 }) }
+      }
+      return new Promise((resolve) => { releaseWorks = () => resolve({ ok: true, status: 200, json: async () => ({ root: '/tmp/works', displayRoot: '/tmp/works', defaultRoot: '/tmp/works', exists: true, items: [], total: 0 }) }) })
+    }
+    if (href.includes('/api/hot')) {
+      hotGets += 1
+      return new Promise((resolve) => { releaseHot = () => resolve({ ok: true, status: 200, json: async () => sampleHot() }) })
+    }
+    return { ok: false, status: 404, json: async () => ({ error: 'not-found' }) }
+  }
+  try {
+    const mounted = mountPanel(fakeContext())
+    await settle()
+    // 按 mcs-works-top 里含文案的按钮找刷新按钮。
+    const findWorksRefresh = () => flatten(byClass(mounted.tree, 'mcs-works-top')).find((element) => element.type === 'button' && texts(element).includes(internals.COPY.worksRefresh.zh))
+    findWorksRefresh().props.onClick()
+    await settle(2)
+    assert.equal(worksGets, 2)
+    const busyWorks = findWorksRefresh()
+    assert.equal(busyWorks.props['aria-disabled'], 'true')
+    assert.equal(busyWorks.props.disabled, undefined)
+    busyWorks.props.onClick()
+    await settle()
+    assert.equal(worksGets, 2, '加载中再点刷新不能重复请求')
+    releaseWorks()
+    await settle()
+    assert.equal(findWorksRefresh().props['aria-disabled'], undefined)
+    assert.ok(byClass(mounted.tree, 'mcs-works-top') !== undefined)
+
+    navTo(mounted.tree, 'hot').props.onClick()
+    await settle(2)
+    assert.equal(hotGets, 1)
+    const findHotRefresh = () => flatten(byClass(mounted.tree, 'mcs-hot-top')).find((element) => element.type === 'button' && texts(element).includes(internals.COPY.hotRefresh.zh))
+    const busyHot = findHotRefresh()
+    assert.equal(busyHot.props['aria-disabled'], 'true')
+    assert.equal(busyHot.props.disabled, undefined)
+    busyHot.props.onClick()
+    await settle()
+    assert.equal(hotGets, 1, '热点加载中再点刷新不能重复请求')
+    releaseHot()
+    await settle()
+    assert.equal(findHotRefresh().props['aria-disabled'], undefined)
+    mounted.unmount()
+  } finally {
+    delete globalThis.fetch
+  }
+})
+
+test('偏好：两个面板并存时按最新持久化值合并写入，并通过事件同步状态', async (t) => {
+  installWindowEvents(t)
+  storage.delete(internals.CHOICE_KEY)
+  stubWorksFetch([])
+  const a = mountPanel(fakeContext(), { id: 'panel-a' })
+  const b = mountPanel(fakeContext(), { id: 'panel-b' })
+  try {
+    await settle()
+    const startView = (mounted, id) => flatten(mounted.tree).find((element) => element.props.id === `${id}-start-view`)
+    const groupsOf = (mounted, id) => byRole(startView(mounted, id), 'radiogroup')
+    const radiosOf = (group) => flatten(group).filter((element) => element.props.role === 'radio')
+
+    const swissIndex = internals.STYLES.findIndex((style) => style.id === 'swiss')
+    radiosOf(groupsOf(a, 'panel-a')[1])[swissIndex + 1].props.onClick()
+    const themeRadios = radiosOf(groupsOf(a, 'panel-a')[2])
+    themeRadios[themeRadios.length - 1].props.onClick()
+    const brandChoice = internals.readChoice()
+    assert.equal(brandChoice.theme, 'brand')
+    assert.ok(groupsOf(b, 'panel-b').length >= 3, '另一面板收到事件后同步到新风格（出现配色组）')
+
+    // B 在 A 改完之后选另一个风格：自定义品牌色要按最新持久化值保留下来。
+    const magazineIndex = internals.STYLES.findIndex((style) => style.id === 'magazine')
+    radiosOf(groupsOf(b, 'panel-b')[1])[magazineIndex + 1].props.onClick()
+    assert.deepEqual(internals.readChoice(), { style: 'magazine', theme: 'brand', brand: brandChoice.brand })
+  } finally {
+    a.unmount()
+    b.unmount()
+    storage.delete(internals.CHOICE_KEY)
+    delete globalThis.fetch
+  }
+})
+
+test('偏好：两个面板改尺寸 / 音色互不覆盖，同步后另一面板也选中新值', async (t) => {
+  installWindowEvents(t)
+  storage.delete(internals.VIDEO_KEY)
+  stubWorksFetch([])
+  const a = mountPanel(fakeContext(), { id: 'panel-a' })
+  const b = mountPanel(fakeContext(), { id: 'panel-b' })
+  try {
+    await settle()
+    const startView = (mounted, id) => flatten(mounted.tree).find((element) => element.props.id === `${id}-start-view`)
+    const presetRadios = (mounted, id) => flatten(byRole(startView(mounted, id), 'radiogroup')[0]).filter((element) => element.props.role === 'radio')
+    presetRadios(a, 'panel-a')[1].props.onClick()
+    presetRadios(b, 'panel-b')[1].props.onClick()
+    const groupByLabel = (mounted, id, label) => byRole(startView(mounted, id), 'radiogroup').find((group) => group.props['aria-label'] === label)
+    const radiosOf = (group) => flatten(group).filter((element) => element.props.role === 'radio')
+
+    radiosOf(groupByLabel(a, 'panel-a', internals.COPY.voiceLabel.zh))[4].props.onClick()
+    assert.equal(internals.readVideo().voice, internals.VOICES[4].id)
+    assert.equal(
+      radiosOf(groupByLabel(b, 'panel-b', internals.COPY.voiceLabel.zh))[4].props['aria-checked'],
+      true,
+      '另一面板收到事件后同步选中新音色',
+    )
+
+    const wideIndex = internals.VIDEO_SIZES.findIndex((item) => item.id === 'wide')
+    radiosOf(groupByLabel(b, 'panel-b', internals.COPY.sizeLabel.zh))[wideIndex].props.onClick()
+    assert.equal(internals.readVideo().size, 'wide')
+    assert.equal(internals.readVideo().voice, internals.VOICES[4].id, 'B 改尺寸不能把 A 刚选的音色覆盖回旧值')
+
+    const squareIndex = internals.VIDEO_SIZES.findIndex((item) => item.id === 'square')
+    radiosOf(groupByLabel(a, 'panel-a', internals.COPY.sizeLabel.zh))[squareIndex].props.onClick()
+    radiosOf(groupByLabel(b, 'panel-b', internals.COPY.voiceLabel.zh))[5].props.onClick()
+    assert.equal(internals.readVideo().size, 'square', 'A 改成方形后不能被 B 的旧状态回滚')
+    assert.equal(internals.readVideo().voice, internals.VOICES[5].id)
+  } finally {
+    a.unmount()
+    b.unmount()
+    storage.delete(internals.VIDEO_KEY)
+    delete globalThis.fetch
+  }
+})
+
+test('技能池：id 作操作键 / 列表 key / POST name，声明名用于 WRITERS 匹配、遮挡判断与展示', async () => {
+  const entries = [
+    { id: 'dir-a', name: 'khazix-writer', description: '长文', license: 'MIT', enabled: false, path: '/p/dir-a/SKILL.md' },
+    { id: 'dir-b', name: 'dup', description: '', license: '', enabled: false, path: '/p/dir-b/SKILL.md' },
+    { id: 'dup', name: 'different', description: '', license: '', enabled: false, path: '/p/dup/SKILL.md' },
+  ]
+  // WRITERS 名单按声明名匹配：目录 id 是 dir-a，仍应认出 khazix-writer。
+  const options = internals.writerOptions([], entries)
+  assert.equal(options.find((item) => item.id === 'khazix-writer').poolPath, '/p/dir-a/SKILL.md')
+  // 反过来：目录 id 叫 khazix-writer、声明名不同的副本不能被误认成 khazix-writer。
+  const wrongId = internals.writerOptions([], [{ id: 'khazix-writer', name: 'other-name', path: '/p/x/SKILL.md' }])
+  assert.equal(wrongId.some((item) => item.id === 'khazix-writer'), false, '不能拿目录 id 去匹配 WRITERS')
+
+  const { ctx } = fakeContext()
+  const i18n = internals.createI18n(ctx)
+  const toggles = []
+  const view = internals.SkillInventory({
+    skills: skillPayload({ pool: { root: '/p', entries } }),
+    text: i18n.text,
+    baseId: 'test',
+    // 全局同名技能叫 dup：应遮挡声明名是 dup 的 dir-b，而不是目录 id 叫 dup 的 different。
+    registeredNames: ['dup'],
+    onPoolToggle: (key, next) => toggles.push([key, next]),
+  })
+  const items = flatten(view).filter((element) => hasClass(element, 'mcs-skill-item') && ['dir-a', 'dir-b', 'dup'].includes(element.props.key))
+  assert.deepEqual(items.map((element) => element.props.key), ['dir-a', 'dir-b', 'dup'])
+  const switches = byRole(view, 'switch')
+  assert.equal(switches.length, 3)
+  assert.equal(switches[0].props['aria-disabled'], undefined, '声明名不在全局注册表里，开关可用')
+  switches[0].props.onClick()
+  assert.deepEqual(toggles, [['dir-a', true]], '回调带目录 id 作为操作键')
+  assert.equal(switches[1].props['aria-disabled'], 'true', '声明名 dup 被全局同名技能遮挡')
+  assert.equal(switches[2].props['aria-disabled'], undefined, '目录 id 叫 dup 不等于声明名 dup，不该被误挡')
+  switches[2].props.onClick()
+  assert.deepEqual(toggles[1], ['dup', true])
+  const shown = texts(view).join(' ')
+  assert.ok(shown.includes('khazix-writer') && shown.includes('different'), '界面展示声明名')
+  assert.ok(switches[0].props['aria-describedby'].includes('test-pool-dir-a-state'), '状态 id 用操作键保持唯一')
+
+  // 面板层的 togglePoolSkill 要把操作键原样 POST 给 Host（字段名仍是 name）。
+  const posted = []
+  globalThis.fetch = async (url, init) => {
+    const href = String(url)
+    if (href.endsWith('/api/pool/toggle')) {
+      posted.push(JSON.parse(init?.body ?? '{}'))
+      return { ok: true, status: 200, json: async () => ({ curated: [], others: [], total: 0, pool: { root: '/p', entries } }) }
+    }
+    if (href.endsWith('/api/skills')) {
+      return { ok: true, status: 200, json: async () => ({ curated: [], others: [], total: 0, pool: { root: '/p', entries } }) }
+    }
+    if (href.endsWith('/api/works')) {
+      return { ok: true, status: 200, json: async () => ({ root: '/tmp/w', displayRoot: '/tmp/w', defaultRoot: '/tmp/w', exists: true, items: [], total: 0 }) }
+    }
+    return { ok: false, status: 404, json: async () => ({ error: 'not-found' }) }
+  }
+  try {
+    const mounted = mountPanel(fakeContext())
+    await settle()
+    const settings = rawFind(mounted.tree, (node) => node.type === internals.SettingsPage)
+    await settings.props.onPoolToggle('dir-a', true)
+    await settle()
+    assert.deepEqual(posted, [{ name: 'dir-a', enabled: true }])
+    mounted.unmount()
+  } finally {
+    delete globalThis.fetch
+  }
+})
+
+test('语气库页：越界播报 live region 在表单空着时也常驻，空内容不占位', () => {
+  const mounted = mount(internals.TonesPage, tonePageProps())
+  gotoPersonalTab(mounted)
+  openEmptyForm(mounted)
+  const live = flatten(mounted.tree).find((element) => hasClass(element, 'mcs-sr-only') && element.props.role === 'status')
+  assert.ok(live !== undefined, 'live region 要常驻，不能越界时才挂到树上')
+  assert.equal(texts(live).join(''), '', '未越界时为空')
+  const voice = flatten(mounted.tree).find((element) => element.props.id === 't-tone-voice')
+  voice.props.onChange({ target: { value: '太短' } })
+  const liveNow = flatten(mounted.tree).find((element) => hasClass(element, 'mcs-sr-only') && element.props.role === 'status')
+  assert.ok(texts(liveNow).join('').includes('不在允许的区间内'), '越界后把文案写进已有节点')
+  mounted.unmount()
+})
+
+// ---------------------------------------------------------------- 复审回归：样本选择 / 凭据同步 / live region / 焦点
+
+test('提炼：生成在途时选合法文件，旧生成作废且按钮立刻解除忙碌', async () => {
+  let releaseAnalyze
+  const analyzeCalls = []
+  const mounted = mount(internals.TonesPage, tonePageProps({
+    onAnalyze: () => {
+      analyzeCalls.push(1)
+      return new Promise((resolve) => { releaseAnalyze = resolve })
+    },
+  }))
+  gotoPersonalTab(mounted)
+  typeSample(mounted, '一段足够长的样本文字，用来量句长与用词。')
+  generateButton(mounted).props.onClick()
+  await settle(1)
+  assert.equal(analyzeCalls.length, 1)
+  assert.equal(generateButton(mounted).props['aria-disabled'], 'true')
+
+  const input = flatten(mounted.tree).find((element) => element.props.type === 'file')
+  const target = { files: [{ name: '稿.txt', size: 10, text: async () => '新选的文件内容' }], value: 'x' }
+  input.props.onChange({ target })
+  assert.equal(generateButton(mounted).props['aria-disabled'], undefined, '选文件后旧生成被作废，按钮不能卡在忙碌')
+  releaseAnalyze({ ok: true, stats: statsFixture() })
+  await settle()
+  assert.equal(byClass(mounted.tree, 'mcs-tone-preview'), undefined, '被作废的旧生成不能晚到开出预览')
+  assert.equal(byId(mounted, 't-tone-sample').props.value, '新选的文件内容')
+  assert.equal(target.value, '')
+  mounted.unmount()
+})
+
+test('提炼：模型抽取在途时选非法 / 超大 / 空文件都会复位忙碌并丢弃旧抽取', async () => {
+  const cases = [
+    { files: [{ name: '报告.docx', size: 10 }], expected: internals.COPY.tonesSampleFileType.zh },
+    { files: [{ name: '大.md', size: 512 * 1024 + 1 }], expected: internals.COPY.tonesSampleFileTooLarge.zh },
+    { files: [], expected: '' },
+  ]
+  for (const item of cases) {
+    let releaseExtract
+    const mounted = mount(internals.TonesPage, tonePageProps({
+      tones: { ...toneFixture(), extract: { available: true, canFetch: false } },
+      onExtractTone: () => new Promise((resolve) => { releaseExtract = resolve }),
+    }))
+    gotoPersonalTab(mounted)
+    typeSample(mounted, '一段足够长的样本文字，用来量句长与用词。')
+    generateButton(mounted).props.onClick()
+    await settle(1)
+    assert.equal(generateButton(mounted).props['aria-disabled'], 'true')
+    const input = flatten(mounted.tree).find((element) => element.props.type === 'file')
+    input.props.onChange({ target: { files: item.files, value: 'x' } })
+    assert.equal(generateButton(mounted).props['aria-disabled'], undefined, `${item.expected === '' ? '空选择' : item.expected} 后按钮不能卡在忙碌`)
+    if (item.expected === '') assert.equal(sampleNoteOf(mounted), '')
+    else assert.ok(sampleNoteOf(mounted).includes(item.expected))
+    releaseExtract({
+      ok: true,
+      name: '旧抽取',
+      hint: '旧',
+      sections: { voice: '- x', sentence: '- 旧结果', words: '- x', structure: '- x', never: '- x' },
+    })
+    await settle()
+    assert.equal(byClass(mounted.tree, 'mcs-tone-preview'), undefined, '被作废的抽取不能晚到开预览')
+    assert.equal(byId(mounted, 't-tone-sample').props.value, '一段足够长的样本文字，用来量句长与用词。', '非法 / 空选择不覆盖已有样本文本，也不写入旧抽取结果')
+    mounted.unmount()
+  }
+})
+
+test('提炼：旧文件读取在途时清空选择，迟到内容不写回样本框', async () => {
+  let releaseFile
+  const mounted = mount(internals.TonesPage, tonePageProps())
+  gotoPersonalTab(mounted)
+  const fileInput = () => flatten(mounted.tree).find((element) => element.props.type === 'file')
+  fileInput().props.onChange({
+    target: { files: [{ name: 'a.txt', size: 10, text: () => new Promise((resolve) => { releaseFile = resolve }) }], value: 'a' },
+  })
+  await settle(1)
+  fileInput().props.onChange({ target: { files: [], value: '' } })
+  releaseFile('旧文件晚到的内容')
+  await settle()
+  assert.equal(byId(mounted, 't-tone-sample').props.value, '')
+  assert.equal(sampleNoteOf(mounted), '')
+  mounted.unmount()
+})
+
+test('设置页配音引擎：保存成功先推进 loadSeq，保存期间触发的旧 GET 不能覆盖已保存状态', async (t) => {
+  installWindowEvents(t)
+  let getCalls = 0
+  let resolveOldGet
+  let releaseSave
+  const initial = {
+    configPath: '/tmp/x/tts.json',
+    providers: { doubao: { configured: false, hint: '' }, minimax: { configured: false, hint: '' } },
+  }
+  const savedState = {
+    configPath: '/tmp/x/tts.json',
+    providers: { doubao: { configured: true, hint: '····9999' }, minimax: { configured: false, hint: '' } },
+  }
+  const api = {
+    ttsCredentials: () => {
+      getCalls += 1
+      if (getCalls === 1) return Promise.resolve(initial)
+      return new Promise((resolve) => { resolveOldGet = resolve })
+    },
+    saveTtsCredentials: () => new Promise((resolve) => { releaseSave = () => resolve(savedState) }),
+  }
+  const ctx = mount(internals.TtsCredentialCard, { api, text: ttsText, baseId: 't' })
+  t.after(() => ctx.unmount())
+  await settle()
+  ttsInputs(ctx.tree)[0].props.onChange({ target: { value: 'sk-doubao-abcdef123456' } })
+  buttonByText(ctx.tree, internals.COPY.ttsSave.zh).props.onClick()
+  await settle(1)
+  // 保存请求在途时外部广播导致一次 GET；它拿的是旧状态，并且晚于 POST 返回。
+  globalThis.window.dispatchEvent(new globalThis.window.Event(internals.VOICE_CONFIG_EVENT))
+  await settle(1)
+  assert.equal(getCalls, 2)
+  assert.equal(typeof resolveOldGet, 'function')
+  releaseSave()
+  await settle()
+  assert.ok(texts(ctx.tree).join(' ').includes('····9999'))
+  resolveOldGet(initial)
+  await settle()
+  assert.ok(texts(ctx.tree).join(' ').includes('····9999'), '旧 GET 不能把刚保存的凭据覆盖回未配置')
+  assert.ok(texts(ctx.tree).join(' ').includes(internals.COPY.ttsSaved.zh))
+  const statusNode = flatten(ctx.tree).find((element) => element.props.id === 't-tts-status')
+  assert.equal(statusNode.props.role, 'status')
+  assert.ok(texts(statusNode).join('').includes(internals.COPY.ttsSaved.zh))
+})
+
+test('偏好：语气偏好同步会重读清单，另一面板新建的语气可用于选中态与草稿且不形成事件循环', async (t) => {
+  installWindowEvents(t)
+  const tones = toneFixture()
+  let personal = [...tones.personal]
+  let tonesGets = 0
+  globalThis.fetch = async (url, init) => {
+    const href = String(url)
+    if (href.endsWith('/api/tones')) {
+      if (init?.method === 'POST') {
+        const body = JSON.parse(init?.body ?? '{}')
+        if (body.action === 'save') {
+          const saved = { id: 'p-newnew', name: body.name, hint: body.hint ?? '', body: body.body, builtIn: false }
+          personal = [...personal, saved]
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({ builtin: tones.builtin, personal, extract: { available: false, canFetch: false }, tone: saved }),
+          }
+        }
+      }
+      tonesGets += 1
+      return { ok: true, status: 200, json: async () => ({ builtin: tones.builtin, personal, extract: { available: false, canFetch: false } }) }
+    }
+    if (href.endsWith('/api/works')) {
+      return { ok: true, status: 200, json: async () => ({ root: '/tmp/w', displayRoot: '/tmp/w', defaultRoot: '/tmp/w', exists: true, items: [], total: 0 }) }
+    }
+    return { ok: false, status: 404, json: async () => ({ error: 'not-found' }) }
+  }
+  storage.delete(internals.TONE_KEY)
+  const fakeA = fakeContext()
+  const fakeB = fakeContext()
+  const a = mountPanel(fakeA, { id: 'panel-a' })
+  const b = mountPanel(fakeB, { id: 'panel-b' })
+  try {
+    await settle()
+    const page = (mounted) => rawFind(mounted.tree, (node) => node.type === internals.TonesPage)
+    assert.equal(page(b).props.tones.personal.some((item) => item.id === 'p-newnew'), false, 'B 面板一开始没有新语气')
+    const result = await page(a).props.onSave({ name: '另一面板刚建的', hint: '同步', body: `## 声音\n${VOICE_LONG}` })
+    assert.equal(result.ok, true)
+    await settle()
+    assert.equal(storage.get(internals.TONE_KEY), 'p-newnew')
+    assert.ok(page(b).props.tones.personal.some((item) => item.id === 'p-newnew'), 'B 面板收到同步后要重读清单')
+    assert.equal(page(b).props.tone, 'p-newnew', 'B 面板的选中态同步到新语气')
+    byClass(b.tree, 'mcs-cta').props.onClick()
+    const options = fakeB.started[0][1]
+    assert.ok(options.prompt.includes('另一面板刚建的') && options.prompt.includes('【语气规范开始】'), 'B 面板的草稿要带上新语气规范')
+
+    // 跨标签页的 storage 事件同理：TONE_KEY 变化也要触发清单重读。
+    const pStored = { id: 'p-storage', name: '别的标签页新建的', hint: '', body: `## 声音\n${VOICE_LONG}`, builtIn: false }
+    personal = [...personal, pStored]
+    storage.set(internals.TONE_KEY, 'p-storage')
+    globalThis.window.dispatchEvent({ type: 'storage', key: internals.TONE_KEY })
+    await settle()
+    assert.ok(page(b).props.tones.personal.some((item) => item.id === 'p-storage'), 'storage 事件同步语气后重读清单')
+    assert.equal(page(b).props.tone, 'p-storage')
+
+    // 稳定后不再产生新的 GET：同步只读偏好 / 读清单，不会反过来写偏好或再广播。
+    const stable = tonesGets
+    await settle()
+    assert.equal(tonesGets, stable, '偏好同步不应形成事件循环')
+  } finally {
+    a.unmount()
+    b.unmount()
+    storage.delete(internals.TONE_KEY)
+    delete globalThis.fetch
+  }
+})
+
+test('音色试听：音频 error 回探的旧响应不能在配置变更后覆盖新能力表', async (t) => {
+  installWindowEvents(t)
+  const instances = installFakeAudio(t)
+  const probes = []
+  const resolvers = []
+  const api = fakeVoiceApi({
+    voiceCapability: () => new Promise((resolve) => {
+      probes.push(1)
+      if (probes.length === 1) resolve({ providers: { edge: { available: true } } })
+      else resolvers.push(resolve)
+    }),
+  })
+  const ctx = mount(internals.VideoPicker, voicePickerProps(api))
+  t.after(() => ctx.unmount())
+  await settle()
+  byClass(ctx.tree, 'mcs-voice-play').props.onClick()
+  assert.equal(instances.length, 1)
+  instances[0].emit('error')
+  await settle(1)
+  assert.equal(probes.length, 2, 'error 后回探一次能力')
+  // 回探在途时配置变更：强制发起新探测，旧回探响应晚到。
+  globalThis.window.dispatchEvent(new globalThis.window.Event(internals.VOICE_CONFIG_EVENT))
+  await settle(1)
+  assert.equal(probes.length, 3, '配置变更会强制重新探测')
+  resolvers[1]({ providers: { edge: { available: true } } })
+  await settle()
+  resolvers[0]({ providers: { edge: { available: false, reason: 'no-credentials' } } })
+  await settle()
+  const button = byClass(ctx.tree, 'mcs-voice-play')
+  assert.ok(texts(button).includes(internals.COPY.voicePreview.zh), '旧回探不能把新能力表改成不可用')
+  assert.ok(!texts(ctx.tree).join(' ').includes(internals.COPY.voicePreviewNoKey.zh))
+})
+
+test('音色试听：音频 error 回探在途时切换音色，旧音色的回探响应被丢弃', async (t) => {
+  const instances = installFakeAudio(t)
+  const probes = []
+  const resolvers = []
+  const api = fakeVoiceApi({
+    voiceCapability: () => new Promise((resolve) => {
+      probes.push(1)
+      if (probes.length === 1) resolve({ providers: { edge: { available: true } } })
+      else resolvers.push(resolve)
+    }),
+  })
+  const ctx = mount(internals.VideoPicker, voicePickerProps(api))
+  t.after(() => ctx.unmount())
+  await settle()
+  byClass(ctx.tree, 'mcs-voice-play').props.onClick()
+  instances[0].emit('error')
+  await settle(1)
+  assert.equal(probes.length, 2)
+  ctx.setProps({ video: { ...internals.DEFAULT_VIDEO, voice: internals.VOICES[1].id } })
+  await settle(1)
+  resolvers[0]({ providers: { edge: { available: false, reason: 'no-credentials' } } })
+  await settle()
+  const button = byClass(ctx.tree, 'mcs-voice-play')
+  assert.ok(!texts(button).includes(internals.COPY.voicePreviewRecheck.zh), '旧音色的回探不能把新音色标成不可用')
+  assert.ok(!texts(ctx.tree).join(' ').includes(internals.COPY.voicePreviewNoKey.zh))
+})
+
+test('样式：empty live region 不再 display:none，角色节点常驻无障碍树；aria-disabled 补齐样式与 hover 排除', () => {
+  const source = readFileSync(CLIENT_FILE, 'utf8')
+  for (const cls of ['mcs-error', 'mcs-tone-ok', 'mcs-field-status', 'mcs-notice']) {
+    const match = source.match(new RegExp(`\\.${cls}:empty\\s*\\{([^}]*)\\}`))
+    assert.ok(match !== null, `缺少 .${cls}:empty 规则`)
+    assert.ok(!/display\s*:\s*none/iu.test(match[1]), `.${cls}:empty 不能用 display:none（空节点要留在 AX 树里）`)
+    assert.ok(/(margin|padding|border|min-height)[^;]*:\s*0/u.test(match[1]), `.${cls}:empty 要清掉占位样式`)
+  }
+  for (const cls of ['mcs-cta', 'mcs-retry', 'mcs-switch', 'mcs-ghost', 'mcs-work-open', 'mcs-work-act', 'mcs-iconbtn', 'mcs-hot-use', 'mcs-hot-mash-start']) {
+    assert.ok(source.includes(`.${cls}[aria-disabled="true"]`), `.${cls} 缺少 aria-disabled 视觉/手型样式`)
+  }
+  for (const oldHover of [
+    '.mcs-cta:hover {',
+    '.mcs-retry:hover {',
+    '.mcs-ghost:hover {',
+    '.mcs-work-act:hover {',
+    '.mcs-work-act.mcs-work-danger:hover {',
+    '.mcs-hot-use:hover:not([disabled]),',
+    '.mcs-hot-mash-start:hover:not([disabled]) {',
+    '.mcs-iconbtn:hover {',
+    '.mcs-work-del:hover {',
+  ]) {
+    assert.ok(!source.includes(oldHover), `hover 规则没有排除 aria-disabled：${oldHover}`)
+  }
+  assert.ok(source.includes('.mcs-ghost:hover:not([disabled]):not([aria-disabled="true"])'))
+  assert.ok(source.includes('.mcs-work-act:hover:not([disabled]):not([aria-disabled="true"])'))
+  assert.ok(source.includes('.mcs-hot-use:hover:not([disabled]):not([aria-disabled="true"])'))
+  assert.ok(source.includes('.mcs-hot-mash-start:hover:not([disabled]):not([aria-disabled="true"])'))
+  assert.ok(source.includes('.mcs-hot-mash-actions .mcs-hot-mash-start:not([disabled]):not([aria-disabled="true"])'))
+})
+
+test('设置页配音引擎：status 与 alert 是固定角色的常驻节点，不动态互换同一节点', async () => {
+  const api = fakeTtsApi(
+    { configPath: '/tmp/x/tts.json', providers: { doubao: { configured: true, hint: '····3456' }, minimax: { configured: false } } },
+    { saveTtsCredentials: async () => { throw Object.assign(new Error('bad-key'), { code: 'bad-key' }) } },
+  )
+  const ctx = mount(internals.TtsCredentialCard, { api, text: ttsText, baseId: 't' })
+  await settle()
+  const node = (id) => flatten(ctx.tree).find((element) => element.props.id === id)
+  assert.equal(node('t-tts-status').props.role, 'status')
+  assert.equal(node('t-tts-error').props.role, 'alert')
+  assert.equal(texts(node('t-tts-status')).join(''), '')
+  assert.equal(texts(node('t-tts-error')).join(''), '')
+
+  // 留空保存 -> 普通提示写进 status 节点，alert 仍为空。
+  buttonByText(ctx.tree, internals.COPY.ttsSave.zh).props.onClick()
+  await settle()
+  assert.ok(texts(node('t-tts-status')).join('').includes(internals.COPY.ttsBlankSave.zh))
+  assert.equal(node('t-tts-status').props.role, 'status')
+  assert.equal(node('t-tts-error').props.role, 'alert')
+  assert.equal(texts(node('t-tts-error')).join(''), '')
+
+  // 保存失败 -> 错误写进 alert 节点，status 节点角色不变且为空。
+  ttsInputs(ctx.tree)[0].props.onChange({ target: { value: 'bad key' } })
+  buttonByText(ctx.tree, internals.COPY.ttsSave.zh).props.onClick()
+  await settle()
+  assert.ok(texts(node('t-tts-error')).join('').includes(internals.COPY.ttsKeyError.zh))
+  assert.equal(node('t-tts-error').props.role, 'alert')
+  assert.equal(node('t-tts-status').props.role, 'status')
+  assert.equal(texts(node('t-tts-status')).join(''), '')
+  ctx.unmount()
+})
+
+test('设置页：保存状态与错误使用固定角色的常驻节点，错误不把同一节点改成 alert', async () => {
+  let release
+  let fail = false
+  const mounted = mount(internals.SettingsPage, settingsProps({
+    api: fakeWorksApi({
+      setRoot: (path) => {
+        if (fail) return Promise.reject(Object.assign(new Error('is-root'), { code: 'is-root' }))
+        return new Promise((resolve) => { release = () => resolve(sampleWorks({ root: path })) })
+      },
+    }),
+  }), { id: 'test' })
+  const node = (id) => flatten(mounted.tree).find((element) => element.props.id === id)
+  assert.equal(node('test-location-note').props.role, 'status')
+  assert.equal(node('test-location-status').props.role, 'alert')
+  assert.equal(texts(node('test-location-note')).join(''), '')
+  assert.equal(texts(node('test-location-status')).join(''), '')
+
+  pathInput(mounted.tree).props.onChange({ target: { value: '/tmp/new' } })
+  byClass(mounted.tree, 'mcs-cta mcs-cta-inline').props.onClick()
+  await settle(1)
+  assert.ok(texts(node('test-location-note')).join('').includes(internals.COPY.locationSaving.zh))
+  assert.equal(node('test-location-note').props.role, 'status')
+  assert.equal(node('test-location-status').props.role, 'alert')
+  assert.equal(texts(node('test-location-status')).join(''), '')
+  release()
+  await settle()
+  assert.ok(texts(node('test-location-note')).join('').includes(internals.COPY.locationSaved.zh))
+  assert.equal(node('test-location-note').props.role, 'status')
+
+  fail = true
+  byClass(mounted.tree, 'mcs-cta mcs-cta-inline').props.onClick()
+  await settle()
+  assert.ok(texts(node('test-location-status')).join('').includes(internals.COPY.locationErrors['is-root'].zh))
+  assert.equal(node('test-location-status').props.role, 'alert')
+  assert.equal(node('test-location-note').props.role, 'status')
+  assert.equal(texts(node('test-location-note')).join(''), '')
+  mounted.unmount()
+})
+
+test('作品页：删除确认在途保留确认按钮并标记忙碌，成功后焦点落点是可聚焦的列表标题', async () => {
+  const work = {
+    id: 'w1',
+    title: '一条要删的',
+    kind: 'page',
+    entry: 'index.html',
+    cover: null,
+    files: [{ path: 'index.html' }],
+    counts: { pages: 1, cards: 0, covers: 0, videos: 0 },
+    updatedAt: new Date().toISOString(),
+  }
+  const removed = []
+  const mounted = mount(internals.WorksPage, {
+    works: sampleWorks({ items: [work], total: 1 }),
+    text: zhLeaf,
+    api: fakeWorksApi(),
+    onOpen: () => {},
+    onRemix: () => {},
+    onEdit: () => {},
+    onRemove: (target) => removed.push(target.id),
+    onRefresh: () => {},
+    onStart: () => {},
+    reveal: null,
+    onReveal: () => {},
+    removing: null,
+  }, { id: 'works' })
+  const confirmButton = () => flatten(mounted.tree).find((button) => hasClass(button, 'mcs-work-act') && texts(button).includes(internals.COPY.workRemoveConfirm.zh))
+  const cancelButton = () => flatten(mounted.tree).find((button) => hasClass(button, 'mcs-work-act') && texts(button).includes(internals.COPY.workRemoveCancel.zh))
+
+  flatten(mounted.tree).find((element) => hasClass(element, 'mcs-work-del')).props.onClick()
+  assert.ok(confirmButton() !== undefined)
+  confirmButton().props.onClick()
+  assert.deepEqual(removed, ['w1'])
+
+  // 父组件把 removing 置为 w1：在途时确认按钮必须还在，并标 aria-disabled / aria-busy。
+  mounted.setProps({ removing: 'w1' })
+  assert.ok(confirmButton() !== undefined, '删除在途时确认按钮要保留（焦点不丢）')
+  assert.equal(confirmButton().props['aria-disabled'], 'true')
+  assert.equal(confirmButton().props['aria-busy'], 'true')
+  assert.equal(cancelButton().props['aria-disabled'], 'true', '在途时取消也不可激活')
+  confirmButton().props.onClick()
+  cancelButton().props.onClick()
+  assert.deepEqual(removed, ['w1'], '在途重复确认 / 取消都被守卫挡住')
+  assert.ok(confirmButton() !== undefined, '取消没有生效，确认态保留')
+
+  // 失败：removing 清空但作品还在列表里 -> 确认按钮恢复可点，可直接重试。
+  mounted.setProps({ removing: null })
+  assert.equal(confirmButton().props['aria-disabled'], undefined)
+  assert.equal(confirmButton().props['aria-busy'], undefined)
+  confirmButton().props.onClick()
+  assert.deepEqual(removed, ['w1', 'w1'], '失败后可重试')
+
+  // 成功：作品从列表消失、确认态收起；焦点落点是可程序化聚焦的列表标题。
+  mounted.setProps({ removing: null, works: sampleWorks({ items: [], total: 0 }) })
+  await settle()
+  assert.equal(confirmButton(), undefined, '成功后确认态收起')
+  const title = byClass(mounted.tree, 'mcs-title')
+  assert.ok(title !== undefined)
+  assert.equal(title.props.tabIndex, -1, '列表标题可程序化聚焦（删除成功后的安全焦点落点）')
+  assert.ok(title.props.ref !== undefined && title.props.ref !== null)
+  mounted.unmount()
+})
+
+test('作品页：删除在途时其余卡片动作与垃圾桶不可激活；面板层重复触发只发一次请求且失败可重试', async () => {
+  const makeWork = (id, title) => ({
+    id,
+    title,
+    kind: 'page',
+    entry: 'index.html',
+    cover: null,
+    files: [{ path: 'index.html' }],
+    counts: { pages: 1, cards: 0, covers: 0, videos: 0 },
+    updatedAt: new Date().toISOString(),
+  })
+  const w1 = makeWork('w1', '作品一')
+  const w2 = makeWork('w2', '作品二')
+  const opened = []
+  const remixed = []
+  const view = mount(internals.WorksPage, {
+    works: sampleWorks({ items: [w1, w2], total: 2 }),
+    text: zhLeaf,
+    api: fakeWorksApi(),
+    onOpen: (work) => opened.push(work.id),
+    onRemix: (work) => remixed.push(work.id),
+    onEdit: () => {},
+    onRemove: () => {},
+    onRefresh: () => {},
+    onStart: () => {},
+    reveal: null,
+    onReveal: () => {},
+    removing: null,
+  }, { id: 'works' })
+  flatten(view.tree).filter((element) => hasClass(element, 'mcs-work-del'))[0].props.onClick()
+  view.setProps({ removing: 'w1' })
+  const cardButtons = flatten(view.tree).filter((element) => element.type === 'button'
+    && (hasClass(element, 'mcs-work-act') || hasClass(element, 'mcs-iconbtn') || hasClass(element, 'mcs-work-open')))
+  assert.ok(cardButtons.length > 0)
+  assert.ok(cardButtons.every((button) => button.props['aria-disabled'] === 'true'), '在途时卡片动作 / 垃圾桶 / 封面都标记不可激活')
+  const secondTrash = flatten(view.tree).find((button) => hasClass(button, 'mcs-work-del'))
+  assert.ok(secondTrash !== undefined)
+  secondTrash.props.onClick()
+  assert.equal(
+    flatten(view.tree).filter((button) => button.type === 'button' && texts(button).join('') === internals.COPY.workRemoveConfirm.zh).length,
+    1,
+    '在途点另一张卡片的垃圾桶不会切换确认态',
+  )
+  const openButtons = flatten(view.tree).filter((button) => hasClass(button, 'mcs-work-open'))
+  openButtons[0].props.onClick()
+  assert.deepEqual(opened, [], '在途点封面不会打开预览')
+  const remixButton = flatten(view.tree).find((button) => hasClass(button, 'mcs-work-act') && texts(button).includes(internals.COPY.workRemix.zh))
+  if (remixButton !== undefined) {
+    remixButton.props.onClick()
+    assert.deepEqual(remixed, [], '在途点其余卡片动作无效')
+  }
+  view.unmount()
+
+  // 面板层：同步连点只发一次请求；失败后 removing 解除可重试。
+  let removeCalls = 0
+  let releaseFirst
+  globalThis.fetch = async (url) => {
+    const href = String(url)
+    if (href.endsWith('/api/works/remove')) {
+      removeCalls += 1
+      if (removeCalls === 1) {
+        return new Promise((resolve) => {
+          releaseFirst = () => resolve({ ok: false, status: 500, json: async () => ({ error: 'rename-failed' }) })
+        })
+      }
+      return { ok: true, status: 200, json: async () => ({ root: '/tmp/works', displayRoot: '/tmp/works', defaultRoot: '/tmp/works', exists: true, items: [], total: 0 }) }
+    }
+    if (href.endsWith('/api/works')) {
+      return { ok: true, status: 200, json: async () => ({ root: '/tmp/works', displayRoot: '/tmp/works', defaultRoot: '/tmp/works', exists: true, items: [w1], total: 1 }) }
+    }
+    return { ok: false, status: 404, json: async () => ({ error: 'not-found' }) }
+  }
+  try {
+    const mounted = mountPanel(fakeContext())
+    await settle()
+    navTo(mounted.tree, 'works').props.onClick()
+    await settle()
+    const worksPage = () => rawFind(mounted.tree, (node) => node.type === internals.WorksPage)
+    worksPage().props.onRemove(w1)
+    worksPage().props.onRemove(w1)
+    await settle(1)
+    assert.equal(removeCalls, 1, '重复触发只发一次删除请求')
+    assert.equal(worksPage().props.removing, 'w1')
+    releaseFirst()
+    await settle()
+    assert.equal(worksPage().props.removing, null, '失败后解除 removing，允许重试')
+    assert.ok(texts(mounted.tree).some((line) => line.startsWith(internals.COPY.workRemoveFailed.zh)))
+    worksPage().props.onRemove(w1)
+    await settle()
+    assert.equal(removeCalls, 2, '失败后可以重试')
+    assert.equal(byClassAll(mounted.tree, 'mcs-work').length, 0)
+    mounted.unmount()
+  } finally {
+    delete globalThis.fetch
+  }
+})
+
+test('callback ref 稳定：ChipGroup / Presets / 语气列表与分节 / 面板视图跨渲染复用同一函数', async () => {
+  const text = zhLeaf
+  // ChipGroup
+  const chip = mount(internals.ChipGroup, {
+    items: [{ id: 'a', label: 'A' }, { id: 'b', label: 'B' }],
+    value: 'a',
+    onChange: () => {},
+    label: '组',
+    className: 'mcs-styles',
+    chip: 'mcs-style',
+    baseId: 't',
+    idPrefix: 'x',
+  })
+  const chipRefs = () => flatten(chip.tree).filter((element) => hasClass(element, 'mcs-style')).map((element) => element.props.ref)
+  const beforeChip = chipRefs()
+  chip.setProps({ value: 'b' })
+  const afterChip = chipRefs()
+  assert.equal(beforeChip.length, 2)
+  assert.ok(beforeChip.every((fn, index) => typeof fn === 'function' && fn === afterChip[index]), 'ChipGroup callback ref 跨渲染必须稳定')
+  chip.unmount()
+
+  // Presets
+  const presets = mount(internals.Presets, {
+    value: internals.PRESETS[0].id,
+    onChange: () => {},
+    presets: internals.PRESETS,
+    text,
+    label: '档位',
+    baseId: 't',
+  })
+  const presetRefs = () => flatten(presets.tree).filter((element) => hasClass(element, 'mcs-preset')).map((element) => element.props.ref)
+  const beforePresets = presetRefs()
+  presets.setProps({ value: internals.PRESETS[1].id })
+  const afterPresets = presetRefs()
+  assert.ok(beforePresets.length >= 1)
+  assert.ok(beforePresets.every((fn, index) => typeof fn === 'function' && fn === afterPresets[index]), 'Presets callback ref 跨渲染必须稳定')
+  presets.unmount()
+
+  // TonesPage：删除按钮与分节 textarea 的 callback ref。
+  const tones = mount(internals.TonesPage, tonePageProps())
+  gotoPersonalTab(tones)
+  const deleteRefsOf = () => flatten(tones.tree)
+    .filter((element) => element.props.className === 'mcs-tone-act mcs-tone-danger' && typeof element.props.ref === 'function')
+    .map((element) => element.props.ref)
+  const beforeDelete = deleteRefsOf()
+  flatten(tones.tree).find((element) => element.props.type === 'search').props.onChange({ target: { value: '我的' } })
+  const afterDelete = deleteRefsOf()
+  assert.equal(beforeDelete.length, 1)
+  assert.equal(beforeDelete[0], afterDelete[0], '语气删除按钮 callback ref 跨渲染必须稳定')
+  openEmptyForm(tones)
+  const sectionRefsOf = () => flatten(tones.tree)
+    .filter((element) => element.type === 'textarea' && element.props.id !== undefined && element.props.id.startsWith('t-tone-') && element.props.id !== 't-tone-body')
+    .map((element) => element.props.ref)
+  const beforeSections = sectionRefsOf()
+  flatten(tones.tree).find((element) => element.props.id === 't-tone-name').props.onChange({ target: { value: '改名' } })
+  const afterSections = sectionRefsOf()
+  assert.ok(beforeSections.length >= 5)
+  assert.ok(beforeSections.every((fn, index) => typeof fn === 'function' && fn === afterSections[index]), '分节输入框 callback ref 跨渲染必须稳定')
+  // 纯文本模式 textarea 用稳定 ref 对象，不受重渲染影响。
+  buttonWith(tones.tree, internals.COPY.tonesModePlain.zh).props.onClick()
+  const plainRefBefore = flatten(tones.tree).find((element) => element.props.id === 't-tone-body').props.ref
+  flatten(tones.tree).find((element) => element.props.id === 't-tone-body').props.onChange({ target: { value: '整段正文' } })
+  const plainRefAfter = flatten(tones.tree).find((element) => element.props.id === 't-tone-body').props.ref
+  assert.equal(plainRefBefore, plainRefAfter)
+  tones.unmount()
+
+  // Panel 视图区域 callback ref 跨渲染稳定。
+  stubWorksFetch([])
+  try {
+    const mounted = mountPanel(fakeContext())
+    await settle()
+    assert.ok(byClass(mounted.tree, 'mcs-main').props.ref !== undefined && byClass(mounted.tree, 'mcs-main').props.ref !== null, '滚动容器挂了 ref，切页时才能归零 scrollTop')
+    const viewRefsOf = () => flatten(mounted.tree)
+      .filter((element) => typeof element.props.id === 'string' && element.props.id.endsWith('-view'))
+      .map((element) => [element.props.id, element.props.ref])
+    const beforeViews = viewRefsOf()
+    assert.equal(beforeViews.length, 5)
+    assert.ok(beforeViews.every(([, fn]) => typeof fn === 'function'))
+    navTo(mounted.tree, 'works').props.onClick()
+    await settle()
+    const afterViews = viewRefsOf()
+    for (const [id, fn] of beforeViews) {
+      const match = afterViews.find(([otherId]) => otherId === id)
+      assert.ok(match !== undefined)
+      assert.equal(fn, match[1], `${id} 的 callback ref 跨渲染必须稳定`)
+    }
+    mounted.unmount()
+  } finally {
+    delete globalThis.fetch
+  }
+})

@@ -7,7 +7,9 @@
  * 指向不存在 id 的 aria 引用，都是它上一版真的判错过的地方。
  */
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
@@ -17,6 +19,7 @@ import {
   copyKeys,
   cssClasses,
   deadCssClasses,
+  parseCliArgs,
   renderPages,
   splitClientSource,
   unusedCopyKeys,
@@ -24,6 +27,7 @@ import {
 } from '../scripts/preview.mjs'
 
 const PLUGIN_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..')
+const PREVIEW_SCRIPT = join(PLUGIN_DIR, 'scripts', 'preview.mjs')
 const CLIENT_SOURCE = readFileSync(join(PLUGIN_DIR, 'client.js'), 'utf8')
 
 /** 最小样例：样式表与代码各放一个标记，便于断言切片位置。 */
@@ -147,4 +151,56 @@ test('渲染真实 client.js：紧凑版与展开版都要能出，且两者文�
     expanded.pages['start-deck'].stats.textChars,
     '紧凑与否只该影响样式，不该改文案',
   )
+})
+
+test('参数解析：带值开关缺值（末尾或下一 token 以 -- 开头）报错，不把 --check 当目录名', () => {
+  assert.throws(() => parseCliArgs(['node', 'preview.mjs', '--out', '--check']), /--out 需要一个值/u)
+  assert.throws(() => parseCliArgs(['node', 'preview.mjs', '--out']), /--out 需要一个值/u)
+  assert.throws(() => parseCliArgs(['node', 'preview.mjs', '--out=']), /--out 需要一个值/u)
+  assert.throws(() => parseCliArgs(['node', 'preview.mjs', '--against', '--measure']), /--against 需要一个值/u)
+  assert.throws(() => parseCliArgs(['node', 'preview.mjs', '--out', '-x']), /--out 需要一个值/u)
+  assert.throws(() => parseCliArgs(['node', 'preview.mjs', '--out=-x']), /--out 需要一个值/u)
+  assert.throws(() => parseCliArgs(['node', 'preview.mjs', '--against', '-1']), /--against 需要一个值/u)
+  assert.throws(() => parseCliArgs(['node', 'preview.mjs', '--against=--check']), /--against 需要一个值/u)
+  assert.equal(parseCliArgs(['node', 'preview.mjs', '--out', '/tmp/x']).value('--out'), '/tmp/x')
+  assert.equal(parseCliArgs(['node', 'preview.mjs', '--out=/tmp/y']).value('--out'), '/tmp/y')
+  assert.equal(parseCliArgs(['node', 'preview.mjs', '--check']).has('--check'), true)
+  assert.equal(parseCliArgs(['node', 'preview.mjs', '--out', '/tmp/x']).has('--out'), true)
+})
+
+test('参数解析：未知开关 / 单短横参数 / 位置参数 / 开关带值都报错', () => {
+  for (const args of [['--nope'], ['-x'], ['stray'], ['--check=1'], ['--measure=true']]) {
+    assert.throws(() => parseCliArgs(['node', 'preview.mjs', ...args]), /未知参数|不接受 = 值/u, JSON.stringify(args))
+  }
+  assert.throws(() => parseCliArgs(['node', 'preview.mjs', '--check=1']), /不接受 = 值/u)
+  assert.throws(() => parseCliArgs(['node', 'preview.mjs', '--measure=1']), /不接受 = 值/u)
+})
+
+test('CLI：preview.mjs --out --check 报错退出，不创建名为 --check 的目录', (t) => {
+  const cwd = mkdtempSync(join(tmpdir(), 'mcs-preview-cli-'))
+  t.after(() => rmSync(cwd, { recursive: true, force: true }))
+  const result = spawnSync(process.execPath, [PREVIEW_SCRIPT, '--out', '--check'], {
+    cwd,
+    encoding: 'utf8',
+    windowsHide: true,
+  })
+  const output = `${result.stdout ?? ''}${result.stderr ?? ''}`
+  assert.equal(result.status, 2, output)
+  assert.match(output, /--out 需要一个值/u)
+  assert.ok(!existsSync(join(cwd, '--check')), '缺值的 --out 不能把 --check 当成目录名')
+})
+
+test('CLI：未知开关 / 以 - 开头的目录值都退出 2，不写任何文件', (t) => {
+  const cwd = mkdtempSync(join(tmpdir(), 'mcs-preview-cli-'))
+  t.after(() => rmSync(cwd, { recursive: true, force: true }))
+  for (const args of [['--nope'], ['--out', '-dir'], ['--out=-dir']]) {
+    const result = spawnSync(process.execPath, [PREVIEW_SCRIPT, ...args], {
+      cwd,
+      encoding: 'utf8',
+      windowsHide: true,
+    })
+    const output = `${result.stdout ?? ''}${result.stderr ?? ''}`
+    assert.equal(result.status, 2, `${args.join(' ')}: ${output}`)
+  }
+  assert.ok(!existsSync(join(cwd, '-dir')), '不能以 - 开头的目录名作为 --out 值创建目录')
 })

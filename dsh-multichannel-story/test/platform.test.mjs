@@ -19,7 +19,7 @@ import assetHash from '../scripts/asset-hash.cjs'
 
 const PLUGIN_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 // 与 scripts/check-package.cjs 共用同一份跨平台审计，避免测试里再抄一份清单/正则。
-const { auditPlatform } = createRequire(import.meta.url)(join(PLUGIN_DIR, 'scripts', 'platform-audit.cjs'))
+const { auditPlatform, nodeEntries, rootRuntimeModules } = createRequire(import.meta.url)(join(PLUGIN_DIR, 'scripts', 'platform-audit.cjs'))
 const read = (relative) => readFileSync(join(PLUGIN_DIR, relative), 'utf8')
 
 function copyPackage(t) {
@@ -104,6 +104,19 @@ test('跨平台静态审计全过（与 check-package 共用同一实现）', ()
   assert.ok(homedir().length > 0)
 })
 
+test('跨平台审计纳入根级运行时模块（不只 scripts/ 与 assets 脚本）', () => {
+  // 运行时模块都在包根：它们与 scripts/ 一样必须过 $HOME / 无 shell / junction 审计。
+  const roots = rootRuntimeModules(PLUGIN_DIR)
+  for (const required of ['index.js', 'client.js', 'works.js', 'hot.js', 'voice.js', 'tones.js', 'tones-analyze.js', 'tone-llm.js']) {
+    assert.ok(roots.includes(required), `根级运行时模块清单缺少 ${required}：${roots.join(', ')}`)
+  }
+  const entries = nodeEntries(PLUGIN_DIR)
+  for (const required of roots) assert.ok(entries.includes(required), `审计入口缺少根级模块 ${required}`)
+  // 原有脚本入口仍在审计范围内。
+  assert.ok(entries.includes('scripts/install.mjs'))
+  assert.ok(entries.includes('assets/multichannel-story/scripts/mcs.mjs'))
+})
+
 test('审计能抓住违规：$HOME 与缺失的 .gitattributes', (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'mcs-audit-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
@@ -116,6 +129,97 @@ test('审计能抓住违规：$HOME 与缺失的 .gitattributes', (t) => {
   assert.match(home.detail, /scripts\/bad\.mjs/u)
   const attributes = results.find((item) => item.label.includes('.gitattributes pins'))
   assert.equal(attributes.ok, false, '缺 .gitattributes 必须被判违规')
+})
+
+test('审计负例：根级运行时模块里的 $HOME 与 shell 调用同样会被抓出来', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'mcs-audit-root-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  writeFileSync(join(dir, 'index.js'), "const home = process.env.HOME\n", 'utf8')
+  writeFileSync(join(dir, 'tones.js'), "import { execSync } from 'node:child_process'\nexecSync('ls')\n", 'utf8')
+  writeFileSync(join(dir, 'works.js'), 'export const clean = true\n', 'utf8')
+
+  const results = auditPlatform(dir)
+  const home = results.find((item) => item.label.includes('os.homedir'))
+  assert.equal(home.ok, false, '根级 index.js 读 $HOME 必须被判违规')
+  assert.match(home.detail, /(?:^|, )index\.js(?:,|$)/u)
+  const shell = results.find((item) => item.label.includes('never go through a shell'))
+  assert.equal(shell.ok, false, '根级 tones.js 用 execSync 必须被判违规')
+  assert.match(shell.detail, /(?:^|, )tones\.js(?:,|$)/u)
+  // 正常的根级模块不进入违规详情
+  assert.ok(!/(?:^|, )works\.js(?:,|$)/u.test(home.detail))
+  assert.ok(!/(?:^|, )works\.js(?:,|$)/u.test(shell.detail))
+})
+
+test('审计正例：注释、字符串、无插值模板与正则里的敏感文本不误报', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'mcs-audit-noise-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  mkdirSync(join(dir, 'scripts'), { recursive: true })
+  writeFileSync(join(dir, 'index.js'), [
+    "// 注释里的 process.env.HOME 与 execSync('ls') 不算代码",
+    "/* shell: true / process.env.HOME / execFileSync('x') / process.platform === 'win32' ? 'junction' : 'dir' */",
+    'const ui = "process.env.HOME 只是 UI 文案，execSync(\'ls\') 也不是调用"',
+    "const ui2 = 'shell: true 只是字符串'",
+    "const tpl = `process.env.HOME / execSync('ls') / shell: true`",
+    'const re = /process\\.env\\.HOME|execSync\\(|shell:\\s*true/u',
+    'export const ok = true',
+  ].join('\n'), 'utf8')
+  writeFileSync(join(dir, 'scripts', 'install.mjs'), [
+    "// process.platform === 'win32' ? 'junction' : 'dir' 只是注释示例",
+    'const note = "process.platform === \'win32\' ? \'junction\' : \'dir\'"',
+    "export const type = 'dir'",
+  ].join('\n'), 'utf8')
+
+  const results = auditPlatform(dir)
+  const home = results.find((item) => item.label.includes('os.homedir'))
+  assert.equal(home.ok, true, `注释/字符串里的 $HOME 不应误报：${home.detail ?? ''}`)
+  const shell = results.find((item) => item.label.includes('never go through a shell'))
+  assert.equal(shell.ok, true, `注释/字符串里的 shell 文本不应误报：${shell.detail ?? ''}`)
+  const junction = results.find((item) => item.label.includes('installer links with junctions'))
+  assert.equal(junction.ok, false, '只在注释/字符串里出现 junction 不算真实实现')
+})
+
+test('审计负例：真实代码与模板插值里的违规仍被抓到（含 shell: true）', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'mcs-audit-real-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  mkdirSync(join(dir, 'scripts'), { recursive: true })
+  writeFileSync(join(dir, 'index.js'), [
+    "const mixed = 'process.env.HOME 只是文案'",
+    'const home = `${process.env.HOME}/.dsh`',
+    "const output = `${execSync('ls')}`",
+  ].join('\n'), 'utf8')
+  writeFileSync(join(dir, 'scripts', 'run.mjs'), [
+    "import { spawn } from 'node:child_process'",
+    "spawn('cmd', ['/c', 'dir'], { shell: true })",
+  ].join('\n'), 'utf8')
+
+  const results = auditPlatform(dir)
+  const home = results.find((item) => item.label.includes('os.homedir'))
+  assert.equal(home.ok, false, '模板插值里的 process.env.HOME 必须被判违规')
+  assert.match(home.detail, /(?:^|, )index\.js(?:,|$)/u)
+  const shell = results.find((item) => item.label.includes('never go through a shell'))
+  assert.equal(shell.ok, false, '模板插值里的 execSync 与真实 shell: true 都必须被判违规')
+  assert.match(shell.detail, /(?:^|, )index\.js(?:,|$)/u)
+  assert.match(shell.detail, /(?:^|, )scripts\/run\.mjs(?:,|$)/u)
+})
+
+test('安装器 junction 检查成对用例：真实三元代码通过，注释/字符串示例不算', (t) => {
+  const real = mkdtempSync(join(tmpdir(), 'mcs-audit-junction-'))
+  t.after(() => rmSync(real, { recursive: true, force: true }))
+  mkdirSync(join(real, 'scripts'), { recursive: true })
+  writeFileSync(join(real, 'scripts', 'install.mjs'), "const type = process.platform === 'win32' ? 'junction' : 'dir'\n", 'utf8')
+  const realResult = auditPlatform(real).find((item) => item.label.includes('installer links with junctions'))
+  assert.equal(realResult.ok, true)
+
+  const fake = mkdtempSync(join(tmpdir(), 'mcs-audit-junction-'))
+  t.after(() => rmSync(fake, { recursive: true, force: true }))
+  mkdirSync(join(fake, 'scripts'), { recursive: true })
+  writeFileSync(join(fake, 'scripts', 'install.mjs'), [
+    "// process.platform === 'win32' ? 'junction' : 'dir'",
+    'const doc = "process.platform === \'win32\' ? \'junction\' : \'dir\'"',
+    "const type = 'dir'",
+  ].join('\n'), 'utf8')
+  const fakeResult = auditPlatform(fake).find((item) => item.label.includes('installer links with junctions'))
+  assert.equal(fakeResult.ok, false)
 })
 
 test('README 明确声明支持平台', () => {

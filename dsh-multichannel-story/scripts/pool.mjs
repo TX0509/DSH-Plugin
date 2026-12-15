@@ -90,6 +90,25 @@ function expand(path) {
 
 const dshHome = defaultDshHome()
 
+/** 池操作错误码 → 给用户看的中文原因（add / enable / disable / remove 共用一份）。 */
+const ERROR_REASONS = {
+  'bad-name': '技能名只能用 a-z、0-9、连字符',
+  'no-description': 'SKILL.md 的 frontmatter 缺少非空的 description',
+  'no-source': '来源目录不存在',
+  'no-skill': '来源目录里没有 SKILL.md',
+  'inside-pool': '来源就在池子里，不用再拷一次',
+  exists: '池子里已经有同名技能；要覆盖加 --force',
+  'too-large': '超过体积或文件数上限',
+  ambiguous: '声明名对应多个池内目录，请改用目录名（池子里的文件夹名）',
+  'not-found': '池子里没有这个技能',
+  'outside-pool': '目标不在池子目录内，拒绝删除',
+  'manifest-corrupt': '登记表 MANIFEST.json 已损坏，请先手工修复（本次未改动它）',
+  'manifest-unreadable': '登记表 MANIFEST.json 读不出来，请检查权限（本次未改动它）',
+  'pool-lock-timeout': '池子登记表正被占用，等待超时，请稍后重试',
+}
+
+const reasonOf = (code) => ERROR_REASONS[code] ?? code
+
 function printList() {
   const { root, entries } = readPool(dshHome)
   console.log(`池子：${root}`)
@@ -97,10 +116,15 @@ function printList() {
     console.log('（空）把技能放进来：node scripts/pool.mjs add <技能名>')
     return
   }
+  // 声明名与目录名不同、或两条声明名重复时把目录 id 也打印出来，
+  // 否则用户看到重名条目 / 想按目录名操作时无从下手。
+  const nameCounts = new Map()
+  for (const entry of entries) nameCounts.set(entry.name, (nameCounts.get(entry.name) ?? 0) + 1)
   for (const entry of entries) {
     const state = entry.enabled ? '已启用' : '未启用'
     const tags = [state, entry.version && `v${entry.version}`, entry.license, entry.source].filter(Boolean).join(' · ')
-    console.log(`- ${entry.name}  [${tags}]`)
+    const idNote = entry.id !== entry.name || (nameCounts.get(entry.name) ?? 0) > 1 ? `（id: ${entry.id}）` : ''
+    console.log(`- ${entry.name}${idNote}  [${tags}]`)
     if (entry.description !== '') console.log(`  ${entry.description}`)
   }
 }
@@ -131,15 +155,7 @@ if (command === 'list') {
       force: has('force'),
     })
     if (result.error !== undefined) {
-      const reason = {
-        'bad-name': '技能名只能用 a-z、0-9、连字符',
-        'no-source': '来源目录不存在',
-        'no-skill': '来源目录里没有 SKILL.md',
-        'inside-pool': '来源就在池子里，不用再拷一次',
-        exists: '池子里已经有同名技能；要覆盖加 --force',
-        'too-large': '超过体积或文件数上限',
-      }[result.error] ?? result.error
-      console.error(`✗ ${name}：${reason}`)
+      console.error(`✗ ${name}：${reasonOf(result.error)}`)
       failed += 1
       continue
     }
@@ -156,11 +172,7 @@ if (command === 'list') {
   for (const name of names) {
     const result = setPoolEnabled({ name, enabled, dshHome })
     if (result.error !== undefined) {
-      const reason = {
-        'bad-name': '技能名只能用 a-z、0-9、连字符',
-        'not-found': '池子里没有这个技能',
-      }[result.error] ?? result.error
-      console.error(`✗ ${name}：${reason}`)
+      console.error(`✗ ${name}：${reasonOf(result.error)}`)
       failed += 1
       continue
     }
@@ -178,7 +190,7 @@ if (command === 'list') {
   for (const name of names) {
     const result = removeFromPool(name, dshHome)
     if (result.error !== undefined) {
-      console.error(`✗ ${name}：${result.error}`)
+      console.error(`✗ ${name}：${reasonOf(result.error)}`)
       failed += 1
     } else {
       console.log(`✓ ${name}：已从池子删除（只动池子里的副本）`)

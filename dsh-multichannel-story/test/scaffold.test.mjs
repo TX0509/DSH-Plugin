@@ -7,7 +7,7 @@
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import test from 'node:test'
@@ -193,6 +193,27 @@ test('缺旁白音频时直接失败，不写出指向空文件的音轨', (t) =
   assert.ok(!existsSync(join(dir, 'index.html')), '失败时不应留下半个工程')
 })
 
+test('photo 缺图时直接失败，且一个文件都不写', (t) => {
+  const reason = skipNoPython()
+  if (reason !== false) {
+    t.skip(reason)
+    return
+  }
+  const dir = makeProject(t, {
+    ...SCENES,
+    scenes: [
+      { id: 's1', start: 0, duration: 3, kind: 'photo', photo: 'assets/imported/missing.jpg', title: ['缺图'] },
+      { id: 's2', start: 3, duration: 2, title: ['第二场'] },
+    ],
+  })
+  const { code, output } = runScaffold(['--dir', dir, '--scenes', join(dir, 'scenes.json')])
+  assert.equal(code, 1, output)
+  assert.match(output, /photo/u)
+  assert.match(output, /找不到/u)
+  assert.ok(!existsSync(join(dir, 'index.html')), '缺图时不能留下 index.html')
+  assert.ok(!existsSync(join(dir, 'compositions')), '缺图时不能留下 compositions/')
+})
+
 test('场景 id 会被写进文件名：白名单外的 id 直接失败', (t) => {
   const reason = skipNoPython()
   if (reason !== false) {
@@ -242,6 +263,160 @@ test('scaffold-video.py 语法可解析（不生成 __pycache__）', (t) => {
   })
   assert.equal(result.status, 0, `${result.stdout}${result.stderr}`)
 })
+
+/** 用假 os.replace 在指定目标的「暂存文件 → 正式目标」替换处失败，验证 commit_files 回滚。 */
+function runCommitWithFailure(t, dir, files, failRelative) {
+  const script = [
+    'import importlib.util, json, os, sys',
+    'spec = importlib.util.spec_from_file_location("scaffold_video", sys.argv[1])',
+    'mod = importlib.util.module_from_spec(spec)',
+    'spec.loader.exec_module(mod)',
+    'proj = sys.argv[2]',
+    'fail_dst = os.path.abspath(os.path.join(proj, *sys.argv[3].split("/")))',
+    'files = json.loads(sys.argv[4])',
+    'real_replace = os.replace',
+    'def flaky_replace(src, dst):',
+    '    norm_src = str(src).replace("\\\\", "/")',
+    '    staged = ".scaffold-" in norm_src and "/backup/" not in norm_src',
+    '    if staged and os.path.abspath(dst) == fail_dst:',
+    '        raise OSError("simulated replace failure")',
+    '    return real_replace(src, dst)',
+    'os.replace = flaky_replace',
+    'try:',
+    '    mod.commit_files(proj, files)',
+    'except RuntimeError as error:',
+    '    print(str(error))',
+    '    sys.exit(0)',
+    'print("NO ERROR")',
+    'sys.exit(2)',
+  ].join('\n')
+  return spawnSync(PYTHON.command, [...PYTHON.prefix, '-B', '-c', script, SCAFFOLD, dir, failRelative, JSON.stringify(files)], {
+    encoding: 'utf8',
+    windowsHide: true,
+    env: { ...process.env, PYTHONDONTWRITEBYTECODE: '1' },
+  })
+}
+
+const ROLLBACK_FILES = {
+  'index.html': 'new index',
+  'compositions/s1.html': 'new s1',
+  'compositions/s2.html': 'new s2',
+}
+
+test('commit_files：子合成替换失败时回滚已替换文件，并清理暂存/备份', (t) => {
+  const reason = skipNoPython()
+  if (reason !== false) {
+    t.skip(reason)
+    return
+  }
+  const dir = miseEnPlace(t)
+  const result = runCommitWithFailure(t, dir, ROLLBACK_FILES, 'compositions/s2.html')
+  assert.equal(result.status, 0, `${result.stdout}${result.stderr}`)
+  assert.match(result.stdout, /已回滚/u)
+  assert.match(result.stdout, /替换 compositions\/s2\.html 失败/u)
+  assert.ok(!/Traceback/u.test(`${result.stdout}${result.stderr}`), '错误信息应整洁，不甩 traceback')
+  assert.equal(readFileSync(join(dir, 'index.html'), 'utf8'), 'old index')
+  assert.equal(readFileSync(join(dir, 'compositions', 's1.html'), 'utf8'), 'old s1')
+  assert.equal(readFileSync(join(dir, 'compositions', 's2.html'), 'utf8'), 'old s2')
+  assert.deepEqual(
+    readdirSync(dir).filter((name) => name.startsWith('.scaffold-')),
+    [],
+    '回滚成功后应清掉暂存与备份目录',
+  )
+})
+
+test('commit_files：只在替换 index.html 时失败也要回滚子合成、保留旧入口', (t) => {
+  const reason = skipNoPython()
+  if (reason !== false) {
+    t.skip(reason)
+    return
+  }
+  const dir = miseEnPlace(t)
+  const result = runCommitWithFailure(t, dir, ROLLBACK_FILES, 'index.html')
+  assert.equal(result.status, 0, `${result.stdout}${result.stderr}`)
+  assert.match(result.stdout, /已回滚/u)
+  assert.match(result.stdout, /替换 index\.html 失败/u)
+  assert.equal(readFileSync(join(dir, 'index.html'), 'utf8'), 'old index')
+  assert.equal(readFileSync(join(dir, 'compositions', 's1.html'), 'utf8'), 'old s1')
+  assert.equal(readFileSync(join(dir, 'compositions', 's2.html'), 'utf8'), 'old s2')
+  assert.deepEqual(readdirSync(dir).filter((name) => name.startsWith('.scaffold-')), [])
+})
+
+test('commit_files：新工程首次落盘失败时回滚新建文件并删除新建的空 compositions 目录', (t) => {
+  const reason = skipNoPython()
+  if (reason !== false) {
+    t.skip(reason)
+    return
+  }
+  const dir = makeProject(t)
+  const before = readdirSync(dir).sort()
+  const result = runCommitWithFailure(t, dir, ROLLBACK_FILES, 'index.html')
+  assert.equal(result.status, 0, `${result.stdout}${result.stderr}`)
+  assert.match(result.stdout, /已回滚/u)
+  assert.ok(!existsSync(join(dir, 'index.html')), '新建的 index.html 要撤销')
+  assert.ok(!existsSync(join(dir, 'compositions')), '本次新建且回滚后为空的 compositions/ 要删除')
+  assert.deepEqual(readdirSync(dir).sort(), before, '工程目录应恢复到提交前')
+  assert.deepEqual(readdirSync(dir).filter((name) => name.startsWith('.scaffold-')), [])
+})
+
+test('compositions 是符号链接（有效或悬空）时拒绝，工程外不落盘也不留临时目录', (t) => {
+  const reason = skipNoPython()
+  if (reason !== false) {
+    t.skip(reason)
+    return
+  }
+  if (process.platform === 'win32') {
+    t.skip('Windows 创建符号链接需要额外权限')
+    return
+  }
+  for (const dangling of [false, true]) {
+    const dir = makeProject(t)
+    const outside = mkdtempSync(join(tmpdir(), 'mcs-outside-'))
+    t.after(() => rmSync(outside, { recursive: true, force: true }))
+    const target = dangling ? join(outside, 'not-yet-there') : outside
+    symlinkSync(target, join(dir, 'compositions'))
+    const { code, output } = runScaffold(['--dir', dir, '--scenes', join(dir, 'scenes.json')])
+    assert.equal(code, 1, output)
+    assert.match(output, /compositions.*符号链接/u)
+    assert.ok(!/Traceback/u.test(output), '失败信息应整洁')
+    assert.ok(!existsSync(join(outside, 's1.html')) && !existsSync(join(outside, 's2.html')),
+      '不能顺着 compositions 链接把子合成写到工程外')
+    assert.ok(!existsSync(join(dir, 'index.html')), '拒绝后不能写 index.html')
+    assert.deepEqual(readdirSync(dir).filter((name) => name.startsWith('.scaffold-')), [])
+  }
+})
+
+test('commit_files：目标位置是目录时给出整洁错误，不改动其它旧文件', (t) => {
+  const reason = skipNoPython()
+  if (reason !== false) {
+    t.skip(reason)
+    return
+  }
+  const dir = makeProject(t)
+  assert.equal(runScaffold(['--dir', dir, '--scenes', join(dir, 'scenes.json')]).code, 0)
+  const oldIndex = readFileSync(join(dir, 'index.html'), 'utf8')
+  const oldS1 = readFileSync(join(dir, 'compositions', 's1.html'), 'utf8')
+  rmSync(join(dir, 'compositions', 's2.html'))
+  mkdirSync(join(dir, 'compositions', 's2.html'))
+
+  const { code, output } = runScaffold(['--dir', dir, '--scenes', join(dir, 'scenes.json'), '--force'])
+  assert.equal(code, 1, output)
+  assert.match(output, /目标不是普通文件/u)
+  assert.ok(!/Traceback/u.test(output), '失败信息不应包含 Python traceback')
+  assert.equal(readFileSync(join(dir, 'index.html'), 'utf8'), oldIndex)
+  assert.equal(readFileSync(join(dir, 'compositions', 's1.html'), 'utf8'), oldS1)
+  assert.equal(readdirSync(dir).filter((name) => name.startsWith('.scaffold-')).length, 0)
+})
+
+/** 给 commit_files 回滚测试准备旧文件：入口 + 两场子合成。 */
+function miseEnPlace(t) {
+  const dir = makeProject(t)
+  mkdirSync(join(dir, 'compositions'), { recursive: true })
+  writeFileSync(join(dir, 'index.html'), 'old index', 'utf8')
+  writeFileSync(join(dir, 'compositions', 's1.html'), 'old s1', 'utf8')
+  writeFileSync(join(dir, 'compositions', 's2.html'), 'old s2', 'utf8')
+  return dir
+}
 
 // ---------------------------------------------------------------- 输入校验与转义
 

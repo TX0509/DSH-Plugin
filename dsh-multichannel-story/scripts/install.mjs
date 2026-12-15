@@ -157,7 +157,8 @@ function removeLink(linkPath) {
 function detectProfiles(profilesRoot) {
   const names = []
   for (const entry of fs.readdirSync(profilesRoot, { withFileTypes: true })) {
-    if (!entry.isDirectory() || entry.name.startsWith('.') || entry.name === 'node_modules') continue
+    // profile 目录本身也可能是指向别处的符号链接（用户把 profile 放在别处再链接回来）。
+    if ((!entry.isDirectory() && !entry.isSymbolicLink()) || entry.name.startsWith('.') || entry.name === 'node_modules') continue
     const file = path.join(profilesRoot, entry.name, 'package.json')
     if (!fs.existsSync(file)) continue
     try {
@@ -170,6 +171,75 @@ function detectProfiles(profilesRoot) {
     }
   }
   return names
+}
+
+/** 枚举 profilesRoot 下所有目录/符号链接，不要求 package.json 能解析（清理共享数据前用）。 */
+function listProfileEntries(profilesRoot) {
+  let entries
+  try {
+    entries = fs.readdirSync(profilesRoot, { withFileTypes: true })
+  } catch {
+    return null
+  }
+  const names = []
+  for (const entry of entries) {
+    if (entry.name === 'node_modules') continue
+    if (!entry.isDirectory() && !entry.isSymbolicLink()) continue
+    names.push(entry.name)
+  }
+  return names
+}
+
+/**
+ * 指定 profile 里是否仍有本插件的登记或 node_modules 入口（清理共享数据前用）。
+ * 任何不确定状态都按「仍安装」处理：manifest 读取异常 / 解析失败 / 结构不对 / 有依赖或
+ * bundles 登记 / node_modules 里有入口（含悬空链接）都返回 true，避免误删仍在用的数据。
+ */
+function profileHasPlugin(profileName, profilesRoot) {
+  const dir = path.join(profilesRoot, profileName)
+  if (entryAt(path.join(dir, 'node_modules', PLUGIN_NAME)) !== null) return true
+  const file = path.join(dir, 'package.json')
+  let raw
+  try {
+    raw = fs.readFileSync(file, 'utf8')
+  } catch (error) {
+    // 没有 manifest 且上面也没找到链接，才能认定这个目录没装本插件。
+    if (error?.code === 'ENOENT') return false
+    return true
+  }
+  let profile
+  try {
+    profile = parseJson(raw)
+  } catch {
+    return true
+  }
+  if (profile === null || typeof profile !== 'object' || Array.isArray(profile)) return true
+  const bundles = profile.dsh?.profile?.bundles
+  if (Array.isArray(bundles) && bundles.includes(PLUGIN_NAME)) return true
+  if (typeof bundles === 'string' && bundles.includes(PLUGIN_NAME)) return true
+  if (profile.dependencies !== null && typeof profile.dependencies === 'object') {
+    if (Object.hasOwn(profile.dependencies, PLUGIN_NAME)) return true
+  }
+  return false
+}
+
+/** 尽力探测本机 DSH 版本；探测不到就返回空数组（--check 会明确说明未检测宿主兼容性）。 */
+function detectHostVersions(profiles, profilesRoot) {
+  const versions = new Set()
+  const add = (value) => {
+    if (typeof value !== 'string') return
+    const match = /^\s*v?(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?)/u.exec(value)
+    if (match !== null) versions.add(match[1])
+  }
+  add(process.env.DSH_VERSION)
+  for (const name of profiles) {
+    try {
+      add(readJson(path.join(profilesRoot, name, 'node_modules', '@deepseek-ai', 'dsh', 'package.json')).version)
+    } catch {
+      // 该 profile 没带宿主包，继续找下一个来源。
+    }
+  }
+  return [...versions]
 }
 
 function backupManifest(file, dryRun) {
@@ -439,23 +509,53 @@ function main() {
     }
   }
 
-  // 卸载时清掉本插件自己的缓存（音色试听样本）。放着不管的话用户以为卸载干净了，
-  // 家目录里还留着一份 200KB+ 的音频。只删这一个子目录：config.json（存放位置）与作品都不动。
+  // 卸载时清掉本插件自己的共享数据（试听缓存 + 含明文 API Key 的 tts.json），
+  // 但只有所有检测到的 profile 都不再安装本插件时才删：Web/Desktop 共用同一个 DSH_HOME，
+  // 只卸一个 profile 时不能把另一个还在用的配置/缓存清掉。config.json（存放位置）与作品不动。
   if (options.uninstall && !options.check && !options.dryRun && failures === 0) {
-    const samples = path.join(dshHome(), 'multichannel-story', 'voice-samples')
-    try {
-      if (fs.existsSync(samples)) {
-        fs.rmSync(samples, { recursive: true, force: true })
-        console.log('[ok] 已清理试听缓存 ' + samples)
+    const allProfiles = listProfileEntries(profilesRoot)
+    if (allProfiles === null) {
+      console.log('[warn] 无法枚举 profile 目录 ' + profilesRoot + '，保守保留共享试听缓存与 tts.json')
+    } else {
+      const stillInstalled = allProfiles.filter((name) => profileHasPlugin(name, profilesRoot))
+      if (stillInstalled.length > 0) {
+        console.log('[keep] 其它 profile 仍安装本插件（' + stillInstalled.join(', ') + '），保留共享试听缓存与 tts.json')
+      } else {
+        const sharedDir = path.join(dshHome(), 'multichannel-story')
+        const samples = path.join(sharedDir, 'voice-samples')
+        try {
+          if (fs.existsSync(samples)) {
+            fs.rmSync(samples, { recursive: true, force: true })
+            console.log('[ok] 已清理试听缓存 ' + samples)
+          }
+        } catch (error) {
+          // 清不掉不算卸载失败：缓存可以手动删，别让用户以为卸载没成功。
+          console.log('[warn] 试听缓存没清理掉（' + error.message + '），可手动删除 ' + samples)
+        }
+        const ttsConfig = path.join(sharedDir, 'tts.json')
+        try {
+          if (entryAt(ttsConfig) !== null) {
+            fs.rmSync(ttsConfig, { force: true })
+            console.log('[ok] 已删除含明文 API Key 的 TTS 配置 ' + ttsConfig)
+          }
+        } catch (error) {
+          console.log('[warn] tts.json 没删除掉（' + error.message + '），请手动删除 ' + ttsConfig)
+        }
       }
-    } catch (error) {
-      // 清不掉不算卸载失败：缓存可以手动删，别让用户以为卸载没成功。
-      console.log('[warn] 试听缓存没清理掉（' + error.message + '），可手动删除 ' + samples)
     }
   }
 
   console.log('')
   if (options.check) {
+    const engines = manifest.engines?.dsh
+    console.log('提示: --check 不验证宿主兼容性（DSH 版本 / bundle 加载），只核对 node_modules 链接与 profile 登记'
+      + (typeof engines === 'string' ? `；本插件声明 engines.dsh: ${engines}` : '') + '。')
+    const hostVersions = detectHostVersions(profiles, profilesRoot)
+    if (hostVersions.length > 0) {
+      console.log('提示: 检测到宿主版本 ' + hostVersions.join(', ') + '；是否真的兼容并加载仍以完全重启 DSH 后的插件列表为准。')
+    } else {
+      console.log('提示: 未能检测到本机 DSH 版本；请完全重启 DSH 后在插件列表确认插件已被加载。')
+    }
     console.log(failures === 0 ? '检查完成：全部已安装。' : '检查完成：有 ' + failures + ' 个 profile 未就绪。')
   } else if (options.uninstall) {
     console.log('卸载完成。重启 DSH 后生效。')

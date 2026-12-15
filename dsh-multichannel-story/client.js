@@ -45,6 +45,12 @@ window.__ModuleLoader__.load({
      * 让按钮一直停在「正在读取热点…」。只给热点用，作品接口维持原样。
      */
     const HOT_CLIENT_TIMEOUT_MS = 20000
+    /**
+     * 模型抽取的客户端超时：Host 侧 `tone-llm.js` 最多等 45 秒（EXTRACT_TIMEOUT_MS），
+     * 浏览器这层必须更宽，否则 Host 还在等模型、客户端先 AbortError，用户只看到一句网络失败。
+     * 只给 `extractTone` 用；热点等普通请求仍用上面的 20 秒。
+     */
+    const MODEL_CLIENT_TIMEOUT_MS = 60000
 
     /**
      * 写进草稿的指令前缀：刻意用自然语言点名技能，而不是斜杠命令。
@@ -598,6 +604,7 @@ window.__ModuleLoader__.load({
       hotErrors: {
         // 文案不再点名 AIHOT：来源可切换，换一个源还说「AIHOT 超时」就是错的信息。
         timeout: { zh: '热点源响应超时，稍后再刷新。', en: 'The source timed out; refresh again in a moment.' },
+        aborted: { zh: '这次刷新被取消了，稍后再试。', en: 'The refresh was cancelled; try again in a moment.' },
         network: { zh: '连不上热点源，检查网络后再刷新。', en: 'Could not reach the source; check the connection and refresh.' },
         'rate-limited': { zh: '热点源暂时限流了，过几分钟再刷新。', en: 'The source is rate-limiting for now; refresh in a few minutes.' },
         'parse-failed': { zh: '这个来源返回的内容读不懂（可能改了格式），先直接去它的站点看。', en: 'The source returned something unexpected (its format may have changed); open its site directly.' },
@@ -754,6 +761,7 @@ window.__ModuleLoader__.load({
       },
       ttsCleared: { zh: '已清除，这个引擎不会再出现在开始页。', en: 'Cleared. This engine no longer appears on the start page.' },
       ttsConfigError: { zh: '保存失败：', en: 'Could not save: ' },
+      ttsLoadError: { zh: '读取凭据状态失败：', en: 'Could not read credential status: ' },
       ttsKeyError: { zh: 'Key 看起来不对（可能粘进了空格/换行，或长度不对）。', en: 'That key looks wrong (stray spaces or newlines, or an odd length).' },
       promptRoot: {
         zh: '产物目录：本次的项目目录建在 {root} 下（一个作品一个子目录），网页、卡片、封面与视频都放进这个目录。',
@@ -854,7 +862,10 @@ window.__ModuleLoader__.load({
 
     function writeWriter(writer) {
       try {
-        getStorage()?.setItem(WRITER_KEY, normalizeWriter(writer))
+        const storage = getStorage()
+        if (storage === undefined || storage === null) return
+        storage.setItem(WRITER_KEY, normalizeWriter(writer))
+        emitPrefsChanged(WRITER_KEY)
       } catch {
         // 隐私模式 / 配额满：选择仍对本次挂载生效
       }
@@ -884,6 +895,21 @@ window.__ModuleLoader__.load({
     }
 
     /**
+     * 池内条目的稳定身份：Host 新契约里 `id` 是目录名（开关 / 删除的操作键），
+     * `name` 仍用于展示；老数据没有 `id` 时回落到 `name`。
+     */
+    function poolEntryKey(entry) {
+      if (typeof entry?.id === 'string' && entry.id !== '') return entry.id
+      return typeof entry?.name === 'string' ? entry.name : ''
+    }
+
+    /** 界面展示用名字；极端旧数据只有 id 时用它兜底。 */
+    function poolEntryName(entry) {
+      if (typeof entry?.name === 'string' && entry.name !== '') return entry.name
+      return poolEntryKey(entry)
+    }
+
+    /**
      * 这台机器上真的可用的写作方式：自动永远在，具体技能要么注册在 DSH 技能目录里，
      * 要么躺在我们自己的技能池里（池子不进系统提示，只能由工作台点名）。
      *
@@ -891,11 +917,14 @@ window.__ModuleLoader__.load({
      * 只有池子里有的话，选项仍然出现，但写进指令的是池内路径（见 writerClause）。
      * 清单还没读到时只给「自动」——宁少一项，不画一个点不动的选项。
      * @param {Set<string>|string[]} registered 注册表里 present 的技能名
-     * @param {{ name: string, path: string }[]} poolEntries 池子里的技能
+     * @param {{ id?: string, name: string, path: string }[]} poolEntries 池子里的技能
      */
     function writerOptions(registered, poolEntries) {
       const have = registered instanceof Set ? registered : new Set(Array.isArray(registered) ? registered : [])
-      const pool = new Map((Array.isArray(poolEntries) ? poolEntries : []).map((entry) => [entry.name, entry]))
+      const pool = new Map((Array.isArray(poolEntries) ? poolEntries : [])
+        // 与 WRITERS 名单匹配的是声明名（item.name），不是目录 id：目录名只是池内操作键。
+        .map((entry) => [poolEntryName(entry), entry])
+        .filter(([key]) => key !== ''))
       return WRITERS
         .filter((item) => item.id === DEFAULT_WRITER || have.has(item.id) || pool.has(item.id))
         .map((item) => {
@@ -1163,6 +1192,12 @@ window.__ModuleLoader__.load({
     const DEFAULT_ENGINE = 'edge'
     /** 设置页保存/清除配音 Key 后广播：开始页的 VideoPicker 据此重新探测（面板是常驻的）。 */
     const VOICE_CONFIG_EVENT = 'dsh-multichannel-story:voice-config-changed'
+    /**
+     * 同一页里可能有多个面板实例（主区 + 右侧栏标签页）：一个面板改了偏好，另外几个
+     * 光靠自己的 React state 不知道，下一次写别的字段时就会拿旧值把刚改的字段盖回去。
+     * 写入后广播这个事件（跨标签页另有 storage 事件）；监听方重读并合并最新持久化值。
+     */
+    const PREFS_EVENT = 'dsh-multichannel-story:prefs-changed'
     const engineEntry = (id) => ENGINES.find((item) => item.id === id) ?? ENGINES[0]
     const voicesOf = (engine) => VOICES.filter((voice) => voice.provider === engine)
 
@@ -1370,7 +1405,10 @@ window.__ModuleLoader__.load({
 
     function writeVideo(video) {
       try {
-        getStorage()?.setItem(VIDEO_KEY, JSON.stringify(video))
+        const storage = getStorage()
+        if (storage === undefined || storage === null) return
+        storage.setItem(VIDEO_KEY, JSON.stringify(video))
+        emitPrefsChanged(VIDEO_KEY)
       } catch {
         // 隐私模式 / 配额满：选择仍对本次挂载生效
       }
@@ -1425,7 +1463,10 @@ window.__ModuleLoader__.load({
 
     function writeHotPreset(preset) {
       try {
-        getStorage()?.setItem(HOT_KEY, normalizePreset(preset))
+        const storage = getStorage()
+        if (storage === undefined || storage === null) return
+        storage.setItem(HOT_KEY, normalizePreset(preset))
+        emitPrefsChanged(HOT_KEY)
       } catch {
         // 隐私模式 / 配额满：选择仍对本次挂载生效
       }
@@ -1469,7 +1510,10 @@ window.__ModuleLoader__.load({
 
     function writeChoice(choice) {
       try {
-        getStorage()?.setItem(CHOICE_KEY, JSON.stringify(choice))
+        const storage = getStorage()
+        if (storage === undefined || storage === null) return
+        storage.setItem(CHOICE_KEY, JSON.stringify(choice))
+        emitPrefsChanged(CHOICE_KEY)
       } catch {
         // 隐私模式 / 配额满：选择仍对本次挂载生效
       }
@@ -1919,7 +1963,10 @@ window.__ModuleLoader__.load({
 
     function writeTone(id) {
       try {
-        getStorage()?.setItem(TONE_KEY, typeof id === 'string' && id !== '' ? id : DEFAULT_TONE)
+        const storage = getStorage()
+        if (storage === undefined || storage === null) return
+        storage.setItem(TONE_KEY, typeof id === 'string' && id !== '' ? id : DEFAULT_TONE)
+        emitPrefsChanged(TONE_KEY)
       } catch {
         // 隐私模式 / 配额满：选择仍对本次挂载生效
       }
@@ -2452,13 +2499,72 @@ window.__ModuleLoader__.load({
     const apiUrl = (path) => pageUrl(`${PANEL_ID}/${path}`)
 
     /**
+     * 把一次失败收敛成稳定的错误码。
+     *
+     * 浏览器的 AbortSignal.timeout 抛的是 `TimeoutError`，取消抛的是 `AbortError`，
+     * 它们都带一个**数字** `code`（DOMException 的 20 / 23）：那是 DOM 的旧式编号，
+     * 不是 Host 的业务码，直接 `String(error.code)` 会把界面变成「错误 23」。
+     * 所以先按 `error.name` 归一，再只认字符串 code，最后退回 message。
+     */
+    function errorCodeOf(error, fallback = '') {
+      const name = String(error?.name ?? '')
+      if (name === 'TimeoutError') return 'timeout'
+      if (name === 'AbortError') return 'aborted'
+      if (typeof error === 'string' && error !== '') return error
+      if (typeof error?.code === 'string' && error.code !== '') return error.code
+      if (typeof error?.message === 'string' && error.message !== '') return error.message
+      return fallback
+    }
+
+    /**
+     * 把 TimeoutError / AbortError 翻成带字符串 code 的错误；带数字 code 的其它错误
+     * 也不能把数字原样当业务码（改用 message 归一），其余错误原样抛出。
+     */
+    function normalizeRequestError(cause) {
+      const name = String(cause?.name ?? '')
+      if (name === 'TimeoutError' || name === 'AbortError') {
+        const code = name === 'TimeoutError' ? 'timeout' : 'aborted'
+        return Object.assign(new Error(code), { code, cause })
+      }
+      if (cause !== null && typeof cause === 'object' && typeof cause.code === 'number') {
+        const code = errorCodeOf(cause, 'failed')
+        return Object.assign(new Error(code), { code, cause })
+      }
+      return cause
+    }
+
+    /** 老浏览器 / 宿主没有 AbortSignal.timeout 时不加 signal，行为回到原来的无客户端超时。 */
+    function timeoutSignal(ms) {
+      try {
+        return typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+          ? AbortSignal.timeout(ms)
+          : undefined
+      } catch {
+        return undefined
+      }
+    }
+
+    /**
      * 作品接口的薄封装。注入 fetch 是为了单测：组件只认这个对象，不直接碰全局。
      * 失败统一抛带 `code` 的错误，界面按 code 取本地化文案。
      */
     function createWorksApi(fetchImpl = (input, init) => globalThis.fetch(input, init)) {
       const request = async (url, init) => {
-        const response = await fetchImpl(url, { cache: 'no-store', credentials: 'same-origin', ...init })
-        const body = await response.json().catch(() => null)
+        let response
+        try {
+          response = await fetchImpl(url, { cache: 'no-store', credentials: 'same-origin', ...init })
+        } catch (cause) {
+          throw normalizeRequestError(cause)
+        }
+        let body = null
+        try {
+          body = await response.json()
+        } catch (cause) {
+          // 读 body 时超时 / 取消也要归一到业务码；真正的「不是 JSON」（SPA 回 HTML）仍按 null 处理。
+          const normalized = normalizeRequestError(cause)
+          if (normalized !== cause) throw normalized
+          body = null
+        }
         if (!response.ok) {
           const code = body !== null && typeof body.error === 'string' ? body.error : `http-${response.status}`
           throw Object.assign(new Error(code), { code, status: response.status })
@@ -2470,16 +2576,6 @@ window.__ModuleLoader__.load({
         }
         return body
       }
-      // AbortSignal.timeout 在老浏览器 / 宿主里可能没有：没有就不加 signal，行为回到原来。
-      const hotTimeout = () => {
-        try {
-          return typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
-            ? AbortSignal.timeout(HOT_CLIENT_TIMEOUT_MS)
-            : undefined
-        } catch {
-          return undefined
-        }
-      }
       return {
         load: () => request(apiUrl('api/works')),
         // 热点页：默认走 Host 的 5 分钟缓存；用户点「刷新」时 force=1 直接问上游。
@@ -2489,59 +2585,60 @@ window.__ModuleLoader__.load({
           if (typeof source === 'string' && source !== '') params.push(`source=${encodeURIComponent(source)}`)
           if (force) params.push('force=1')
           const query = params.length === 0 ? '' : `?${params.join('&')}`
-          return request(apiUrl(`api/hot${query}`), { signal: hotTimeout() })
+          return request(apiUrl(`api/hot${query}`), { signal: timeoutSignal(HOT_CLIENT_TIMEOUT_MS) })
         },
         // 技能清单：Host 只回名字、一句说明与来源类别（不发路径），见 Host 的 skills.js。
-        skills: () => request(apiUrl('api/skills'), { signal: hotTimeout() }),
+        skills: () => request(apiUrl('api/skills'), { signal: timeoutSignal(HOT_CLIENT_TIMEOUT_MS) }),
         // 文字语气库：内置随包 + 个人自建，一次回两份清单（见 Host 的 tones.js）。
         // save / remove 成功时直接回最新清单，界面不用再发一次 GET。
-        tones: () => request(apiUrl('api/tones'), { signal: hotTimeout() }),
+        tones: () => request(apiUrl('api/tones'), { signal: timeoutSignal(HOT_CLIENT_TIMEOUT_MS) }),
         saveTone: (payload) => request(apiUrl('api/tones'), {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({ action: 'save', ...payload }),
-          signal: hotTimeout(),
+          signal: timeoutSignal(HOT_CLIENT_TIMEOUT_MS),
         }),
         // 链接 → 一整条语气：Host 侧用宿主的 web + llm 服务（插件自己不联网、不读 Key）。
         extractTone: (payload) => request(apiUrl('api/tones'), {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({ action: 'extract', ...payload }),
-          signal: hotTimeout(),
+          // 模型抽取要等 Host 的 45 秒模型超时：客户端给 60 秒，不能沿用热点的 20 秒。
+          signal: timeoutSignal(MODEL_CLIENT_TIMEOUT_MS),
         }),
         // 样本分析：只回统计数字，Host 不落盘、不出网（见 tones-analyze.js）。
         analyzeTone: (text) => request(apiUrl('api/tones'), {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({ action: 'analyze', text }),
-          signal: hotTimeout(),
+          signal: timeoutSignal(HOT_CLIENT_TIMEOUT_MS),
         }),
         removeTone: (id) => request(apiUrl('api/tones'), {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({ action: 'remove', id }),
-          signal: hotTimeout(),
+          signal: timeoutSignal(HOT_CLIENT_TIMEOUT_MS),
         }),
         // 池内技能开关：POST 一个 {name, enabled}，成功时直接回一份最新的技能清单。
         togglePool: (name, enabled) => request(apiUrl('api/pool/toggle'), {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({ name, enabled }),
-          signal: hotTimeout(),
+          signal: timeoutSignal(HOT_CLIENT_TIMEOUT_MS),
         }),
         // 配音引擎凭据：GET 只回「配没配 + 尾号」，POST 写本机 tts.json（Host 侧 0600）。
-        ttsCredentials: () => request(apiUrl('api/tts/credentials'), { signal: hotTimeout() }),
+        ttsCredentials: () => request(apiUrl('api/tts/credentials'), { signal: timeoutSignal(HOT_CLIENT_TIMEOUT_MS) }),
         saveTtsCredentials: (provider, apiKey) => request(apiUrl('api/tts/credentials'), {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({ provider, apiKey }),
-          signal: hotTimeout(),
+          signal: timeoutSignal(HOT_CLIENT_TIMEOUT_MS),
         }),
         // 能力探测也要超时：Host 侧最多要试 5–7 个 python 候选，卡住时不该让按钮一直悬着。
         // 不带参数 = 当前引擎；传 {all:true} = 一次拿全部引擎的能力表（工作台开局用）。
         voiceCapability: (options) => request(
           apiUrl(options?.all === true ? 'api/voice/capability?all=1' : 'api/voice/capability'),
-          { signal: hotTimeout() },
+          { signal: timeoutSignal(HOT_CLIENT_TIMEOUT_MS) },
         ),
         setRoot: (path) => request(apiUrl('api/root'), {
           method: 'POST',
@@ -2859,7 +2956,7 @@ window.__ModuleLoader__.load({
      * @returns {{ ok: false, error: string }}
      */
     function toneFailure(cause, reload) {
-      const error = String(cause?.code ?? cause?.message ?? 'failed')
+      const error = errorCodeOf(cause, 'failed')
       if (error === 'conflict' && typeof reload === 'function') reload()
       return { ok: false, error }
     }
@@ -3247,8 +3344,8 @@ window.__ModuleLoader__.load({
   font-weight: 500;
   transition: filter .15s var(--ease), transform .3s cubic-bezier(.2, 1.2, .4, 1);
 }
-.mcs-cta:hover { filter: brightness(.94); }
-.mcs-cta:active { transform: translateY(1px); }
+.mcs-cta:hover:not([disabled]):not([aria-disabled="true"]) { filter: brightness(.94); }
+.mcs-cta:active:not([disabled]):not([aria-disabled="true"]) { transform: translateY(1px); }
 .mcs-cta[disabled], .mcs-cta[aria-disabled="true"] { cursor: default; opacity: .72; }
 .mcs-status { margin-top: 12px; color: var(--ink2); font-size: calc(var(--mcs-fs) - 1px); line-height: 21px; }
 /* 常驻的空 live region 不占位：内容改在已有节点里，读屏才会播报。
@@ -3263,6 +3360,7 @@ window.__ModuleLoader__.load({
 .mcs-row-label { font-size: var(--mcs-fs); line-height: 22px; }
 .mcs-note { max-width: 36em; margin-top: 10px; color: var(--ink3); font-size: calc(var(--mcs-fs) - 2px); line-height: 19px; }
 .mcs-error { display: flex; align-items: center; gap: 10px; margin-top: 12px; color: var(--danger); font-size: calc(var(--mcs-fs) - 2px); line-height: 20px; }
+.mcs-error:empty { margin-top: 0; padding: 0; border: 0; min-height: 0; }
 .mcs-retry {
   flex: none;
   height: 30px;
@@ -3273,7 +3371,8 @@ window.__ModuleLoader__.load({
   font-size: calc(var(--mcs-fs) - 2px);
   line-height: 30px;
 }
-.mcs-retry:hover { background: var(--hover); color: var(--ink); }
+.mcs-retry:hover:not([disabled]):not([aria-disabled="true"]) { background: var(--hover); color: var(--ink); }
+.mcs-retry[disabled], .mcs-retry[aria-disabled="true"] { cursor: default; opacity: .6; }
 
 .mcs-switch {
   position: relative;
@@ -3300,6 +3399,7 @@ window.__ModuleLoader__.load({
 }
 .mcs-switch[aria-checked="true"] { background: var(--primary); box-shadow: none; }
 .mcs-switch[aria-checked="true"]::after { transform: translateX(20px); background: var(--on-primary); }
+.mcs-switch[disabled], .mcs-switch[aria-disabled="true"] { cursor: default; opacity: .55; }
 
 .mcs-embed { height: auto; background: transparent; overflow: visible; }
 .mcs-embed .mcs-card { margin: 0; }
@@ -3320,8 +3420,8 @@ window.__ModuleLoader__.load({
   white-space: nowrap;
   transition: background .18s var(--ease), color .18s var(--ease);
 }
-.mcs-ghost:hover { background: var(--hover); color: var(--ink); }
-.mcs-ghost[disabled] { cursor: default; opacity: .6; }
+.mcs-ghost:hover:not([disabled]):not([aria-disabled="true"]) { background: var(--hover); color: var(--ink); }
+.mcs-ghost[disabled], .mcs-ghost[aria-disabled="true"] { cursor: default; opacity: .6; }
 /* 设置里与 36px 输入框同高的次级按钮（选择目录…）：不要撑高这一行。 */
 .mcs-ghost-inline { height: 36px; line-height: 36px; padding: 0 12px; }
 .mcs-works { display: grid; grid-template-columns: repeat(auto-fill, minmax(238px, 1fr)); gap: 14px; margin-top: 16px; }
@@ -3339,7 +3439,7 @@ window.__ModuleLoader__.load({
   transition: box-shadow .18s var(--ease);
 }
 .mcs-work:hover { box-shadow: inset 0 0 0 .5px var(--line-strong); }
-.mcs-work:hover .mcs-work-open { background: color-mix(in srgb, var(--ink) 3%, transparent); }
+.mcs-work:hover .mcs-work-open:not([disabled]):not([aria-disabled="true"]) { background: color-mix(in srgb, var(--ink) 3%, transparent); }
 /* 封面本身就是「打开预览」按钮：卡片其余部分是文字与动作，不再整张卡可点
    （否则「做同款」的点击会冒到打开预览上）。 */
 .mcs-work-open {
@@ -3353,6 +3453,7 @@ window.__ModuleLoader__.load({
   cursor: zoom-in;
   transition: background .18s var(--ease);
 }
+.mcs-work-open[disabled], .mcs-work-open[aria-disabled="true"] { cursor: default; opacity: .72; }
 .mcs-work-cover { display: block; width: 100%; height: 100%; object-fit: cover; }
 /* 没有封面图的网页作品：按 1440 宽渲染整页，再缩到卡片宽度，等于一张实时缩略图。 */
 .mcs-work-live { position: absolute; inset: 0; overflow: hidden; }
@@ -3400,10 +3501,10 @@ window.__ModuleLoader__.load({
   white-space: nowrap;
   transition: background .18s var(--ease), color .18s var(--ease);
 }
-.mcs-work-act:hover { background: var(--hover); color: var(--ink); }
-.mcs-work-act[disabled] { cursor: default; opacity: .6; }
+.mcs-work-act:hover:not([disabled]):not([aria-disabled="true"]) { background: var(--hover); color: var(--ink); }
+.mcs-work-act[disabled], .mcs-work-act[aria-disabled="true"] { cursor: default; opacity: .6; }
 .mcs-work-act.mcs-work-danger { color: var(--danger); box-shadow: inset 0 0 0 .5px color-mix(in srgb, var(--danger) 45%, transparent); }
-.mcs-work-act.mcs-work-danger:hover { background: color-mix(in srgb, var(--danger) 10%, transparent); }
+.mcs-work-act.mcs-work-danger:hover:not([disabled]):not([aria-disabled="true"]) { background: color-mix(in srgb, var(--danger) 10%, transparent); }
 .mcs-iconbtn {
   display: inline-flex;
   flex: none;
@@ -3415,8 +3516,9 @@ window.__ModuleLoader__.load({
   color: var(--ink3);
   transition: background .18s var(--ease), color .18s var(--ease);
 }
-.mcs-iconbtn:hover { background: var(--hover); color: var(--ink); }
-.mcs-work-del:hover { color: var(--danger); }
+.mcs-iconbtn:hover:not([disabled]):not([aria-disabled="true"]) { background: var(--hover); color: var(--ink); }
+.mcs-iconbtn[disabled], .mcs-iconbtn[aria-disabled="true"] { cursor: default; opacity: .5; }
+.mcs-work-del:hover:not([disabled]):not([aria-disabled="true"]) { color: var(--danger); }
 
 /* ---- 文字语气库 ----
    一条语气就是一张卡：名字 + 来源徽章 + 一句适用说明 + 正文长度；正文默认折叠，
@@ -3525,6 +3627,7 @@ window.__ModuleLoader__.load({
 }
 .mcs-tone-form-acts { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .mcs-tone-ok { margin-top: 7px; color: var(--ink2); font-size: calc(var(--mcs-fs) - 2px); line-height: 20px; }
+.mcs-tone-ok:empty { margin-top: 0; padding: 0; border: 0; min-height: 0; }
 /* 样本框比 5 节小框矮：贴一段样本不需要一屏高。 */
 .mcs-tone-sample-text { min-height: 96px; }
 .mcs-tone-sections { display: grid; gap: 10px; }
@@ -3669,11 +3772,13 @@ a.mcs-hot-title:hover { color: var(--accent); text-decoration: underline; text-u
   white-space: nowrap;
   transition: background .18s var(--ease), color .18s var(--ease), box-shadow .18s var(--ease);
 }
-.mcs-hot-use:hover:not([disabled]),
-.mcs-hot-mash-start:hover:not([disabled]) { background: var(--primary); color: var(--on-primary); box-shadow: none; }
+.mcs-hot-use:hover:not([disabled]):not([aria-disabled="true"]),
+.mcs-hot-mash-start:hover:not([disabled]):not([aria-disabled="true"]) { background: var(--primary); color: var(--on-primary); box-shadow: none; }
 /* 禁用态说明原因（「先勾选 2–5 条热点」写在按钮 title 与工具条提示里），不留一个只会变灰的按钮。 */
 .mcs-hot-use[disabled],
-.mcs-hot-mash-start[disabled] { cursor: default; opacity: .6; }
+.mcs-hot-mash-start[disabled],
+.mcs-hot-use[aria-disabled="true"],
+.mcs-hot-mash-start[aria-disabled="true"] { cursor: default; opacity: .6; }
 /* 每条右侧两枚按钮：「复制」是次要动作，只用文字色区分，不做第二枚胶囊——
    两个同样重的按钮并排时，人得读字才知道哪个是主操作。 */
 .mcs-hot-btns { display: flex; align-items: center; gap: 6px; flex: none; }
@@ -3719,12 +3824,12 @@ a.mcs-hot-title:hover { color: var(--accent); text-decoration: underline; text-u
 .mcs-hot-mash-actions .mcs-hot-mash-start { height: 32px; line-height: 32px; padding: 0 12px; }
 .mcs-hot-mash-actions .mcs-hot-mash-copy { height: 32px; line-height: 32px; padding: 0 10px; }
 /* 串烧是这条工具条上的主操作：能点时就是实心的，和行内「做这条」（悬停才实心）拉开层级。 */
-.mcs-hot-mash-actions .mcs-hot-mash-start:not([disabled]) {
+.mcs-hot-mash-actions .mcs-hot-mash-start:not([disabled]):not([aria-disabled="true"]) {
   background: var(--primary);
   color: var(--on-primary);
   box-shadow: none;
 }
-.mcs-hot-mash-actions .mcs-hot-mash-start:not([disabled]):hover { filter: brightness(1.08); }
+.mcs-hot-mash-actions .mcs-hot-mash-start:not([disabled]):not([aria-disabled="true"]):hover { filter: brightness(1.08); }
 /* 档位那一排胶囊：热点列表是这一页的主体，所以只留一行说明，不铺开始页那三张大卡片。 */
 .mcs-hot-modes { margin-top: 14px; }
 /* 复制被宿主拦住时的兜底文本：可选中、可整段拖走，别让「复制」变成死按钮。 */
@@ -3802,6 +3907,7 @@ a.mcs-hot-title:hover { color: var(--accent); text-decoration: underline; text-u
 }
 .mcs-field-foot { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 12px; }
 .mcs-field-status { margin-top: 10px; color: var(--ink2); font-size: calc(var(--mcs-fs) - 1.5px); line-height: 20px; }
+.mcs-field-status:empty { margin-top: 0; padding: 0; border: 0; min-height: 0; }
 /* 配音引擎：每个引擎一组（名字 + 状态 + Key 输入 + 保存/清除） */
 .mcs-tts-provider + .mcs-tts-provider { margin-top: 16px; padding-top: 14px; border-top: .5px solid var(--line); }
 .mcs-tts-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
@@ -3820,6 +3926,7 @@ a.mcs-hot-title:hover { color: var(--accent); text-decoration: underline; text-u
   font-size: calc(var(--mcs-fs) - 1.5px);
   line-height: 19px;
 }
+.mcs-notice:empty { margin: 0; padding: 0; border: 0; min-height: 0; }
 
 /* 收成顶部横排：右侧栏标签页（host='tab'）和窄面板（<880px）共用这一套。
    面板宽度由 Panel 量出来写进 mcs-compact（见 makePanel），不用视口媒体查询——
@@ -3923,6 +4030,24 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
         return window.localStorage
       } catch {
         return undefined
+      }
+    }
+
+    /** 偏好写入后通知同页的其它面板实例（没有 window 的测试环境安静跳过）。 */
+    function emitPrefsChanged(key) {
+      try {
+        const target = globalThis.window
+        if (target?.dispatchEvent && typeof target.Event === 'function') {
+          const event = new target.Event(PREFS_EVENT)
+          try {
+            event.detail = key
+          } catch {
+            // 事件对象不可扩展时只需要类型，监听方会重读全部偏好
+          }
+          target.dispatchEvent(event)
+        }
+      } catch {
+        // 没有 window / 事件构造失败：其它面板下次挂载时仍会从 storage 读到最新值
       }
     }
 
@@ -4142,6 +4267,16 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
     /** 产物预设：radiogroup + roving tabindex，方向键换档；读屏名只读标题，说明走 describedby。 */
     function Presets({ value, onChange, presets, text, label, hintId, baseId }) {
       const refs = useRef({})
+      const refCallbacks = useRef({})
+      // 稳定 callback ref：同一个选项跨渲染复用，避免每次渲染 detach/attach 导致焦点抖动。
+      const refFor = (id) => {
+        if (refCallbacks.current[id] === undefined) {
+          refCallbacks.current[id] = (node) => {
+            refs.current[id] = node
+          }
+        }
+        return refCallbacks.current[id]
+      }
       const select = (index) => {
         const next = presets[index]
         if (next === undefined) return
@@ -4175,9 +4310,7 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
         'aria-describedby': `${baseId}-preset-${preset.id}-desc`,
         tabIndex: value === preset.id ? 0 : -1,
         className: 'mcs-preset',
-        ref: (node) => {
-          refs.current[preset.id] = node
-        },
+        ref: refFor(preset.id),
         onClick: () => onChange(preset.id),
       },
       h('span', { className: 'mcs-preset-dot', 'aria-hidden': true }),
@@ -4205,6 +4338,15 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
     /** 胶囊单选组：radiogroup + roving tabindex + 方向键 / Home / End，和 Presets 同一套键盘语义。 */
     function ChipGroup({ items, value, onChange, label, describedBy, className, chip, baseId, idPrefix }) {
       const refs = useRef({})
+      const refCallbacks = useRef({})
+      const refFor = (id) => {
+        if (refCallbacks.current[id] === undefined) {
+          refCallbacks.current[id] = (node) => {
+            refs.current[id] = node
+          }
+        }
+        return refCallbacks.current[id]
+      }
       const select = (index) => {
         const next = items[(index + items.length) % items.length]
         if (next === undefined) return
@@ -4243,9 +4385,7 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
         'aria-checked': value === item.id,
         tabIndex: value === item.id ? 0 : -1,
         className: chip,
-        ref: (node) => {
-          refs.current[item.id] = node
-        },
+        ref: refFor(item.id),
         onClick: () => onChange(item.id),
       },
       // 色卡由主题数据提供纸色与强调色；对角切一半，和网页里设置面板的色块同一套画法。
@@ -4476,7 +4616,13 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
       const audioRef = useRef(null)
       const aliveRef = useRef(true)
       const probeRef = useRef(null)
+      const probeSeqRef = useRef(0)
       const previewKey = `${normalized.engine}:${normalized.voice}`
+      // 能力探测是异步的：回调里必须知道「现在」选的是哪个音色/引擎，而不是点击那一刻的闭包。
+      // `selectionEpochRef` 在每次切换选择时递增，连「切走再切回同一个音色」也能作废旧回调。
+      const selectionEpochRef = useRef(0)
+      const currentSelectionRef = useRef({ key: previewKey, engine: normalized.engine, voice: normalized.voice })
+      currentSelectionRef.current = { key: previewKey, engine: normalized.engine, voice: normalized.voice }
       const settle = (status, key) => {
         if (!aliveRef.current) return
         setPreview({ status, key })
@@ -4497,7 +4643,7 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
         settle('idle', null)
       }
       /** 探测本机能力：并发调用共用一个请求；卸载后不再 setState。 */
-      const probeCapability = () => {
+      const probeCapability = ({ force = false, expectedKey = null, expectedEpoch = null } = {}) => {
         const probe = api?.voiceCapability
         if (typeof probe !== 'function') {
           // 宿主没有这个接口（老版本 / 侧栏降级）：每个引擎都标成不可用 + no-api，
@@ -4507,8 +4653,12 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
           if (aliveRef.current) setCapabilities(value)
           return Promise.resolve(value)
         }
-        if (probeRef.current !== null) return probeRef.current
-        const request = Promise.resolve()
+        if (!force && probeRef.current !== null) return probeRef.current
+        // 每次请求都有序号：被显式作废（配置变更 / 卸载）的旧响应不能写状态，
+        // 也不能把新请求的 probeRef 清掉。
+        const seq = (probeSeqRef.current += 1)
+        let request
+        request = Promise.resolve()
           .then(() => probe({ all: true }))
           .then((info) => {
             if (info !== null && typeof info === 'object' && info.providers !== undefined && info.providers !== null) {
@@ -4526,7 +4676,14 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
           })
           .catch(() => ({ edge: { available: false, reason: 'unknown' } }))
           .then((value) => {
-            probeRef.current = null
+            if (seq !== probeSeqRef.current) return value
+            if (probeRef.current === request) probeRef.current = null
+            // 绑定到某次选择 / 某次 error 回探的请求：期间切了音色 / 引擎就丢弃结果，
+            // 连内部 setCapabilities 也不能做，否则旧回探仍会把新选择的能力表改回旧值。
+            if (expectedKey !== null && (
+              currentSelectionRef.current.key !== expectedKey
+              || selectionEpochRef.current !== expectedEpoch
+            )) return value
             if (aliveRef.current) setCapabilities(value)
             return value
           })
@@ -4538,7 +4695,8 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
         aliveRef.current = true
         probeCapability()
         const onConfigChanged = () => {
-          probeCapability()
+          // 另一个面板刚改了 Key：旧的探测可能还在等旧 Key 的结果，直接作废并重新探测。
+          probeCapability({ force: true })
         }
         try {
           globalThis.window?.addEventListener?.(VOICE_CONFIG_EVENT, onConfigChanged)
@@ -4548,6 +4706,7 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
         return () => {
           aliveRef.current = false
           probeRef.current = null
+          probeSeqRef.current += 1
           try {
             globalThis.window?.removeEventListener?.(VOICE_CONFIG_EVENT, onConfigChanged)
           } catch {
@@ -4558,6 +4717,7 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
       }, [])
       // 换音色 / 换引擎就停掉正在响的那一段：否则会继续放一个已经不是当前选择的声音。
       useEffect(() => {
+        selectionEpochRef.current += 1
         stopAudio()
         settle('idle', null)
       }, [previewKey])
@@ -4573,6 +4733,8 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
        */
       const startPreview = () => {
         if (typeof api?.voiceSampleUrl !== 'function') return
+        // 旧探测/旧渲染的回调可能在切换音色之后才走到这里：只准播放**现在**选中的那一个。
+        if (currentSelectionRef.current.key !== previewKey) return
         stopAudio()
         const AudioConstructor = typeof Audio === 'function' ? Audio : null
         if (AudioConstructor === null) {
@@ -4599,9 +4761,17 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
           settle('error', previewKey)
           // <audio> 的 error 事件不带状态码：再探一次能力，依赖掉了就换成依赖提示，
           // 别让「没配 Key」被说成「网络或上游限流」。
-          probeCapability().then((info) => {
+          // 和试听点击同一套守卫：记录这次回探的 epoch 与 probeSeq；期间切了音色 / 引擎
+          // 或收到配置变更（会强制替换探测序号），旧响应不得再直接覆盖 capabilities。
+          const errorEpoch = selectionEpochRef.current
+          const pendingRecheck = probeCapability({ expectedKey: previewKey, expectedEpoch: errorEpoch })
+          const recheckSeq = probeSeqRef.current
+          pendingRecheck.then((info) => {
             if (!aliveRef.current) return
-            const now = info[normalized.engine]
+            if (selectionEpochRef.current !== errorEpoch) return
+            if (currentSelectionRef.current.key !== previewKey) return
+            if (probeSeqRef.current !== recheckSeq) return
+            const now = info?.[normalized.engine]
             if (now === undefined || now.available === true) return
             setCapabilities(info)
           }, () => {})
@@ -4636,8 +4806,20 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
           return
         }
         // 不可用：这一次点击当「重新检测」。装好依赖 / 填好 Key 之后点一下就变成「试听」并直接播放。
-        probeCapability().then((info) => {
-          if (!aliveRef.current || info[normalized.engine]?.available !== true) return
+        const clickedKey = previewKey
+        const clickedEngine = normalized.engine
+        const clickedEpoch = selectionEpochRef.current
+        const pendingProbe = probeCapability()
+        const clickedProbeSeq = probeSeqRef.current
+        pendingProbe.then((info) => {
+          if (!aliveRef.current) return
+          // 探测在途时切了音色 / 引擎（包括切走再切回）：这次点击已经过期，绝不能用旧闭包里的音色起播。
+          if (selectionEpochRef.current !== clickedEpoch) return
+          // 探测本身也被配置变更等动作作废并替换了：旧探测结果不代表现在的 Key / 依赖状态。
+          if (probeSeqRef.current !== clickedProbeSeq) return
+          if (currentSelectionRef.current.key !== clickedKey) return
+          if (currentSelectionRef.current.engine !== clickedEngine) return
+          if (info?.[clickedEngine]?.available !== true) return
           startPreview()
         }, () => {})
       }
@@ -4918,7 +5100,8 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
               type: 'button',
               className: 'mcs-retry',
               onClick: onRetry,
-              disabled: busy,
+              // 重试走同一个 start()（已有 busy 守卫）：忙碌态用 aria-disabled，不摘焦点。
+              'aria-disabled': busy ? 'true' : undefined,
             }, t(COPY.retry))),
           // 常驻节点：live region 要先在树里，再把文字填进去，读屏才会播报。
           // 常驻节点：live region 要先在树里，再把文字填进去，读屏才会播报。忙碌态也在这里播报，
@@ -5026,9 +5209,11 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
     }
 
     /** 一张作品卡片：封面（打开预览）+ 产物说明 + 标题 + 主题 + 做同款 / 继续编辑 / 删除。 */
-    function WorkCard({ work, text, api, lang = 'zh', confirming = false, busy = false, onOpen, onRemix, onEdit, onConfirm, onCancelRemove, onRemove }) {
+    function WorkCard({ work, text, api, lang = 'zh', confirming = false, busy = false, locked = false, onOpen, onRemix, onEdit, onConfirm, onCancelRemove, onRemove }) {
       const theme = themeLabel(work.style, work.theme, text)
       const when = relativeTime(work.updatedAt, text, Date.now(), lang)
+      // 删除在途时整张卡的动作都不可再激活：正在删的那张 busy=true，其余卡 locked=true。
+      const inactive = busy || locked
       // 确认态会换掉卡片上的按钮：焦点要跟着走，否则键盘用户会掉到 body。
       const confirmRef = useRef(null)
       const trashRef = useRef(null)
@@ -5044,7 +5229,11 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
           className: 'mcs-work-open',
           title: text(COPY.workOpen),
           'aria-label': `${text(COPY.workOpen)}：${work.title}`,
-          onClick: () => onOpen(work, work.entry),
+          'aria-disabled': inactive ? 'true' : undefined,
+          onClick: () => {
+            if (inactive) return
+            onOpen(work, work.entry)
+          },
         }, h(WorkThumb, { work, api })),
         h('div', { className: 'mcs-work-body' },
           h('span', { className: 'mcs-work-kicker' }, kindsSummary(work, text)),
@@ -5061,14 +5250,24 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
                   type: 'button',
                   className: 'mcs-work-act mcs-work-danger',
                   ref: confirmRef,
-                  onClick: () => onRemove(work),
-                  disabled: busy,
+                  onClick: () => {
+                    if (inactive) return
+                    onRemove(work)
+                  },
+                  // 删除确认在途保留这颗按钮（焦点也留在它上面），只标 aria-disabled / aria-busy；
+                  // 重复点击由这里与 removeWork 的守卫一起挡住。
+                  'aria-disabled': inactive ? 'true' : undefined,
+                  'aria-busy': busy ? 'true' : undefined,
                 }, text(COPY.workRemoveConfirm)),
                 h('button', {
                   key: 'cancel',
                   type: 'button',
                   className: 'mcs-work-act',
-                  onClick: onCancelRemove,
+                  'aria-disabled': inactive ? 'true' : undefined,
+                  onClick: () => {
+                    if (inactive) return
+                    onCancelRemove()
+                  },
                 }, text(COPY.workRemoveCancel)),
               ]
               : [
@@ -5077,14 +5276,22 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
                   type: 'button',
                   className: 'mcs-work-act',
                   title: text(COPY.workRemixTip),
-                  onClick: () => onRemix(work),
+                  'aria-disabled': inactive ? 'true' : undefined,
+                  onClick: () => {
+                    if (inactive) return
+                    onRemix(work)
+                  },
                 }, text(COPY.workRemix)),
                 h('button', {
                   key: 'edit',
                   type: 'button',
                   className: 'mcs-work-act',
                   title: text(COPY.workEditTip),
-                  onClick: () => onEdit(work),
+                  'aria-disabled': inactive ? 'true' : undefined,
+                  onClick: () => {
+                    if (inactive) return
+                    onEdit(work)
+                  },
                 }, text(COPY.workEdit)),
                 h('button', {
                   key: 'remove',
@@ -5093,7 +5300,11 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
                   ref: trashRef,
                   title: text(COPY.workRemove),
                   'aria-label': fill(text(COPY.workRemoveLabel), { title: work.title }),
-                  onClick: () => onConfirm(work.id),
+                  'aria-disabled': inactive ? 'true' : undefined,
+                  onClick: () => {
+                    if (inactive) return
+                    onConfirm(work.id)
+                  },
                 }, h(Icon, { name: 'trash', size: 15 })),
               ])))
     }
@@ -5314,9 +5525,15 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
      */
     function WorksPage({ works, text, api, onOpen, onRemix, onEdit, onRemove, onRefresh, onStart, reveal, onReveal, lang = 'zh', removing = null }) {
       const [confirming, setConfirming] = useState(null)
+      const titleRef = useRef(null)
       // 列表变了（删除成功 / 刷新后作品被挪走）就把确认态收回来：别让一个已不存在的作品挂着确认按钮。
+      // 确认按钮随卡片卸载时焦点会掉到 body：成功删除后把焦点交到「我的作品」标题（tabIndex=-1），
+      // 让键盘 / 读屏用户落在安全落点上；失败时作品还在列表里，确认按钮留着可直接重试。
       useEffect(() => {
-        if (confirming !== null && !works.items.some((work) => work.id === confirming)) setConfirming(null)
+        if (confirming === null) return
+        if (works.items.some((work) => work.id === confirming)) return
+        setConfirming(null)
+        titleRef.current?.focus?.()
       }, [works.items, confirming])
 
       const total = typeof works.total === 'number' ? works.total : works.items.length
@@ -5346,13 +5563,21 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
           lang,
           confirming: confirming === work.id,
           busy: removing === work.id,
+          locked: removing !== null,
           onOpen,
           onRemix,
           onEdit,
-          onConfirm: (id) => setConfirming(id),
-          onCancelRemove: () => setConfirming(null),
-          onRemove: (target) => {
+          onConfirm: (id) => {
+            if (removing !== null) return
+            setConfirming(id)
+          },
+          onCancelRemove: () => {
+            if (removing !== null) return
             setConfirming(null)
+          },
+          onRemove: (target) => {
+            // 删除请求在途时保留确认态（按钮与焦点都不动）；工作被移走后由上面的 effect 收起确认态。
+            if (removing !== null) return
             onRemove(target)
           },
         })))
@@ -5360,7 +5585,7 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
 
       return h('div', { className: 'mcs-page mcs-page-wide' },
         h('header', { className: 'mcs-head' },
-          h('h1', { className: 'mcs-title' }, text(COPY.worksTitle))),
+          h('h1', { className: 'mcs-title', ref: titleRef, tabIndex: -1 }, text(COPY.worksTitle))),
         h('section', { className: 'mcs-section' },
           h('div', { className: 'mcs-works-top' },
             // 没有作品时不写「0 份作品」：下面的空态已经在说这件事，标题再重复一遍只是噪音。
@@ -5370,7 +5595,8 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
                 type: 'button',
                 className: 'mcs-ghost',
                 onClick: onRefresh,
-                disabled: works.status === 'loading',
+                // 加载中不重复发请求由 onRefresh 守卫挡住；这里用 aria-disabled 保住焦点。
+                'aria-disabled': works.status === 'loading' ? 'true' : undefined,
               }, text(COPY.worksRefresh)),
               reveal === null || reveal === undefined || works.root === ''
                 ? null
@@ -5549,7 +5775,8 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
                 className: 'mcs-hot-use',
                 title: text(COPY.hotStartTip),
                 'aria-label': fill(text(COPY.hotStartLabel), { title }),
-                disabled: busy,
+                // startFromHot 已有 busy 守卫：用 aria-disabled 保住焦点。
+                'aria-disabled': busy ? 'true' : undefined,
                 onClick: () => onStart(item),
               }, text(COPY.hotStart))))
         }))
@@ -5583,7 +5810,8 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
                 type: 'button',
                 className: 'mcs-ghost',
                 onClick: onRefresh,
-                disabled: loading,
+                // 加载中由 refreshHot 守卫挡住重复请求；用 aria-disabled 保住焦点。
+                'aria-disabled': loading ? 'true' : undefined,
               }, text(COPY.hotRefresh)),
               hot.site === ''
                 ? null
@@ -5651,7 +5879,10 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
                   title: canMash ? text(COPY.hotMashupPickTip) : text(COPY.hotMashupNeed),
                   'aria-label': canMash ? fill(text(COPY.hotMashupPickLabel), { n: pickedCount }) : text(COPY.hotMashupPick),
                   'aria-describedby': `${baseId}-hot-mash-rule`,
-                  disabled: busy || !canMash,
+                  // 勾选不足 2 条是静态不可用（保留原生 disabled）；开会话繁忙是瞬态，
+                  // 用 aria-disabled，重复点击由 startFromHotMashup 的 busy 守卫挡住。
+                  disabled: !canMash,
+                  'aria-disabled': busy || !canMash ? 'true' : undefined,
                   onClick: () => onMashup?.(pickedItems),
                 }, text(COPY.hotMashupPick)),
                 // 工具条里的两枚次要动作都用 ghost（和「清空」同形），实心的只有主操作；
@@ -5745,39 +5976,43 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
             ? h('p', { className: 'mcs-skill-missing' }, text(COPY.poolEmpty))
             : h('ul', { className: 'mcs-skill-list', 'aria-labelledby': `${baseId}-pool-title` },
               poolEntries.map((item) => {
+                // 开关与展示分开：id 是目录名/操作键（没有 id 的旧数据回落 name），name 只用于展示。
+                const opKey = poolEntryKey(item)
+                const displayName = poolEntryName(item)
                 const enabled = item.enabled === true
                 // 同名全局技能存在时，池子这份永远不会生效（rank 550 排在用户根之后）。
+                // 遮挡判定用声明名（全局注册表里的名字），不能用目录 id。
                 // 所以直接禁掉「打开」这个动作，而不是让人开了再看到一条「被覆盖」的警告。
-                const shadowedByGlobal = registered.has(item.name)
+                const shadowedByGlobal = registered.has(displayName)
                 const shadowed = shadowedByGlobal && enabled
                 // 已经开着的（旧状态）仍允许关掉：否则用户会被卡在一个不生效的开态里。
                 const blocked = shadowedByGlobal && !enabled
                 const state = shadowed
                   ? COPY.poolStateShadowed
                   : enabled ? COPY.poolStateOn : COPY.poolStateOff
-                const reasonId = `${baseId}-pool-${item.name}-reason`
+                const reasonId = `${baseId}-pool-${opKey}-reason`
                 const describedBy = shadowedByGlobal
-                  ? `${baseId}-pool-${item.name}-state ${reasonId}`
-                  : `${baseId}-pool-${item.name}-state`
-                return h('li', { key: item.name, className: 'mcs-skill-item' },
+                  ? `${baseId}-pool-${opKey}-state ${reasonId}`
+                  : `${baseId}-pool-${opKey}-state`
+                return h('li', { key: opKey, className: 'mcs-skill-item' },
                   h('span', { className: 'mcs-skill-head' },
-                    h('code', { className: 'mcs-skill-name' }, item.name),
+                    h('code', { className: 'mcs-skill-name' }, displayName),
                     // 许可证只留一个短徽章（副本的出处）；文件数这类细节不进界面。
                     item.license === '' ? null : h('span', { className: 'mcs-skill-stage' }, item.license),
                     // 状态是几个字的结果，不是一句话：跟在名字后面，扫一眼就知道开没开。
                     h('span', {
                       className: shadowed ? 'mcs-skill-state mcs-skill-state-warn' : 'mcs-skill-state',
-                      id: `${baseId}-pool-${item.name}-state`,
+                      id: `${baseId}-pool-${opKey}-state`,
                       role: 'status',
                     }, text(state)),
                     // 开关放右端：它是这一条唯一的操作，不该埋进说明里。
                     h('span', { className: 'mcs-skill-toggle' },
                       h(Switch, {
                         checked: enabled,
-                        label: fill(text(COPY.poolToggleLabel), { name: item.name }),
+                        label: fill(text(COPY.poolToggleLabel), { name: displayName }),
                         describedBy,
                         disabled: poolBusy !== '' || blocked,
-                        onChange: (next) => onPoolToggle?.(item.name, next),
+                        onChange: (next) => onPoolToggle?.(opKey, next),
                       }))),
                   item.description === '' ? null : h('span', { className: 'mcs-skill-desc' }, item.description),
                   shadowedByGlobal ? h('span', { className: 'mcs-skill-reason', id: reasonId }, text(COPY.poolShadowReason)) : null)
@@ -5797,7 +6032,7 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
     /** 需要 Key 的引擎（edge 免费，不需要配置）。 */
     const TT_PROVIDERS = ENGINES.filter((item) => item.id !== 'edge').map((item) => item.id)
 
-    const EMPTY_TTS_CREDS = { loaded: false, configPath: '', providers: {} }
+    const EMPTY_TTS_CREDS = { loaded: false, configPath: '', providers: {}, error: '' }
 
     /** 把 Host 回的凭据状态收敛成界面能直接用的形状（缺字段一律按「未配置」）。 */
     function normalizeTtsCreds(data) {
@@ -5816,6 +6051,9 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
         loaded: true,
         configPath: typeof data?.configPath === 'string' ? data.configPath : '',
         providers: out,
+        // Host 在凭据文件读不出来时会带 error（例如 config-invalid / read-failed）：
+        // 保留它，界面才能说明为什么全是「未配置」，而不是误显示成「还没填 Key」。
+        error: typeof data?.error === 'string' ? data.error : '',
       }
     }
 
@@ -5835,27 +6073,52 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
       const [busy, setBusy] = useState('')
       const [status, setStatus] = useState({ kind: 'idle', message: '' })
       const alive = useRef(true)
+      const loadSeq = useRef(0)
+      // 本卡片实例的身份：自己保存后广播的事件带这个标记，自己不用再 GET 一遍；
+      // 另一张面板（或测试里手 dispatch 的通用事件）没有这个标记，会重新读取凭据。
+      const instanceRef = useRef(typeof Symbol === 'function' ? Symbol('tts-card') : {})
 
-      useEffect(() => {
-        alive.current = true
+      /** 读 Host 的凭据状态；序号保证晚到的旧 GET 不会覆盖刚保存后的新状态。 */
+      const reload = () => {
         const load = api?.ttsCredentials
         if (typeof load !== 'function') {
           // 老宿主没有这个接口：卡片照常画（保存时会给出更具体的错误），不额外挂一行提示。
-          setCreds({ ...EMPTY_TTS_CREDS, loaded: true })
-          return () => {
-            alive.current = false
-          }
+          if (alive.current) setCreds({ ...EMPTY_TTS_CREDS, loaded: true })
+          return
         }
+        const seq = (loadSeq.current += 1)
         Promise.resolve()
           .then(() => load())
           .then((data) => {
-            if (alive.current) setCreds(normalizeTtsCreds(data))
+            if (alive.current && seq === loadSeq.current) setCreds(normalizeTtsCreds(data))
           })
           .catch(() => {
-            if (alive.current) setCreds({ ...EMPTY_TTS_CREDS, loaded: true })
+            if (!alive.current || seq !== loadSeq.current) return
+            setCreds((prev) => (prev.loaded ? prev : { ...EMPTY_TTS_CREDS, loaded: true }))
           })
+      }
+
+      useEffect(() => {
+        alive.current = true
+        reload()
+        // 另一个面板保存/清除了 Key：重新读一遍，免得这里的「未配置 / 已配置」停留在旧状态。
+        const onConfigChanged = (event) => {
+          if (event?.source === instanceRef.current) return
+          reload()
+        }
+        try {
+          globalThis.window?.addEventListener?.(VOICE_CONFIG_EVENT, onConfigChanged)
+        } catch {
+          // 没有 window（测试 / 无 DOM）就算了
+        }
         return () => {
           alive.current = false
+          loadSeq.current += 1
+          try {
+            globalThis.window?.removeEventListener?.(VOICE_CONFIG_EVENT, onConfigChanged)
+          } catch {
+            // 同上
+          }
         }
       }, [])
 
@@ -5864,7 +6127,13 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
         try {
           const target = globalThis.window
           if (target?.dispatchEvent && typeof target.Event === 'function') {
-            target.dispatchEvent(new target.Event(VOICE_CONFIG_EVENT))
+            const event = new target.Event(VOICE_CONFIG_EVENT)
+            try {
+              event.source = instanceRef.current
+            } catch {
+              // 事件对象不可扩展时照常广播，自己最多多读一次状态
+            }
+            target.dispatchEvent(event)
           }
         } catch {
           // 没有 window（测试 / 无 DOM）就算了，用户重开面板也会重新探测
@@ -5874,18 +6143,24 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
       const submit = (provider, value, { clear = false } = {}) => {
         if (busy !== '') return
         const key = typeof value === 'string' ? value.trim() : ''
-        // 留空点「保存」不清除已配置的 Key：输入框占位符写的就是「留空表示不改」。
-        // 要移除只能点「清除」（它带 clear=true 进来）。
-        if (!clear && key === '' && (creds.providers[provider]?.configured === true)) {
+        // 留空点「保存」一律不清除 Key（不管本面板是否以为它已配置）：输入框占位符写的就是
+        // 「留空表示不改」。要移除只能点「清除」（带 clear=true 进来）——否则 A 面板还没刷新到
+        // B 面板刚存的 Key 时，一次空保存就会把 B 的 Key POST 成空串清掉。
+        if (!clear && key === '') {
           setStatus({ kind: 'info', message: text(COPY.ttsBlankSave) })
           return
         }
+        // 开始写就作废在途的状态 GET：旧 GET 晚到不能把刚保存的凭据状态盖回去。
+        loadSeq.current += 1
         setBusy(provider)
         setStatus({ kind: 'saving', message: text(COPY.ttsSaving) })
         Promise.resolve()
           .then(() => api.saveTtsCredentials(provider, key))
           .then((data) => {
             if (!alive.current) return
+            // POST 成功即最新真相：先推进序号作废保存期间被事件触发 / 仍在途的状态 GET，
+            // 否则那份更早发出的 GET 晚到会把刚保存好的凭据状态覆盖回去。
+            loadSeq.current += 1
             setCreds(normalizeTtsCreds(data))
             setDrafts((current) => ({ ...current, [provider]: '' }))
             setBusy('')
@@ -5895,20 +6170,37 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
           .catch((error) => {
             if (!alive.current) return
             setBusy('')
-            const code = String(error?.code ?? '')
+            const code = errorCodeOf(error, '')
             const message = code === 'bad-key'
               ? text(COPY.ttsKeyError)
               : code === 'config-invalid'
                 ? `${text(COPY.ttsConfigError)}${text(COPY.ttsConfigInvalid)}`
                 : `${text(COPY.ttsConfigError)}${errorText(code === '' ? 'failed' : code, text)}`
             setStatus({ kind: 'error', message })
+            // 刚才可能在途的 GET 被作废了：补读一次，保持各引擎的配置显示准确。
+            reload()
           })
       }
 
       const statusId = `${baseId}-tts-status`
+      const alertId = `${baseId}-tts-error`
+      // Host 读凭据文件失败（文件坏了 / 读不出来）：保留并呈现原因，不要把「读不出来」画成「未配置」。
+      const loadError = creds.error === ''
+        ? ''
+        : creds.error === 'config-invalid'
+          ? text(COPY.ttsConfigInvalid)
+          : `${text(COPY.ttsLoadError)}${errorText(creds.error, text)}`
+      // status 与 alert 各用固定角色的常驻节点：错误不能在同一个节点上把 role 从 status 改成 alert。
+      const alertMessage = status.kind === 'error'
+        ? status.message
+        : loadError === '' ? null : loadError
+      const statusMessage = status.kind === 'idle' || status.kind === 'error' ? null : status.message
       const checks = TT_PROVIDERS.map((provider) => {
         const entry = creds.providers[provider] ?? { configured: false, hint: '' }
         const name = text(engineEntry(provider).name)
+        const describedBy = status.kind === 'error' || loadError !== ''
+          ? alertId
+          : status.kind === 'idle' ? undefined : statusId
         return h('div', { className: 'mcs-tts-provider', key: provider },
           h('div', { className: 'mcs-tts-head' },
             h('span', { className: 'mcs-row-label', id: `${baseId}-tts-${provider}` }, name),
@@ -5927,9 +6219,10 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
               spellCheck: false,
               autoComplete: 'new-password',
               placeholder: text(COPY.ttsPlaceholder),
-              disabled: busy !== '',
-              // 状态节点只在非 idle 时渲染：空闲时不要留一个悬空的描述引用。
-              'aria-describedby': status.kind === 'idle' ? undefined : statusId,
+              // 保存中不让输入被改，但用 readOnly 而不是 disabled：输入框仍可聚焦，不会摘掉焦点。
+              readOnly: busy !== '',
+              // 空闲且没有读取错误时不要留悬空的描述引用。
+              'aria-describedby': describedBy === '' ? undefined : describedBy,
               onChange: (event) => {
                 const next = event.target.value
                 setDrafts((current) => ({ ...current, [provider]: next }))
@@ -5945,7 +6238,8 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
               type: 'button',
               className: 'mcs-cta mcs-cta-inline',
               onClick: () => submit(provider, drafts[provider] ?? ''),
-              disabled: busy !== '',
+              // 忙碌态用 aria-disabled（submit 开头已有 busy 守卫），保住焦点。
+              'aria-disabled': busy !== '' ? 'true' : undefined,
               'aria-busy': busy === provider ? 'true' : undefined,
             }, text(COPY.ttsSave)),
             entry.configured
@@ -5953,7 +6247,7 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
                 type: 'button',
                 className: 'mcs-ghost',
                 onClick: () => submit(provider, '', { clear: true }),
-                disabled: busy !== '',
+                'aria-disabled': busy !== '' ? 'true' : undefined,
               }, text(COPY.ttsClear))
               : null))
       })
@@ -5964,14 +6258,21 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
           h('p', { className: 'mcs-note' },
             fill(text(COPY.ttsNote), { path: creds.configPath === '' ? 'tts.json' : creds.configPath })),
           checks,
-          status.kind === 'idle'
-            ? null
-            : h('p', {
-              className: 'mcs-field-status',
-              id: statusId,
-              'data-tone': status.kind === 'error' ? 'error' : undefined,
-              role: status.kind === 'error' ? 'alert' : 'status',
-            }, status.message)))
+          // 常驻 live region：角色固定（status / alert 不互换），先有节点再把文字填进去，
+          // 保存结果 / 读取错误 / 保存失败才能稳定被读屏播报。空时由 CSS 清掉占位。
+          h('p', {
+            className: 'mcs-field-status',
+            id: statusId,
+            role: 'status',
+            'aria-live': 'polite',
+          }, statusMessage),
+          h('p', {
+            className: 'mcs-field-status',
+            id: alertId,
+            'data-tone': 'error',
+            role: 'alert',
+            'aria-live': 'assertive',
+          }, alertMessage)))
     }
 
     /**
@@ -6025,6 +6326,7 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
       // 与 WorkCard 同一条约定（「确认态会换掉卡片上的按钮：焦点要跟着走，否则键盘用户会掉到 body」），
       // 单测的假 React 不调用 ref 回调，所以这条路径只能靠人工在宿主里验收。
       const deleteRefs = useRef({})
+      const deleteRefCallbacks = useRef({})
       // 上一次处于确认态的条目 id：用来知道「该把焦点还给谁」。
       const wasConfirming = useRef('')
       // 页头的「新建语气」：表单关掉、或者保存成功之后，焦点回到它身上
@@ -6036,6 +6338,14 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
       const composerRef = useRef(null)
       // 打开这张表单的那个按钮：取消时把焦点还给它，而不是扔给 body。
       const openerRef = useRef(null)
+      // 正文模式切换（分节 ⇄ 纯文本）会替换掉整个输入框：新输入框挂载后把焦点接过去，
+      // 否则键盘用户点完切换就掉到 body。`pendingModeFocusRef` 只在显式点了切换按钮时才设。
+      const plainRef = useRef(null)
+      const sectionRefs = useRef({})
+      const sectionRefCallbacks = useRef({})
+      const pendingModeFocusRef = useRef('')
+      // 搜不到时「切到另一栏」那颗按钮会随列表替换而卸载：切页后把焦点交到目标页签上。
+      const pendingTabFocusRef = useRef('')
       // 异步回来的分析结果要用**当前**表单判断落点，不能用点击那一刻的闭包：
       // 中间可能又打开了另一条语气，把它当成目标就会静默覆盖别人的正文。
       const editingRef = useRef(null)
@@ -6046,6 +6356,31 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
       const pendingFocusRef = useRef('')
       // 样本分析的请求序号：换表单会作废在途的那次，晚到的结果不该再写进新表单的提示行。
       const sampleSeqRef = useRef(0)
+      // 作废上一轮样本读取 / 分析 / 模型提炼，并立刻解除按钮忙碌态。
+      // 被作废的 Promise 晚到时序号对不上会直接 return；忙碌态不能等它们回来才清，
+      // 否则生成在途时再选文件（或打开表单）按钮会一直卡在「正在生成…」。
+      const invalidateSampleWork = () => {
+        sampleSeqRef.current += 1
+        setSampleBusy(false)
+        setExtractBusy(false)
+      }
+      /** 稳定的 callback ref：同一个 key 跨渲染复用，避免每次渲染都 detach/attach。 */
+      const sectionRefFor = (key) => {
+        if (sectionRefCallbacks.current[key] === undefined) {
+          sectionRefCallbacks.current[key] = (node) => {
+            sectionRefs.current[key] = node
+          }
+        }
+        return sectionRefCallbacks.current[key]
+      }
+      const deleteRefFor = (id) => {
+        if (deleteRefCallbacks.current[id] === undefined) {
+          deleteRefCallbacks.current[id] = (node) => {
+            deleteRefs.current[id] = node
+          }
+        }
+        return deleteRefCallbacks.current[id]
+      }
 
       // 打开表单时把焦点交给「名称」；确认删除时把焦点交给确认按钮。
       // 不用 autoFocus 属性：React 在热重载与多次挂载时对它的行为不一致。
@@ -6055,6 +6390,31 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
         const target = editingRef.current?.compact === true ? saveRef.current : nameRef.current
         if (target !== null && target !== undefined) target.focus?.()
       }, [formSeq])
+      // 模式切换后焦点落到新模式的正文输入框（分节模式落到第一节）。
+      useEffect(() => {
+        const mode = editing === null ? '' : editing.mode
+        const pending = pendingModeFocusRef.current
+        if (pending === '' || editing === null || pending !== mode) return
+        pendingModeFocusRef.current = ''
+        if (mode === 'plain') {
+          plainRef.current?.focus?.()
+        } else {
+          sectionRefs.current[TONE_SECTIONS[0][0]]?.focus?.()
+        }
+      }, [editing === null ? '' : editing.mode])
+      useEffect(() => {
+        const target = pendingTabFocusRef.current
+        if (target === '' || target !== tab) return
+        pendingTabFocusRef.current = ''
+        try {
+          const node = typeof document !== 'undefined' && typeof document.getElementById === 'function'
+            ? document.getElementById(`${baseId}-tone-tab-${target}`)
+            : null
+          if (node !== null && node !== undefined && typeof node.focus === 'function') node.focus()
+        } catch {
+          // 拿不到 DOM（测试 / 无 document）就算了：页签按钮仍在，键盘可继续操作
+        }
+      }, [tab])
       // 点「微调」把预览展开成输入框时，「微调」那颗按钮会卸载：焦点要跟到名称框上。
       const wasCompact = useRef(false)
       useEffect(() => {
@@ -6112,9 +6472,10 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
         setConfirming('')
         // 换一张表单就是新的一轮：上一张的保存/分析还没回来时，别让它的忙碌态与焦点安排落到这张上。
         pendingFocusRef.current = ''
+        pendingModeFocusRef.current = ''
         setSaving(false)
-        setSampleBusy(false)
-        sampleSeqRef.current += 1
+        // 这一张表单与上一张的样本 / 提炼无关：在途任务作废，忙碌态立刻复位。
+        invalidateSampleWork()
         // 换了一张表单就把上一份样本清掉：留着别人（或上一条语气）的样本在框里，
         // 下一步「分析」就会把语料搞错对象。
         setSample('')
@@ -6176,6 +6537,7 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
         openerRef.current = null
         // 先清掉上一次没消费掉的聚焦安排：否则它会在下一次开/关表单时抢焦点。
         pendingFocusRef.current = ''
+        pendingModeFocusRef.current = ''
         setEditing(null)
         setFormProblem('')
         setSaving(false)
@@ -6195,13 +6557,17 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
       const editingBody = (draft) => (draft.mode === 'sections'
         ? serializeToneSections(draft.sections, draft.extra)
         : draft.plain)
-      const toPlain = () => setEditing((prev) => (prev === null ? prev : ({
-        ...prev,
-        mode: 'plain',
-        plain: serializeToneSections(prev.sections, prev.extra),
-      })))
+      const toPlain = () => {
+        pendingModeFocusRef.current = 'plain'
+        setEditing((prev) => (prev === null ? prev : ({
+          ...prev,
+          mode: 'plain',
+          plain: serializeToneSections(prev.sections, prev.extra),
+        })))
+      }
       const toSections = () => setEditing((prev) => {
         if (prev === null) return prev
+        pendingModeFocusRef.current = 'sections'
         const parsed = parseToneSections(prev.plain)
         // 只有标题、没有正文时 `parseToneSections` 也能拆出 5 个空节（extra 也是空）：
         // 照它走会把用户刚粘的东西变成空串，保存必然被拒。这种情况退回「整段放进声音」。
@@ -6280,7 +6646,7 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
           }, (error) => {
             if (formSeqRef.current !== seqAtSubmit || editingRef.current === null) return
             setSaving(false)
-            setFormProblem(toneProblem(String(error?.code ?? error?.message ?? 'failed'), text))
+            setFormProblem(toneProblem(errorCodeOf(error, 'failed'), text))
           })
       }
 
@@ -6304,7 +6670,7 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
             }
             setProblem(toneProblem(result?.error, text))
           }, (error) => {
-            setProblem(toneProblem(String(error?.code ?? error?.message ?? 'failed'), text))
+            setProblem(toneProblem(errorCodeOf(error, 'failed'), text))
           })
       }
 
@@ -6378,9 +6744,7 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
                       key: 'delete',
                       type: 'button',
                       className: 'mcs-tone-act mcs-tone-danger',
-                      ref: (node) => {
-                        deleteRefs.current[item.id] = node
-                      },
+                      ref: deleteRefFor(item.id),
                       'aria-label': fill(text(COPY.tonesDeleteLabel), { title: text(item.name) }),
                       onClick: () => setConfirming(item.id),
                     }, text(COPY.tonesDelete)),
@@ -6502,7 +6866,7 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
           }, (error) => {
             if (seq !== sampleSeqRef.current) return
             setSampleBusy(false)
-            setSampleNote(toneProblem(String(error?.code ?? error?.message ?? 'failed'), text))
+            setSampleNote(toneProblem(errorCodeOf(error, 'failed'), text))
           })
       }
 
@@ -6540,17 +6904,18 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
         Promise.resolve()
           .then(() => onExtractTone(payload))
           .then((result) => {
-            setExtractBusy(false)
             if (seq !== sampleSeqRef.current) return
+            // 序号校验通过才清忙碌态：旧提炼晚到不能把新一次提炼的 loading 提前关掉。
+            setExtractBusy(false)
             if (result?.ok === true) {
               openPreview(extractionSeed(result, label))
               return
             }
             fallback(String(result?.error ?? 'failed'))
           }, (error) => {
-            setExtractBusy(false)
             if (seq !== sampleSeqRef.current) return
-            fallback(String(error?.code ?? error?.message ?? 'failed'))
+            setExtractBusy(false)
+            fallback(errorCodeOf(error, 'failed'))
           })
       }
 
@@ -6591,11 +6956,15 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
           setSampleNote(text(COPY.tonesComposerUnavailable))
           return
         }
+        // 读正文也是异步的：换表单 / 打开手写表单会递增序号，晚到的正文只能丢掉，
+        // 否则它会继续走生成，把预览盖到用户正在写的表单上。
+        const seq = (sampleSeqRef.current += 1)
         setSampleBusy(true)
         setSampleNote(text(COPY.tonesComposerReading))
         Promise.resolve()
           .then(() => onReadWorkSample(reviewedWork))
           .then((value) => {
+            if (seq !== sampleSeqRef.current || editingRef.current !== null) return
             setSampleBusy(false)
             const body = typeof value === 'string' ? value.trim() : ''
             if (body === '') {
@@ -6604,6 +6973,7 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
             }
             generateFromText(body, typeof reviewedWork.title === 'string' ? reviewedWork.title : '')
           }, () => {
+            if (seq !== sampleSeqRef.current || editingRef.current !== null) return
             setSampleBusy(false)
             setSampleNote(text(COPY.tonesComposerReadFailed))
           })
@@ -6646,6 +7016,10 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
         const file = event?.target?.files?.[0]
         // 清掉选择：否则同一个文件第二次选不会触发 change。
         if (event?.target !== undefined) event.target.value = ''
+        // 任何一次新的选择（包括取消 / 空选择、非法类型、超大文件）都先作废上一轮读取 / 生成
+        // 并复位忙碌态：生成在途时再点文件选择，旧任务不能再占着按钮或晚到覆盖新样本。
+        invalidateSampleWork()
+        setSampleNote('')
         if (file === undefined || file === null) return
         if (!isTextSampleFile(file.name)) {
           setSampleNote(text(COPY.tonesSampleFileType))
@@ -6655,15 +7029,21 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
           setSampleNote(text(COPY.tonesSampleFileTooLarge))
           return
         }
-        setSampleNote('')
+        // 读文件带序号：选另一个文件 / 打开手写或编辑表单后，旧文件的迟到内容不能
+        // 覆盖当前表单或样本框。
+        const seq = sampleSeqRef.current
         Promise.resolve()
           .then(() => readSampleFileText(file))
           .then((value) => {
+            if (seq !== sampleSeqRef.current || editingRef.current !== null) return
             // 乱码检测：UTF-8 解不出来的字节会变成 U+FFFD，出现得早且多就是编码不对。
             if (value.slice(0, 4000).includes('\uFFFD')) setSampleNote(text(COPY.tonesSampleEncoding))
             setSample(value)
           })
-          .catch(() => setSampleNote(text(COPY.tonesSampleReadFailed)))
+          .catch(() => {
+            if (seq !== sampleSeqRef.current || editingRef.current !== null) return
+            setSampleNote(text(COPY.tonesSampleReadFailed))
+          })
       }
 
       /**
@@ -6742,6 +7122,8 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
                 setComposerChoice(next)
                 setSampleNote('')
                 setAgentOffer(false)
+                // 换来源就作废上一条来源还在途的读取 / 分析 / 提取并复位忙碌态。
+                invalidateSampleWork()
               },
               label: text(COPY.tonesComposerSourceLabel),
               className: 'mcs-styles',
@@ -6761,6 +7143,8 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
                     onChange: (event) => {
                       setWorkPick(event.target.value)
                       setSampleNote('')
+                      // 换一篇作品同样作废在途读取：旧作品晚到的正文不能拿去生成。
+                      invalidateSampleWork()
                     },
                   }, workSamples.map((item) => h('option', {
                     key: item.id,
@@ -6884,7 +7268,8 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
             onChange: (event) => setQuery(event.target.value),
           })),
 
-        notice === '' ? null : h('p', { className: 'mcs-tone-ok', role: 'status' }, notice),
+        // 常驻状态 live region：保存 / 删除结果写进已有节点，空时由 CSS 收起占位。
+        h('p', { className: 'mcs-tone-ok', role: 'status', 'aria-live': 'polite' }, notice === '' ? null : notice),
         problem === '' ? null : h('p', { className: 'mcs-error', role: 'alert' }, problem),
         // 文件读不出来 / 太大：说明原因，并且下面的「新建」会被禁用。
         problemText !== '' ? h('p', { className: 'mcs-error', role: 'alert' }, problemText) : null,
@@ -6955,6 +7340,7 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
                         id: `${baseId}-tone-${key}`,
                         className: 'mcs-tone-textarea mcs-tone-section',
                         value: editing.sections[key],
+                        ref: sectionRefFor(key),
                         // 单节不单独卡上限（合计才受约束）：卡单节会让用户以为每节都能写 2000 字。
                         // 合计计数器挂在下面：长度不合格时它是唯一的提示来源，读屏也得听得到。
                         'aria-describedby': `${baseId}-tone-${key}-hint ${baseId}-tone-body-count`,
@@ -6978,6 +7364,7 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
                     h('label', { className: 'mcs-field-label', htmlFor: `${baseId}-tone-body` }, text(COPY.tonesBodyLabel)),
                     h('textarea', {
                       id: `${baseId}-tone-body`,
+                      ref: plainRef,
                       className: 'mcs-tone-textarea',
                       value: editing.plain,
                       // 两头上限都在这里挡住：超了也存不进去，不如让输入框先拦住。
@@ -7000,13 +7387,14 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
                       }, text(COPY.tonesModeSplit))))],
             // 播报交给一句**文字不变**的隐藏 live region：计数器每次按键都在变，
             // 直接给它 role="status" 会让读屏跟着每个字播报一遍。
-            counterOut
-              ? h('p', { className: 'mcs-sr-only', role: 'status' },
-                fill(text(COPY.tonesCountBad), { min: TONE_BODY_MIN, max: TONE_BODY_MAX }))
-              : null,
+            // 常驻 live region：先有节点，越界时再把不变的那句话填进去，读屏才会播报。
+            h('p', { className: 'mcs-sr-only', role: 'status', 'aria-live': 'polite' },
+              counterOut
+                ? fill(text(COPY.tonesCountBad), { min: TONE_BODY_MIN, max: TONE_BODY_MAX })
+                : null),
             // 保存类失败就画在按钮上方：表单一千多像素高，把错误放到页面顶部等于没提示。
-            // 用 alert：它在键盘焦点就在附近的情况下也能被读屏读到。
-            formProblem === '' ? null : h('p', { className: 'mcs-error', role: 'alert' }, formProblem),
+            // 常驻 alert 节点（空时由 CSS :empty 收起），错误写进已有节点才能被稳定播报。
+            h('p', { className: 'mcs-error', role: 'alert' }, formProblem === '' ? null : formProblem),
             h('div', { className: 'mcs-tone-form-acts' },
               h('button', {
                 type: 'button',
@@ -7051,7 +7439,10 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
                   h('button', {
                     type: 'button',
                     className: 'mcs-tone-act',
-                    onClick: () => setTab(otherTab),
+                    onClick: () => {
+                      pendingTabFocusRef.current = otherTab
+                      setTab(otherTab)
+                    },
                   }, text(COPY.tonesSwitchTab)))
                 : null]
             : null)
@@ -7096,7 +7487,7 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
       }
       const fail = (error) => {
         setSaving(false)
-        setStatus({ kind: 'error', message: `${t(COPY.locationError)}${errorText(String(error?.code ?? error?.message ?? ''), t)}` })
+        setStatus({ kind: 'error', message: `${t(COPY.locationError)}${errorText(errorCodeOf(error, ''), t)}` })
       }
 
       const save = () => {
@@ -7145,7 +7536,7 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
             }
             setStatus({
               kind: 'error',
-              message: `${t(COPY.locationPickFailed)}${errorText(String(error?.code ?? error?.message ?? ''), t)}`,
+              message: `${t(COPY.locationPickFailed)}${errorText(errorCodeOf(error, ''), t)}`,
             })
           })
       }
@@ -7187,8 +7578,8 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
                 autoComplete: 'off',
                 placeholder: works.defaultRoot,
                 ref: inputRef,
-                // 等系统对话框时不让输入框和选择结果互相覆盖。
-                readOnly: picking,
+                // 等系统对话框 / 保存请求在途时不让输入框和结果互相覆盖（用 readOnly 保住焦点）。
+                readOnly: picking || saving,
                 // 说明与错误都关联到输入框：读屏在字段上就能听到原因，不用往下找。
                 'aria-describedby': describedBy === '' ? undefined : describedBy,
                 'aria-invalid': status.kind === 'error' ? 'true' : undefined,
@@ -7207,7 +7598,10 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
                   type: 'button',
                   className: 'mcs-ghost mcs-ghost-inline',
                   onClick: choose,
-                  disabled: saving || picking || locked,
+                  // 锁死（接口不存在/被拦下）保留原生 disabled；保存/选择在途是瞬态，
+                  // 用 aria-disabled（choose 开头已有守卫），避免摘掉焦点。
+                  disabled: locked ? true : undefined,
+                  'aria-disabled': saving || picking || locked ? 'true' : undefined,
                   title: t(COPY.locationPickHint),
                   'aria-label': `${t(COPY.locationPick)}：${t(COPY.locationLabel)}`,
                   'aria-busy': picking ? 'true' : undefined,
@@ -7217,27 +7611,41 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
                 type: 'button',
                 className: 'mcs-cta mcs-cta-inline',
                 onClick: save,
-                disabled: saving || picking || locked,
+                disabled: locked ? true : undefined,
+                'aria-disabled': saving || picking || locked ? 'true' : undefined,
                 // 按钮文字不变：加载态只禁用 + 下面一行状态，避免按钮宽度跳一下。
                 'aria-label': `${t(COPY.locationSave)}：${t(COPY.locationLabel)}`,
                 'aria-busy': saving ? 'true' : undefined,
               }, t(COPY.locationSave))),
             h('div', { className: 'mcs-field-foot' },
-              h('button', { type: 'button', className: 'mcs-ghost', onClick: reset, disabled: saving || picking || locked }, t(COPY.locationReset)),
+              h('button', {
+                type: 'button',
+                className: 'mcs-ghost',
+                onClick: reset,
+                disabled: locked ? true : undefined,
+                'aria-disabled': saving || picking || locked ? 'true' : undefined,
+              }, t(COPY.locationReset)),
               reveal === null || reveal === undefined || works.root === '' || locked
                 ? null
                 : h('button', { type: 'button', className: 'mcs-ghost', onClick: () => onReveal(null) }, t(COPY.worksOpenFolder))),
             problem === ''
               ? null
               : h('p', { className: 'mcs-field-status', id: errorId, 'data-tone': 'error', role: 'alert' }, problem),
-            status.kind === 'idle'
-              ? null
-              : h('p', {
-                className: 'mcs-field-status',
-                id: status.kind === 'error' ? statusId : status.kind === 'info' ? noteId : undefined,
-                'data-tone': status.kind === 'error' ? 'error' : undefined,
-                role: status.kind === 'error' ? 'alert' : 'status',
-              }, status.message))),
+            // 常驻 live region：status 与 alert 各用固定角色的节点，不在同一个节点上互换 role；
+            // 空时只清占位样式，节点留在无障碍树里，首条消息写进去就能播报。
+            h('p', {
+              className: 'mcs-field-status',
+              id: noteId,
+              role: 'status',
+              'aria-live': 'polite',
+            }, status.kind === 'idle' || status.kind === 'error' ? null : status.message),
+            h('p', {
+              className: 'mcs-field-status',
+              id: statusId,
+              'data-tone': 'error',
+              role: 'alert',
+              'aria-live': 'assertive',
+            }, status.kind === 'error' ? status.message : null))),
         // 配音引擎的 Key 放在存放位置之后：同样是「一次性设置、之后不用管」的配置。
         h(TtsCredentialCard, { api, text: t, baseId }),
         // 技能总览放在最后：它是「知道有什么」，不是「改什么」，不该抢在可操作的两组前面。
@@ -7383,6 +7791,9 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
         // 语气库请求的序号：进页面会重读，保存/删除成功也会直接换掉清单。
         // 没有序号时，一个早发出的 load 晚回来会把刚存好的清单盖回旧版本。
         const tonesSeq = useRef(0)
+        // 作品请求的序号：连续刷新、删除成功、保存存放位置成功都会推进它，
+        // 作废在途的旧 GET，避免旧列表把刚删掉的作品复活、或把 root 回滚成旧路径。
+        const worksSeq = useRef(0)
         // 语气清单：内置随包 + 个人自建。读不到就是空清单（开始页不画这一组），不报错。
         const [tones, setTones] = useState(EMPTY_TONES)
         // 本机已装技能：开始页的「写作方式」与设置页的「技能」总览共用这一份。
@@ -7420,6 +7831,8 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
         // 预览浮层：{ id, file }；id 是作品目录名，file 是当前看的那份产物。
         const [viewer, setViewer] = useState(null)
         const [removing, setRemoving] = useState(null)
+        // 同步的删除 guard：state 更新前的同一轮连点也不会发第二个 remove 请求。
+        const removingRef = useRef(null)
         const [reveal, setReveal] = useState(null)
         const [notice, setNotice] = useState('')
         const alive = useRef(true)
@@ -7431,6 +7844,13 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
         // 侧栏标签页实例（host='tab'）本身就是窄栏，直接横排。
         const [compact, setCompact] = useState(host === 'tab')
         const shellRef = useRef(null)
+        // 当前视图的滚动容器：切页时把 .mcs-main 的滚动位置归零（不同页高度差很大）。
+        const mainRef = useRef(null)
+        // 视图区域节点：页内跳转（热点页「去开始页」、作品页空态「去做一条」、开始页「管理语气库」）
+        // 会把触发按钮所在的整个视图 hidden 掉，焦点必须跟着落到新视图上，不能留在隐藏节点里。
+        const viewRefs = useRef({})
+        const viewRefCallbacks = useRef({})
+        const pendingViewFocus = useRef('')
         // 工作台本体（不含预览浮层）：浮层打开时给它设 inert。
         const contentRef = useRef(null)
         // 打开预览的那个封面按钮：关掉浮层时把焦点还回去（DESIGN 4.2：焦点能返回）。
@@ -7454,16 +7874,18 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
         }
 
         const loadWorks = () => {
+          const seq = (worksSeq.current += 1)
+          const stale = () => !alive.current || seq !== worksSeq.current
           setWorks((prev) => ({ ...prev, status: 'loading', error: '' }))
           Promise.resolve()
             .then(() => api.load())
             .then((data) => {
-              if (!alive.current) return
+              if (stale()) return
               applySnapshot(data)
             })
             .catch((cause) => {
-              if (!alive.current) return
-              setWorks((prev) => ({ ...prev, status: 'error', error: String(cause?.code ?? cause?.message ?? '') }))
+              if (stale()) return
+              setWorks((prev) => ({ ...prev, status: 'error', error: errorCodeOf(cause, '') }))
             })
         }
 
@@ -7471,24 +7893,36 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
          * 读语气库。读不到只把 status 记成 error（开始页少一组选项、语气库页给一句原因），
          * 不让面板起不来：语气是增强项，不是主链路。
          */
-        const applyTones = (data) => {
+        const applyTones = (data, options = {}) => {
           if (data === null || typeof data !== 'object') return
-          setTones({
-            status: 'ready',
-            builtin: Array.isArray(data.builtin) ? data.builtin : [],
-            personal: Array.isArray(data.personal) ? data.personal : [],
-            // 文件级错误（读不出来 / 太大）随清单一起回来：这时界面要说明原因并禁止写入，
-            // 不能让用户以为库是空的、点「新建」再被拒绝。
-            error: typeof data.error === 'string' ? data.error : '',
-            dropped: Number.isInteger(data.dropped) && data.dropped > 0 ? data.dropped : 0,
-            // 宿主能不能用模型提炼：能力是现问的，每次读清单都跟着回来。
-            // `canFetch` 与 `available` 分开记：贴来的文字不需要抓取能力，只有链接需要。
-            extract: {
-              available: data.extract !== null && typeof data.extract === 'object' && data.extract.available === true,
-              canFetch: data.extract !== null && typeof data.extract === 'object' && data.extract.canFetch === true,
-              provider: data.extract?.provider,
-              model: data.extract?.model,
-            },
+          const hasExtract = data.extract !== null && typeof data.extract === 'object'
+          const extractFrom = (value) => ({
+            available: value !== null && typeof value === 'object' && value.available === true,
+            canFetch: value !== null && typeof value === 'object' && value.canFetch === true,
+            provider: value?.provider,
+            model: value?.model,
+          })
+          setTones((prev) => {
+            // 保存 / 删除的 POST 响应只需要清单与 tone；老 Host（或少数响应形状）可能不回
+            // extract 字段。此时不能把已知的模型能力重置成「不可用」——那会让文字 / 作品
+            // 生成悄悄退回本地统计、链接入口也消失。GET 缺字段仍按「老宿主没有能力」处理。
+            const extract = hasExtract
+              ? extractFrom(data.extract)
+              : options.preserveExtract === true && prev.extract !== undefined
+                ? prev.extract
+                : extractFrom(null)
+            return {
+              status: 'ready',
+              builtin: Array.isArray(data.builtin) ? data.builtin : [],
+              personal: Array.isArray(data.personal) ? data.personal : [],
+              // 文件级错误（读不出来 / 太大）随清单一起回来：这时界面要说明原因并禁止写入，
+              // 不能让用户以为库是空的、点「新建」再被拒绝。
+              error: typeof data.error === 'string' ? data.error : '',
+              dropped: Number.isInteger(data.dropped) && data.dropped > 0 ? data.dropped : 0,
+              // 宿主能不能用模型提炼：能力是现问的，每次读清单都跟着回来。
+              // `canFetch` 与 `available` 分开记：贴来的文字不需要抓取能力，只有链接需要。
+              extract,
+            }
           })
         }
         const loadTones = () => {
@@ -7505,7 +7939,7 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
             })
             .catch((cause) => {
               if (!alive.current || seq !== tonesSeq.current) return
-              setTones((prev) => ({ ...prev, status: 'error', error: String(cause?.code ?? cause?.message ?? '') }))
+              setTones((prev) => ({ ...prev, status: 'error', error: errorCodeOf(cause, '') }))
             })
         }
 
@@ -7525,7 +7959,7 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
           .then((data) => {
             if (alive.current) {
               tonesSeq.current += 1
-              applyTones(data)
+              applyTones(data, { preserveExtract: true })
               // 新建的那条直接设为当前语气：刚写的规范就是接下来要用的。
               // 改既有条目不动选择——正在用 A 的时候去改 B，不该把 B 悄悄顶上去。
               const id = data?.tone?.id
@@ -7549,7 +7983,7 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
             const next = current === id ? DEFAULT_TONE : current
             if (alive.current) {
               tonesSeq.current += 1
-              applyTones(data)
+              applyTones(data, { preserveExtract: true })
               setTone(next)
               writeTone(next)
             }
@@ -7619,16 +8053,18 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
             })
             .catch((cause) => {
               if (stale()) return
-              // 浏览器侧 AbortSignal.timeout 抛的是 TimeoutError / AbortError：翻成 Host 同一套 code。
-              const name = String(cause?.name ?? '')
-              const code = name === 'TimeoutError' || name === 'AbortError'
-                ? 'timeout'
-                : String(cause?.code ?? cause?.message ?? '')
+              // 浏览器侧 AbortSignal.timeout 抛 TimeoutError（归一成 timeout），取消抛 AbortError（aborted）。
+              const code = errorCodeOf(cause, '')
               setHot((prev) => ({ ...prev, status: 'error', error: code }))
             })
         }
 
-        const refreshHot = () => loadHot({ force: true })
+        // 刷新按钮在加载中改成 aria-disabled（保住焦点）：这里挡掉重复点击，
+        // 保持「加载中不重复发请求」的语义，而不依赖原生 disabled。
+        const refreshHot = () => {
+          if (hot.status === 'loading') return
+          loadHot({ force: true })
+        }
 
         /**
          * 换来源：清掉勾选与上一份兜底文本（条目完全不同，key 也对不上），再按新来源读一次。
@@ -7678,7 +8114,8 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
             othersTotal: typeof data.othersTotal === 'number' ? data.othersTotal : others.length,
             pool: {
               root: typeof pool.root === 'string' ? pool.root : '',
-              entries: entries.filter((item) => item !== null && typeof item === 'object' && typeof item.name === 'string'),
+              entries: entries.filter((item) => item !== null && typeof item === 'object'
+                && (typeof item.name === 'string' || typeof item.id === 'string')),
             },
             error: '',
           })
@@ -7708,13 +8145,14 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
          * 池内技能开关：只改登记表里的一个布尔值，Host 随后让技能目录失效（即时生效）。
          * 失败时用顶部那条 notice 说一句——开关本身没有错误位，别让它静默失败。
          */
-        const togglePoolSkill = (name, enabled) => {
+        const togglePoolSkill = (key, enabled) => {
           // 一次只处理一个：并发的两次写会互相覆盖登记表里同一条记录。
           if (poolBusy !== '') return
-          setPoolBusy(name)
+          // `key` 是池条目的操作键（Host 新契约里是目录 id；旧数据回落展示名 name）。
+          setPoolBusy(key)
           setNotice('')
           Promise.resolve()
-            .then(() => api.togglePool(name, enabled))
+            .then(() => api.togglePool(key, enabled))
             .then((data) => {
               if (!alive.current) return
               applySkills(data)
@@ -7744,6 +8182,68 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
             alive.current = false
           }
         }, [])
+
+        // 多面板偏好同步：同页另一个实例写入后会广播 PREFS_EVENT（跨标签页是 storage 事件），
+        // 这里重读最新持久化值，避免自己的界面停在旧值、下一次写回时覆盖别人刚改的字段。
+        useEffect(() => {
+          const PREF_KEYS = [CHOICE_KEY, VIDEO_KEY, WRITER_KEY, TONE_KEY, HOT_KEY]
+          const syncPrefs = (key) => {
+            const nextChoice = readChoice()
+            if (nextChoice.brand !== undefined) lastBrand.current = nextChoice.brand
+            setChoice(nextChoice)
+            setVideo(readVideo())
+            setWriter(readWriter())
+            setTone(readTone())
+            setHotPreset(readHotPreset())
+            // 语气条目是动态清单：tone id 可能指向另一面板刚新建的语气，本面板的清单还是旧的，
+            // 不重读就会出现「选中态指向不存在的条目 → 草稿里没有语气规范」。
+            // 只有语气键变化（或未知键的全量同步）才重读清单；loadTones 只写 state、不写偏好，
+            // 不会反过来广播 PREFS_EVENT，因此不会形成同步事件循环。
+            if (key === undefined || key === null || key === TONE_KEY) loadTones()
+          }
+          const onPrefs = (event) => {
+            const detail = event?.detail
+            const key = detail !== null && typeof detail === 'object' ? detail.key : detail
+            if (key !== undefined && key !== null && !PREF_KEYS.includes(key)) return
+            syncPrefs(key)
+          }
+          const onStorage = (event) => {
+            if (event === undefined || event === null || event.key === undefined || event.key === null) {
+              syncPrefs(event?.key)
+              return
+            }
+            if (PREF_KEYS.includes(event.key)) syncPrefs(event.key)
+          }
+          try {
+            globalThis.window?.addEventListener?.(PREFS_EVENT, onPrefs)
+            globalThis.window?.addEventListener?.('storage', onStorage)
+          } catch {
+            // 没有 window / 不支持事件：各实例仍以 storage 里的最新值合并写入
+          }
+          return () => {
+            try {
+              globalThis.window?.removeEventListener?.(PREFS_EVENT, onPrefs)
+              globalThis.window?.removeEventListener?.('storage', onStorage)
+            } catch {
+              // 同上
+            }
+          }
+        }, [])
+
+        // 页内跳转切页后把焦点交给新视图区域（旧按钮所在的视图已经 hidden）。
+        useEffect(() => {
+          const target = pendingViewFocus.current
+          if (target === '' || target !== view) return
+          pendingViewFocus.current = ''
+          const node = viewRefs.current[view]
+          if (node !== null && node !== undefined && typeof node.focus === 'function') {
+            try {
+              node.focus({ preventScroll: true })
+            } catch {
+              node.focus()
+            }
+          }
+        }, [view])
 
         // 量面板宽度：跨过断点才重渲染（同一个宽度反复回调时 setState 会被 React 折掉）。
         // 用 layout effect 在首帧绘制前量一次，窄面板不会先闪一帧左侧导航；
@@ -7937,22 +8437,28 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
          * 成功时接口直接回一份新列表，顺手把预览浮层关掉。
          */
         const removeWork = (work) => {
-          if (removing !== null) return
+          if (removing !== null || removingRef.current !== null) return
           setNotice('')
+          removingRef.current = work.id
           setRemoving(work.id)
           const settle = () => {
+            removingRef.current = null
             if (alive.current) setRemoving(null)
           }
-          api.remove(work.id)
+          Promise.resolve()
+            .then(() => api.remove(work.id))
             .then((data) => {
               if (!alive.current) return
+              // 删除成功回的是新列表：推进序号，作废删除前发出的作品 GET，
+              // 否则旧响应晚到会把刚删掉的作品重新复活。
+              worksSeq.current += 1
               applySnapshot(data)
               setViewer(null)
               setNotice(fill(t(COPY.workRemoved), { title: work.title }))
             })
             .catch((cause) => {
               if (!alive.current) return
-              const code = String(cause?.code ?? cause?.message ?? '')
+              const code = errorCodeOf(cause, '')
               setNotice(`${t(COPY.workRemoveFailed)}${removeProblem(code, t)}`)
             })
             .then(settle, settle)
@@ -7985,10 +8491,37 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
           setError('')
         }
 
+        // 同一页可能有第二个面板（右侧栏标签页）：写之前以 storage 里最新的值为基线，
+        // 只改本次动作涉及的字段；否则拿本面板可能过期的 state 整包写回会互相覆盖。
+        const latestChoice = () => {
+          try {
+            const storage = getStorage()
+            if (storage === undefined || storage === null) return normalizeChoice(choice)
+            const raw = storage.getItem(CHOICE_KEY)
+            if (typeof raw !== 'string' || raw === '') return normalizeChoice(choice)
+            return normalizeChoice(JSON.parse(raw))
+          } catch {
+            return normalizeChoice(choice)
+          }
+        }
+
+        const latestVideo = () => {
+          try {
+            const storage = getStorage()
+            if (storage === undefined || storage === null) return normalizeVideo(video)
+            const raw = storage.getItem(VIDEO_KEY)
+            if (typeof raw !== 'string' || raw === '') return normalizeVideo(video)
+            return normalizeVideo(JSON.parse(raw))
+          } catch {
+            return normalizeVideo(video)
+          }
+        }
+
         // 换风格时配色跟着切到该风格的默认主题：否则会留下一个属于上一个风格的主题 id。
         // 但「自定义」不是某个风格的主题，换风格不该把它丢掉——给的还是同一个品牌色，收敛规则跟着换。
         const chooseStyle = (next) => {
-          const brand = choice.theme === BRAND_THEME ? choice.brand : undefined
+          const latest = latestChoice()
+          const brand = latest.theme === BRAND_THEME ? latest.brand : undefined
           applyChoice(normalizeChoice(brand === undefined
             ? { style: next }
             : { style: next, theme: BRAND_THEME, brand }))
@@ -7998,25 +8531,28 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
          * 切到「自定义」时先带一个起点色：上一次用过的品牌色 → 当前主题的强调色 → 第一个预设。
          * 空着输入框会让人以为要重新找色，而这时他多半只是想「在这个基础上改一点」。
          */
-        const brandSeed = () => {
+        const brandSeed = (latest) => {
+          if (latest.theme === BRAND_THEME && typeof latest.brand === 'string' && latest.brand !== '') return latest.brand
           if (lastBrand.current !== undefined) return lastBrand.current
-          const style = findStyle(choice.style)
-          const current = style?.themes.find((item) => item.id === choice.theme)
+          const style = findStyle(latest.style)
+          const current = style?.themes.find((item) => item.id === latest.theme)
           return current?.accent ?? BRAND_PRESETS[0].seed
         }
 
         const chooseTheme = (next) => {
+          const latest = latestChoice()
           applyChoice(normalizeChoice({
-            style: choice.style,
+            style: latest.style,
             theme: next,
-            brand: next === BRAND_THEME ? brandSeed() : undefined,
+            brand: next === BRAND_THEME ? brandSeed(latest) : undefined,
           }))
         }
 
         // 取色 / 输入 / 点预设都走这里：非法值在上游就被挡住（normalizeBrandColor 返回 null），
         // 所以这里只认能收敛成 #rrggbb 的值，不留半个自定义。
         const chooseBrand = (brand) => {
-          const next = normalizeChoice({ style: choice.style, theme: BRAND_THEME, brand })
+          const latest = latestChoice()
+          const next = normalizeChoice({ style: latest.style, theme: BRAND_THEME, brand })
           if (next.theme === BRAND_THEME) applyChoice(next)
         }
 
@@ -8037,7 +8573,7 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
          * 不是从两个空输入框开始填。其余档位只换档，自定义宽高留着别丢。
          */
         const chooseSize = (next) => {
-          const current = normalizeVideo(video)
+          const current = latestVideo()
           const frame = videoFrame(current)
           if (next === VIDEO_SIZE_CUSTOM && current.size !== VIDEO_SIZE_CUSTOM) {
             applyVideo({
@@ -8051,11 +8587,11 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
           applyVideo({ ...current, size: next })
         }
 
-        const chooseVoice = (next) => applyVideo({ ...normalizeVideo(video), voice: next })
+        const chooseVoice = (next) => applyVideo({ ...latestVideo(), voice: next })
         // 换引擎不能只换 provider：上一家的音色 id 在另一家不存在，normalizeVideo 会把它
         // 收敛成新引擎的第一个音色。
-        const chooseEngine = (next) => applyVideo({ ...normalizeVideo(video), engine: next, voice: '' })
-        const chooseCustomSize = (size) => applyVideo({ ...normalizeVideo(video), ...size })
+        const chooseEngine = (next) => applyVideo({ ...latestVideo(), engine: next, voice: '' })
+        const chooseCustomSize = (size) => applyVideo({ ...latestVideo(), ...size })
         const chooseWriter = (next) => {
           const value = normalizeWriter(next)
           setWriter(value)
@@ -8232,11 +8768,20 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
           )
         }
 
-        const changeView = (next) => {
+        const changeView = (next, options = {}) => {
+          const changed = next !== view
           setView(next)
           setNotice('')
           // 兜底文本属于热点页那一次失败；切走就收掉，免得回到热点页时看到一份过期全文。
           setCopyFallback(null)
+          // 换页把当前滚动容器的位置归零：上一页滚到很下面，切到较短的页会停在半空。
+          if (changed) {
+            const node = mainRef.current
+            if (node !== null && node !== undefined) node.scrollTop = 0
+          }
+          // 页内跳转（按钮在旧视图里，切页后旧视图 hidden）需要把焦点交给新视图区域；
+          // 左侧导航点击时不抢焦点（导航按钮本身还在、仍然聚焦着它）。
+          if (changed && options.focusView === true) pendingViewFocus.current = next
           // 回到作品页时重读一次：目录可能在别处已经变了。
           if (next === 'works') loadWorks()
           // 进语气库页时重读：用户可能刚在另一个面板里存/删过（主区与右侧栏是两个实例）。
@@ -8266,12 +8811,25 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
         // 四个视图都挂在树上，只把非当前的 hidden 掉：设置页的未保存草稿、
         // 「原生选择器不可用」这类降级状态都在页面自己的 state 里，卸载就会丢。
         // 每个视图是一个由导航入口命名的 region；hidden 的那些不进无障碍树。
+        const viewRefFor = (id) => {
+          if (viewRefCallbacks.current[id] === undefined) {
+            viewRefCallbacks.current[id] = (element) => {
+              viewRefs.current[id] = element
+            }
+          }
+          return viewRefCallbacks.current[id]
+        }
         const viewPanel = (id, node) => h('div', {
           key: id,
           id: `${baseId}-${id}-view`,
           role: 'region',
           'aria-labelledby': `${baseId}-${id}-nav`,
           hidden: view !== id,
+          // 页内跳转后由 changeView 显式聚焦该区域（程序化焦点，不占 Tab 顺序）。
+          tabIndex: -1,
+          // 稳定 callback ref：视图每次重渲染（包括输入一个字）都复用同一个函数，
+          // 不会 detach 再 attach，避免打断焦点与滚动位置。
+          ref: viewRefFor(id),
         }, node)
 
         const startPage = h(StartPage, {
@@ -8294,7 +8852,7 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
           tones,
           onTone: chooseTone,
           // 语气库接口读不出来时不给入口：画一颗只会报错的按钮更糟。
-          onManageTones: tones.status === 'error' ? undefined : () => changeView('tones'),
+          onManageTones: tones.status === 'error' ? undefined : () => changeView('tones', { focusView: true }),
           onStart: start,
           error,
           onRetry: error === '' ? undefined : start,
@@ -8314,7 +8872,7 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
           onSource: chooseHotSource,
           onStart: startFromHot,
           onCopy: copyHot,
-          onGoStart: () => changeView('start'),
+          onGoStart: () => changeView('start', { focusView: true }),
           busy,
           preset: hotPreset,
           onPreset: chooseHotPreset,
@@ -8340,8 +8898,12 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
           onRemix: remixWork,
           onEdit: editWork,
           onRemove: removeWork,
-          onRefresh: loadWorks,
-          onStart: () => changeView('start'),
+          // 加载中按钮标 aria-disabled：这里挡回重复刷新，保持禁用语义而不摘焦点。
+          onRefresh: () => {
+            if (works.status === 'loading') return
+            loadWorks()
+          },
+          onStart: () => changeView('start', { focusView: true }),
           reveal,
           onReveal: revealTarget,
           // 日期格式跟界面语言走（Intl），不跟系统区域走。
@@ -8381,7 +8943,7 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
           onAnalyze: (value) => Promise.resolve()
             .then(() => api.analyzeTone(value))
             .then((data) => ({ ok: true, stats: data?.stats }))
-            .catch((cause) => ({ ok: false, error: String(cause?.code ?? cause?.message ?? 'failed') })),
+            .catch((cause) => ({ ok: false, error: errorCodeOf(cause, 'failed') })),
           // 链接交给 Agent：复用「写草稿 → 用户在会话里发送」那条老路，
           // 抓取、反爬、失败重试都由宿主/技能那侧承担。
           onAskAgent: (value) => new Promise((resolve) => {
@@ -8394,7 +8956,7 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
           onExtractTone: (payload) => Promise.resolve()
             .then(() => api.extractTone(payload))
             .then((data) => ({ ok: data?.ok === true, ...data }))
-            .catch((cause) => ({ ok: false, error: String(cause?.code ?? cause?.message ?? 'failed') })),
+            .catch((cause) => ({ ok: false, error: errorCodeOf(cause, 'failed') })),
           text: t,
           baseId: `${baseId}-tones`,
         })
@@ -8407,7 +8969,12 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
           api,
           reveal,
           pickDirectory,
-          onRootSaved: applySnapshot,
+          // 保存 / 恢复默认存放位置成功也直接回新快照：同样要让在途的旧 GET 失效，
+          // 否则旧 root 的列表晚到会把刚保存的存放位置回滚。
+          onRootSaved: (data) => {
+            worksSeq.current += 1
+            applySnapshot(data)
+          },
           onReveal: revealTarget,
           skills,
           poolBusy,
@@ -8434,10 +9001,11 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
               groupLabel: t(COPY.navGroupCreate),
             })),
           h('div', { className: 'mcs-body' },
-            notice === '' ? null : h('p', { className: 'mcs-notice', role: 'status' }, notice),
+            // 常驻 live region：顶部提示写进已有节点才能被读屏播报，空时由 CSS 收起。
+            h('p', { className: 'mcs-notice', role: 'status', 'aria-live': 'polite' }, notice === '' ? null : notice),
             // 不用 <main>/<header>：面板可能和宿主已有的 banner/main 叠加成重复地标；
             // 每个视图自己的 role="region" + 导航入口名已经够读屏定位。
-            h('div', { className: 'mcs-main' },
+            h('div', { className: 'mcs-main', ref: mainRef },
               viewPanel('start', startPage),
               viewPanel('hot', hotPage),
               viewPanel('tones', tonesPage),
@@ -8566,6 +9134,10 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
         PACKAGE_NAME,
         PANEL_ID,
         PREF_KEY,
+        PREFS_EVENT,
+        VOICE_CONFIG_EVENT,
+        HOT_CLIENT_TIMEOUT_MS,
+        MODEL_CLIENT_TIMEOUT_MS,
         COMPACT_WIDTH,
         isCompactLayout,
         START_PREFIX,
@@ -8618,6 +9190,8 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
         writeWriter,
         writerOptions,
         writerEntry,
+        poolEntryKey,
+        poolEntryName,
         writerClause,
         WriterPicker,
         TONE_KEY,
@@ -8663,6 +9237,7 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
         createStore,
         createI18n,
         createWorksApi,
+        errorCodeOf,
         pageUrl,
         apiUrl,
         probeFileManager,

@@ -475,15 +475,17 @@ export function scanWorks(root) {
   const children = listDir(root)
     .filter((entry) => entry.isDirectory() && !entry.name.startsWith('.') && entry.name !== 'node_modules')
     .map((entry) => entry.name)
-  const items = []
-  let total = 0
+  const works = []
   for (const name of children) {
     const work = describeWork(join(root, name), name)
     if (work === null) continue
-    total += 1
-    if (items.length < MAX_WORKS) items.push(work)
+    works.push(work)
   }
-  items.sort((left, right) => right.updatedAt.localeCompare(left.updatedAt))
+  // 先按更新时间倒序，再只取前 MAX_WORKS 条：不能按目录名顺序边扫边截断，
+  // 否则名字靠前的旧作品会把名字靠后的新作品挤掉。
+  works.sort((left, right) => right.updatedAt.localeCompare(left.updatedAt))
+  const total = works.length
+  const items = works.slice(0, MAX_WORKS)
   return { items, total, truncated: total > items.length }
 }
 
@@ -524,7 +526,10 @@ export function resolveWorkFile(root, id, rel) {
   } catch {
     return null
   }
-  if (realWork !== realRoot && !realWork.startsWith(realRoot + sep)) return null
+  // 作品目录必须在存放位置“里面”，不能就是存放位置本身：
+  // root 里放一个指向 root 自己的符号链接别名时，realWork === realRoot，
+  // 不拒绝的话 `<别名>/任意真实作品文件` 都能被当成合法路径读出来。
+  if (realWork === realRoot || !realWork.startsWith(realRoot + sep)) return null
   if (!realTarget.startsWith(realWork + sep)) return null
   const stats = statOrNull(realTarget)
   return stats !== null && stats.isFile() ? { file: realTarget, size: stats.size } : null

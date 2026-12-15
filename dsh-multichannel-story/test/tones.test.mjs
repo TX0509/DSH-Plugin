@@ -560,3 +560,79 @@ test('并发写：读完之后文件被别处改过，保存/删除都拒绝写�
   )
 })
 
+// ---------------------------------------------------------------- 写入边界：不能把自己写成读不出来的文件（回归）
+
+test('新建：原始条数到达 MAX_STORE_ENTRIES 时拒绝新增，不改盘也不让 list 自锁', (t) => {
+  const { store } = storeFor(t)
+  // 199 条原始条目，其中只有 1 条界面认得出：只看可见条数（远少于 40）会误以为还能新建。
+  const visible = rawTone('p-11111111', { name: '看得见的一条' })
+  const hidden = Array.from({ length: MAX_STORE_ENTRIES - 2 }, (_, index) => ({ note: `认不出来的第 ${index} 条` }))
+  writeRawFile(store, [visible, ...hidden])
+  assert.equal(store.list().error, undefined)
+  assert.equal(store.list().personal.length, 1)
+
+  // 第 200 条仍然合法（readRaw 只在 > MAX_STORE_ENTRIES 时拒绝），写后照常能读。
+  const created = store.save({ name: '补到两百条', body: goodBody() })
+  assert.equal(created.error, undefined)
+  assert.ok(created.tone.id)
+  assert.equal(JSON.parse(readFileSync(store.file, 'utf8')).tones.length, MAX_STORE_ENTRIES)
+  const listedAtCap = store.list()
+  assert.equal(listedAtCap.error, undefined)
+  assert.deepEqual(listedAtCap.personal.map((tone) => tone.name).sort(), [visible.name, created.tone.name].sort())
+
+  // 第 201 条必须在写盘前拒绝：文件字节不变、没有临时文件、list 仍能正常读出已有内容。
+  const before = readFileSync(store.file)
+  const filesBefore = readdirSync(dirname(store.file))
+  const rejected = store.save({ name: '第二百零一条', body: goodBody() })
+  assert.equal(rejected.error, 'file-too-large')
+  assert.deepEqual(readFileSync(store.file), before, '超限失败不能改动文件')
+  assert.deepEqual(readdirSync(dirname(store.file)), filesBefore, '不能留下临时文件')
+  const listedAfter = store.list()
+  assert.equal(listedAfter.error, undefined, '失败后语气库必须仍然可读')
+  assert.equal(listedAfter.personal.length, 2)
+})
+
+test('新建：文件里全是认不出来的条目时，到 MAX_STORE_ENTRIES 也不允许再追加', (t) => {
+  const { store } = storeFor(t)
+  writeRawFile(store, Array.from({ length: MAX_STORE_ENTRIES }, (_, index) => ({ note: `nope-${index}` })))
+  const before = readFileSync(store.file)
+  const result = store.save({ name: '再加一条', body: goodBody() })
+  assert.equal(result.error, 'file-too-large')
+  assert.deepEqual(readFileSync(store.file), before)
+  assert.equal(store.list().error, undefined)
+  assert.deepEqual(store.list().personal, [])
+})
+
+test('写入：序列化后 UTF-8 字节数超过 MAX_FILE_BYTES 时返回错误，磁盘不动且 list 仍可读', (t) => {
+  const { store } = storeFor(t)
+  // 紧凑写出的原文件约 2.7 MB（< 4 MiB，可读）；但保存时会 pretty-print：
+  // 中文串每项展开后的 UTF-8 字节约 4.95 MB（> MAX_FILE_BYTES），而字符数约 4.05 M（< MAX_FILE_BYTES）。
+  // 这样既覆盖「保存后变超大导致自锁」，也确保校验的是字节数而不是字符串长度。
+  const bulk = Array.from({ length: 450000 }, () => '语')
+  const original = JSON.stringify({ version: 1, tones: [rawTone('p-00000000', { name: '原始条目' })], bulk })
+  assert.ok(Buffer.byteLength(original, 'utf8') <= MAX_FILE_BYTES, '原文件必须在可读上限内')
+  put(store.file, original)
+  const before = readFileSync(store.file)
+  const filesBefore = readdirSync(dirname(store.file))
+  assert.equal(store.list().error, undefined)
+  assert.equal(store.list().personal.length, 1)
+
+  const created = store.save({ name: '新建一条', body: goodBody() })
+  assert.equal(created.error, 'file-too-large')
+  assert.deepEqual(readFileSync(store.file), before, '新建超限不能改动磁盘')
+  assert.deepEqual(readdirSync(dirname(store.file)), filesBefore, '不能留下临时文件')
+
+  const updated = store.save({ id: 'p-00000000', name: '改个名', body: goodBody() })
+  assert.equal(updated.error, 'file-too-large')
+  assert.deepEqual(readFileSync(store.file), before, '更新超限不能改动磁盘')
+
+  const removed = store.remove('p-00000000')
+  assert.equal(removed.error, 'file-too-large')
+  assert.deepEqual(readFileSync(store.file), before, '删除超限不能改动磁盘')
+  assert.deepEqual(readdirSync(dirname(store.file)), filesBefore, '不能留下临时文件')
+
+  // 失败之后原文件必须仍然可读，而不是像旧实现那样写进去后 list() 自锁成 file-too-large。
+  const listed = store.list()
+  assert.equal(listed.error, undefined)
+  assert.deepEqual(listed.personal.map((tone) => tone.id), ['p-00000000'])
+})

@@ -35,8 +35,13 @@ const BODY_MIN = 80
 /** 正文上限，与 Host 的 `tones.js`（BODY_MAX）同一把尺子；保存时会再校验一次。 */
 const BODY_MAX = 2000
 
-/** 带错误码的失败：路由按码回状态码，客户端按码说人话。 */
-const coded = (code) => Object.assign(new Error(code), { code })
+/**
+ * 带错误码的失败：路由按码回状态码，客户端按码说人话。
+ * 用私有 symbol 标记「这是我们自己构造的业务错误」：底层适配器抛出的 DOMException
+ * 也带数字 `code`（如 AbortError 是 20），不能靠 `error.code !== undefined` 把它原样透传。
+ */
+const CODED = Symbol('tone-llm-coded')
+const coded = (code) => Object.assign(new Error(code), { code, [CODED]: true })
 
 /**
  * 模型要的输出契约。写在 system 里而不是 user 里：素材在 user，指令在 system，
@@ -138,7 +143,9 @@ export function parseExtraction(raw) {
   if (name === '') throw coded('bad-output')
 
   const fitted = fitSections(sections)
-  if (fitted.body.length < BODY_MIN) throw coded('bad-output')
+  // 下界与上界都要守住：fitSections 负责裁进 BODY_MAX，这里再做最终确认，
+  // 绝不能把超过存储上限的规范交给客户端（保存时会被 tones.js 拒绝）。
+  if (fitted.body.length < BODY_MIN || fitted.body.length > BODY_MAX) throw coded('bad-output')
   return { name, hint, sections: fitted.sections }
 }
 
@@ -166,10 +173,13 @@ const joinSections = (sections) => SECTION_KEYS
  * @returns {{ sections: Record<string, string>, body: string }}
  */
 export function fitSections(input) {
-  const sections = { ...input }
+  // 只认 5 个已知节、只收字符串：缺节或非字符串按空节处理，避免把 undefined 拼进正文。
+  const sections = Object.fromEntries(SECTION_KEYS.map((key) => [key, typeof input?.[key] === 'string' ? input[key] : '']))
   let body = joinSections(sections)
-  // 每轮至少删掉一个字符，上限给足；正常最多十几轮。
-  for (let guard = 0; body.length > BODY_MAX && guard < 400; guard += 1) {
+  // 每轮都严格缩短正文（至少删掉一行/一个字符），循环必然收敛：
+  // 不能再加固定轮数上限——模型输出大量极短行时，400 轮删掉的字数远不够，
+  // 会在仍超过 BODY_MAX 时提前退出，留下一条存不进去的规范。
+  while (body.length > BODY_MAX) {
     const keys = SECTION_KEYS.filter((key) => sections[key] !== '')
     if (keys.length === 0) break
     const longest = keys.reduce((best, key) => (sections[key].length > sections[best].length ? key : best), keys[0])
@@ -184,6 +194,54 @@ export function fitSections(input) {
     body = joinSections(sections)
   }
   return { sections, body }
+}
+
+/**
+ * 读模型流，并与取消/超时赛跑。
+ *
+ * 有的适配器在 signal abort 后既不结束也不抛错；只靠 `for await` 会一直挂到天荒地老。
+ * 这里让迭代和 `aborted` 赛跑：取消/超时先到就立即收敛，并 best effort 调用 `iterator.return()`。
+ * 对自定义/同步迭代器它通常立即生效；对真实 async generator，若正挂在未完成的 await 上，
+ * `return()` 只是排进队列，要等那个 await 落定才能递进去执行 finally——所以不能宣称保证清理
+ * 马上或一定执行。这里也不 await 它（它可能同样不响应取消）；生成器若自己监听 signal 并解除
+ * 等待，finally 才会随之运行。
+ * @param {AsyncIterable<object> | Iterable<object>} stream
+ * @param {Promise<never>} aborted
+ * @returns {Promise<{ parts: string[], failure: string }>}
+ */
+const consumeStream = async (stream, aborted) => {
+  const parts = []
+  let failure = ''
+  const iterator = typeof stream?.[Symbol.asyncIterator] === 'function'
+    ? stream[Symbol.asyncIterator]()
+    : typeof stream?.[Symbol.iterator] === 'function'
+      ? stream[Symbol.iterator]()
+      : undefined
+  if (iterator === undefined) throw coded('model-failed')
+  const pump = (async () => {
+    while (true) {
+      const next = await iterator.next()
+      if (next.done) break
+      const chunk = next.value
+      if (chunk?.type === 'text-delta' && typeof chunk.text === 'string') parts.push(chunk.text)
+      else if (chunk?.type === 'finish' && (chunk.reason?.kind === 'error' || chunk.reason?.kind === 'aborted')) {
+        failure = chunk.reason.kind
+      }
+    }
+  })()
+  try {
+    await Promise.race([pump, aborted])
+  } catch (error) {
+    try {
+      // best effort：通知迭代器收尾；真实 async generator 若还挂在 pending await 上，return 只是排队。
+      const closing = typeof iterator.return === 'function' ? iterator.return() : undefined
+      if (closing !== null && typeof closing === 'object' && typeof closing.catch === 'function') closing.catch(() => {})
+    } catch {
+      // 收尾失败不影响已经确定的失败码
+    }
+    throw error
+  }
+  return { parts, failure }
 }
 
 /**
@@ -226,7 +284,7 @@ export function createToneExtractor({
     return {
       provider: typeof selection?.provider === 'string' ? selection.provider : '',
       model: typeof selection?.model === 'string' ? selection.model : '',
-      reasoningEffort: typeof selection?.reasoningEffort === 'string' ? selection.reasoningEffort : '',
+      reasoningEffort: typeof selection?.reasoningEffort === 'string' ? selection.reasoningEffort.trim() : '',
     }
   }
 
@@ -248,17 +306,29 @@ export function createToneExtractor({
     return { available: true, provider, model, canFetch }
   }
 
-  /** 抓正文：走宿主抓取策略（白名单、大小、超时都在那一层），插件不自己出网。 */
-  const fetchSource = async (url, signal) => {
+  /**
+   * 抓正文：走宿主抓取策略（白名单、大小、超时都在那一层），插件不自己出网。
+   * 与取消/超时赛跑：即使 web.fetch 不响应 abort，整次提炼也能按 timeout / aborted 收敛。
+   */
+  const fetchSource = async (url, signal, aborted, classify) => {
     const web = read(getWeb)
     if (typeof web?.fetch !== 'function') throw coded('fetch-unavailable')
     let result
     try {
-      result = await web.fetch({ url }, signal)
-    } catch {
-      // 抓取失败的细节（白名单拒绝、反爬、超时）不往界面上抛：统一一句「打不开」更可行动。
-      throw coded('fetch-failed')
+      result = await Promise.race([Promise.resolve().then(() => web.fetch({ url }, signal)), aborted])
+    } catch (error) {
+      // abort 的失败码已经由 aborted 给出（timeout / aborted）；其他抓取细节才统一成「打不开」。
+      if (error?.[CODED] === true) throw error
+      // 宿主抓取层自己超时用 WebError code='WEB_FETCH_TIMEOUT' 报出来，明确归为 timeout；
+      // 其余失败细节（白名单拒绝、反爬等）不往界面上抛，统一归成 fetch-failed。
+      // 仍通过 classify：若这次是宿主超时前我们已被外部取消，保留 aborted 分类。
+      const fallback = error?.code === 'WEB_FETCH_TIMEOUT' ? 'timeout' : 'fetch-failed'
+      throw coded(classify(fallback))
     }
+    // DSH WebFetchResult 的 statusCode 是真实契约：只接受 2xx（200–299）。
+    // 403 / 404 / 500 即使正文非空也可能是错误页，不能送进模型；缺省或非整数同样拒绝。
+    const statusCode = result?.statusCode
+    if (!Number.isInteger(statusCode) || statusCode < 200 || statusCode > 299) throw coded('fetch-failed')
     const body = result?.body
     if (body === null || body === undefined || typeof body.content !== 'string') throw coded('fetch-failed')
     const content = body.kind === 'html' ? htmlToText(body.content) : body.content
@@ -277,23 +347,45 @@ export function createToneExtractor({
     if (typeof llm?.stream !== 'function') throw coded('llm-unavailable')
     const { provider, model, reasoningEffort } = readSelection()
     if (provider === '' || model === '') throw coded('model-unavailable')
+    // 预中止的 signal 不会有新的 abort 事件：先查一次，不启动计时器、不抓取、不调模型。
+    if (signal?.aborted) throw coded('aborted')
     const controller = new AbortController()
     let timedOut = false
+    let cancelled = false
+    let rejectAbort
+    const aborted = new Promise((_, reject) => { rejectAbort = reject })
+    // 操作先完成时 aborted 永远不会被拒绝；先挂一个空 catch，避免任何情况下留下未处理的 rejection。
+    aborted.catch(() => {})
     const timer = setTimeout(() => {
+      if (timedOut || cancelled) return
       timedOut = true
       controller.abort()
+      rejectAbort(coded('timeout'))
     }, timeoutMs)
-    const relay = () => controller.abort()
+    const relay = () => {
+      if (timedOut || cancelled) return
+      cancelled = true
+      controller.abort()
+      rejectAbort(coded('aborted'))
+    }
+    /** 非业务异常统一归类：超时 → timeout；主动取消 → aborted；其余按调用方的兜底码。 */
+    const classify = (fallback) => (timedOut ? 'timeout' : cancelled || signal?.aborted ? 'aborted' : fallback)
     try {
-      if (typeof signal?.addEventListener === 'function') signal.addEventListener('abort', relay, { once: true })
+      if (typeof signal?.addEventListener === 'function') {
+        signal.addEventListener('abort', relay, { once: true })
+        if (signal.aborted) relay()
+      }
+      if (cancelled) throw coded('aborted')
       let source = typeof text === 'string' ? text.trim() : ''
       if (source === '') {
         if (typeof url !== 'string' || url.trim() === '') throw coded('bad-request')
-        source = (await fetchSource(url.trim(), controller.signal)).trim()
+        source = (await fetchSource(url.trim(), controller.signal, aborted, classify)).trim()
       }
       // 两条路径都要截：直接贴进来的文字同样可能几十万字。
       source = source.slice(0, maxSourceChars)
       if (source === '') throw coded('empty-source')
+      // 抓取完成到调模型之间也可能刚被取消：不要在已取消后再启动一次模型请求。
+      if (cancelled) throw coded('aborted')
 
       const request = {
         provider,
@@ -304,23 +396,19 @@ export function createToneExtractor({
         maxTokens,
         signal: controller.signal,
       }
-      if (typeof reasoningEffort === 'string') request.reasoningEffort = reasoningEffort
+      // 宿主没选 / 空串时不发送该字段：发给适配器一个空值会被当成非法档位。
+      if (reasoningEffort !== '') request.reasoningEffort = reasoningEffort
 
-      const parts = []
-      let failure = ''
-      for await (const chunk of llm.stream(request)) {
-        if (chunk?.type === 'text-delta' && typeof chunk.text === 'string') parts.push(chunk.text)
-        else if (chunk?.type === 'finish' && (chunk.reason?.kind === 'error' || chunk.reason?.kind === 'aborted')) {
-          failure = chunk.reason.kind
-        }
-      }
+      const { parts, failure } = await consumeStream(llm.stream(request), aborted)
       if (failure === 'aborted') throw coded(timedOut ? 'timeout' : 'aborted')
       if (failure === 'error') throw coded('model-failed')
       const parsed = parseExtraction(parts.join(''))
       return { ...parsed, model: `${provider}/${model}` }
     } catch (error) {
-      if (error?.code !== undefined) throw error
-      throw coded(timedOut ? 'timeout' : 'model-failed')
+      // 只透传我们自己用 coded() 构造的业务错误；DOMException 的数字 code（20 / 23）
+      // 与适配器的任意异常一样，按取消/超时/模型失败重新归类。
+      if (error?.[CODED] === true) throw error
+      throw coded(classify('model-failed'))
     } finally {
       clearTimeout(timer)
       if (typeof signal?.removeEventListener === 'function') signal.removeEventListener('abort', relay)

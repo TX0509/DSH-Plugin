@@ -29,6 +29,24 @@ const INVOCATION = { modelInvocable: true, userInvocable: true }
 const SOURCE = 'custom'
 
 /**
+ * 注册表接受的严格 kebab 名：小写字母 / 数字，单连字符分隔，不许首尾或连续连字符。
+ * 名字或说明不合格的池条目必须在这里就滤掉——一条坏条目不能把整个技能注册表拖垮。
+ */
+export const POOL_SKILL_NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/u
+
+/** 池条目是否够格交给注册表：已启用、名字严格 kebab、说明非空且正文路径可用。 */
+function isUsableEntry(entry) {
+  if (entry === null || typeof entry !== 'object' || entry.enabled !== true) return false
+  if (typeof entry.name !== 'string' || !POOL_SKILL_NAME.test(entry.name)) return false
+  // readPool 在 frontmatter 声明名不合规 / 缺失时会回退成目录名展示；原始声明仍要过同一关，
+  // 不能让非法或缺失的声明被回退后的合法目录名“洗白”进注册表。
+  if (entry.declaredName !== undefined && (typeof entry.declaredName !== 'string' || !POOL_SKILL_NAME.test(entry.declaredName))) return false
+  if (typeof entry.description !== 'string' || entry.description.trim() === '') return false
+  if (typeof entry.path !== 'string' || entry.path.trim() === '') return false
+  return true
+}
+
+/**
  * 把 SKILL.md 拆成 frontmatter 与正文。
  * 与 index.js / pool.js 各有一份小的：三处互相 import 会成环，而这段逻辑只有十来行。
  */
@@ -74,7 +92,8 @@ export function createPoolSkillProvider(pool) {
       const seen = new Set()
       const out = []
       for (const entry of entries) {
-        if (entry === null || typeof entry !== 'object' || entry.enabled !== true || typeof entry.name !== 'string') continue
+        // 先逐条校验再按名字去重：坏条目既不进候选，也不占用同名位置。
+        if (!isUsableEntry(entry)) continue
         if (seen.has(entry.name)) continue
         seen.add(entry.name)
         out.push(entry)
@@ -97,6 +116,7 @@ export function createPoolSkillProvider(pool) {
      */
     async get(candidate) {
       const name = typeof candidate?.name === 'string' ? candidate.name : ''
+      if (name === '') return undefined
       const entry = enabledEntries().find((item) => item.name === name)
       if (entry === undefined) return undefined
       let raw

@@ -119,6 +119,19 @@ function realpathForCompare(target) {
   }
 }
 
+/**
+ * lstat 的安全版本：只有 ENOENT/ENOTDIR 表示「这里什么都没有」。
+ * 悬空的符号链接 lstat 仍会成功返回链接自己的信息，不能被 existsSync 的 false 骗过去。
+ */
+function lstatOrNull(target) {
+  try {
+    return lstatSync(target)
+  } catch (error) {
+    if (error?.code === 'ENOENT' || error?.code === 'ENOTDIR') return null
+    throw error
+  }
+}
+
 /** 比较两个路径是否同一个（Windows 大小写不敏感）。 */
 function samePath(left, right) {
   const normalize = (value) => (process.platform === 'win32' ? resolve(value).toLowerCase() : resolve(value))
@@ -753,6 +766,7 @@ function page(args) {
   // 先校验输出路径再渲染：渲染器会直接写到 --out 指向的位置，
   // 允许它指向 article.md / annotations.json、符号链接或项目外，就等于允许毁掉输入。
   const outPath = isAbsolute(outFile) ? outFile : join(projectDir, outFile)
+  const outEntry = lstatOrNull(outPath)
   // 先判“是不是输入文件”，报错才能说清是哪一条；否则只会得到一句“必须以 .html 结尾”。
   const projectReal = realpathForCompare(projectDir)
   const articleReal = realpathForCompare(article)
@@ -766,8 +780,8 @@ function page(args) {
     err(`--out 必须以 .html 结尾（收到：${outFile}）`)
     return 2
   }
-  // 已存在的符号链接一律拒绝：realpath 之后可能指到项目外或源稿上，--force 也不行。
-  if (existsSync(outPath) && lstatSync(outPath).isSymbolicLink()) {
+  // 已存在的符号链接（包括悬空链接）一律拒绝：realpath 之后可能指到项目外或源稿上，--force 也不行。
+  if (outEntry !== null && outEntry.isSymbolicLink()) {
     err(`--out 指向符号链接，拒绝写入：符号链接可能把内容写到项目外或源稿上（${shortenPath(outPath)}）`)
     return 2
   }
@@ -775,11 +789,11 @@ function page(args) {
     err(`--out 必须落在项目目录内（项目：${shortenPath(projectReal)}；收到：${shortenPath(outReal)}）`)
     return 2
   }
-  if (existsSync(outPath) && values.force !== true) {
+  if (outEntry !== null && values.force !== true) {
     err(`--out 目标已存在，拒绝覆盖：${shortenPath(outPath)}（确认覆盖项目内这个普通文件时加 --force）`)
     return 2
   }
-  if (existsSync(outPath) && !lstatSync(outPath).isFile()) {
+  if (outEntry !== null && !outEntry.isFile()) {
     err(`--force 只允许覆盖项目内的普通文件（${shortenPath(outPath)} 不是普通文件）`)
     return 2
   }
@@ -862,6 +876,58 @@ function cardsUsage() {
   out('  --seed         没有 index.html 时从 seed 模板拷一份，退出码 3 表示「只拷了模板、还没渲染」')
 }
 
+/**
+ * 渲染前递归检查 output：只允许真实目录与普通文件。
+ * 已存在的 output/xhs-01.png 若是符号链接，渲染器 writeFileSync 会顺着链接覆盖外部文件；
+ * 这里用 lstat 不跟随链接，任何符号链接 / FIFO / socket / 设备文件都拒绝。
+ */
+function inspectOutputTree(dir, taskReal) {
+  const pending = [dir]
+  while (pending.length > 0) {
+    const current = pending.pop()
+    let names
+    try {
+      names = readdirSync(current)
+    } catch (error) {
+      return { ok: false, detail: `无法读取目录 ${shortenPath(current)}（${error.code ?? error.message}）` }
+    }
+    for (const name of names) {
+      const full = join(current, name)
+      const entry = lstatOrNull(full)
+      if (entry === null) continue
+      if (entry.isSymbolicLink()) return { ok: false, detail: `符号链接 ${shortenPath(full)}` }
+      if (entry.isDirectory()) {
+        if (!isInsideDir(taskReal, realpathForCompare(full))) {
+          return { ok: false, detail: `逃出任务目录的目录 ${shortenPath(full)}` }
+        }
+        pending.push(full)
+        continue
+      }
+      if (!entry.isFile()) return { ok: false, detail: `非常规文件 ${shortenPath(full)}` }
+    }
+  }
+  return { ok: true }
+}
+
+/** 真实 renderer 会在 taskDir 里写 `.render-*.html`：若已有同名符号链接，写入会穿到任务外。 */
+function findUnsafeRenderTemp(taskDir) {
+  let names
+  try {
+    names = readdirSync(taskDir)
+  } catch (error) {
+    return { ok: false, name: '', path: taskDir, detail: `无法读取任务目录（${error.code ?? error.message}）` }
+  }
+  for (const name of names) {
+    if (!/^\.render-.*\.html$/iu.test(name)) continue
+    const full = join(taskDir, name)
+    const entry = lstatOrNull(full)
+    if (entry === null) continue
+    if (entry.isSymbolicLink()) return { ok: false, name, path: full, detail: '符号链接' }
+    if (!entry.isFile()) return { ok: false, name, path: full, detail: '非常规文件' }
+  }
+  return { ok: true }
+}
+
 function cards(args) {
   const { values, positional } = parseFlags(args, {
     'no-validate': { type: 'boolean' },
@@ -890,8 +956,27 @@ function cards(args) {
   }
   const cardRoot = join(guizangRoot, 'skills', 'guizang-social-card-skill')
   const indexFile = join(taskDir, 'index.html')
+  if (!existsSync(taskDir)) {
+    err(`任务目录不存在：${shortenPath(taskDir)}`)
+    return 1
+  }
+  const taskReal = realpathForCompare(taskDir)
+  // index.html 是渲染器读取/生成的入口：悬空或指向别处的符号链接都可能把内容写到任务外。
+  const indexEntry = lstatOrNull(indexFile)
+  if (indexEntry !== null && indexEntry.isSymbolicLink()) {
+    err(`index.html 是符号链接，拒绝读写：${shortenPath(indexFile)}（请换成任务目录内的普通文件）`)
+    return 2
+  }
+  if (!isInsideDir(taskReal, realpathForCompare(indexFile))) {
+    err(`index.html 必须落在任务目录内（任务：${shortenPath(taskReal)}；收到：${shortenPath(indexFile)}）`)
+    return 2
+  }
+  if (indexEntry !== null && !indexEntry.isFile()) {
+    err(`index.html 不是普通文件：${shortenPath(indexFile)}`)
+    return 2
+  }
 
-  if (!existsSync(indexFile)) {
+  if (indexEntry === null) {
     const template = join(cardRoot, 'assets', seed === 'swiss' ? 'template-swiss-card.html' : 'template-editorial-card.html')
     if (!existsSync(template)) {
       err(`找不到 seed 模板：${template}`)
@@ -927,8 +1012,47 @@ function cards(args) {
     out('')
   }
 
+  const renderTemp = findUnsafeRenderTemp(taskDir)
+  if (!renderTemp.ok) {
+    err(`任务目录里的 ${renderTemp.name} 是${renderTemp.detail}，拒绝渲染：${shortenPath(renderTemp.path)}（渲染器会写这个临时文件，可能写到任务外）`)
+    return 2
+  }
   const outputDir = join(taskDir, 'output')
+  // output 目录同样不能是符号链接（含悬空链接），否则渲染器会顺着链接写到任务外。
+  const outputEntry = lstatOrNull(outputDir)
+  if (outputEntry !== null && outputEntry.isSymbolicLink()) {
+    err(`output 是符号链接，拒绝写入：${shortenPath(outputDir)}（请换成任务目录内的普通目录）`)
+    return 2
+  }
+  if (outputEntry !== null && !outputEntry.isDirectory()) {
+    err(`output 已存在但不是目录：${shortenPath(outputDir)}`)
+    return 2
+  }
+  if (!isInsideDir(taskReal, realpathForCompare(outputDir))) {
+    err(`output 必须落在任务目录内（任务：${shortenPath(taskReal)}；收到：${shortenPath(outputDir)}）`)
+    return 2
+  }
   mkdirSync(outputDir, { recursive: true })
+  const createdEntry = lstatOrNull(outputDir)
+  if (createdEntry === null || createdEntry.isSymbolicLink() || !createdEntry.isDirectory()) {
+    err(`output 不是任务目录内的普通目录：${shortenPath(outputDir)}`)
+    return 2
+  }
+  let outputReal
+  try {
+    outputReal = realpathSync(outputDir)
+  } catch {
+    outputReal = resolve(outputDir)
+  }
+  if (!isInsideDir(taskReal, outputReal)) {
+    err(`output 的真实路径必须落在任务目录内（任务：${shortenPath(taskReal)}；收到：${shortenPath(outputReal)}）`)
+    return 2
+  }
+  const outputScan = inspectOutputTree(outputDir, taskReal)
+  if (!outputScan.ok) {
+    err(`output 内存在${outputScan.detail}，拒绝渲染：渲染器会覆盖已有文件，可能把产物写到任务目录外`)
+    return 2
+  }
   const rendered = spawnSync(nodeBin, [join(cardRoot, 'scripts', 'render.mjs'), '.', '--out', 'output'], {
     cwd: taskDir,
     encoding: 'utf8',
@@ -936,6 +1060,13 @@ function cards(args) {
     windowsHide: true,
   })
   if (rendered.status !== 0) return rendered.status ?? 1
+
+  // 渲染后再查一次：产物只能是任务目录内的普通文件/真实目录。
+  const outputAfter = inspectOutputTree(outputDir, taskReal)
+  if (!outputAfter.ok) {
+    err(`渲染后 output 内出现${outputAfter.detail}，拒绝交付：可能写到任务目录外`)
+    return 2
+  }
 
   // 渲染命令 exit 0 不代表真有产物：output 里一张 PNG 都没有时不能报成功。
   const pngs = listPngFiles(outputDir)

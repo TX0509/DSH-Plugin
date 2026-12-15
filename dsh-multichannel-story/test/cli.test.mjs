@@ -277,6 +277,41 @@ test('page --out 指向符号链接时拒绝，且链接目标不被改写', (t)
   assert.equal(readFileSync(join(dir, 'article.md'), 'utf8'), before, '符号链接不能把渲染结果写到源稿上')
 })
 
+test('page --out 指向悬空符号链接时也拒绝（--force 同样不行），链接目标不会被创建', (t) => {
+  if (process.platform === 'win32') {
+    t.skip('Windows 创建符号链接需要额外权限')
+    return
+  }
+  const dir = makeProject(t)
+  const gz = makeFakeGuizangRoot(t)
+  const outside = makeTempDir(t, 'mcs-outside-')
+  const victim = join(outside, 'victim.html')
+  symlinkSync(victim, join(dir, 'dangling.html'))
+
+  for (const extra of [[], ['--force']]) {
+    const { code, output } = run(['page', dir, '--out', 'dangling.html', ...extra], { GZ_ROOT: gz, FAKE_RENDER_MODE: 'ok' })
+    assert.equal(code, 2, output)
+    assert.match(output, /符号链接/u)
+    assert.ok(!existsSync(victim), '不能顺着悬空链接在项目外创建文件')
+  }
+})
+
+test('page --out 通过符号链接目录逃出项目时拒绝（真实路径包含校验）', (t) => {
+  if (process.platform === 'win32') {
+    t.skip('Windows 创建符号链接需要额外权限')
+    return
+  }
+  const dir = makeProject(t)
+  const gz = makeFakeGuizangRoot(t)
+  const outside = makeTempDir(t, 'mcs-outside-')
+  symlinkSync(outside, join(dir, 'linked-out'), process.platform === 'win32' ? 'junction' : 'dir')
+
+  const { code, output } = run(['page', dir, '--out', 'linked-out/escape.html'], { GZ_ROOT: gz, FAKE_RENDER_MODE: 'ok' })
+  assert.equal(code, 2, output)
+  assert.match(output, /项目目录内/u)
+  assert.ok(!existsSync(join(outside, 'escape.html')), '不能通过链接目录写到项目外')
+})
+
 test('page 打印的是导出 argv（JSON），不是可粘贴的 shell 命令', (t) => {
   const dir = makeProject(t)
   const gz = makeFakeGuizangRoot(t)
@@ -320,7 +355,7 @@ test('brand --tokens 输出三个颜色 token；与 --apply 互斥', (t) => {
 // ---------------------------------------------------------------- cards
 
 /** 假的 guizang 插件根：卡片渲染/校验都用桩，避免依赖 playwright 与真实模板。 */
-function makeFakeCardRoot(t, { validate } = {}) {
+function makeFakeCardRoot(t, { validate, extraRender = [] } = {}) {
   const root = makeTempDir(t, 'mcs-gz-card-')
   const cardRoot = join(root, 'skills', 'guizang-social-card-skill')
   mkdirSync(join(cardRoot, 'scripts'), { recursive: true })
@@ -332,6 +367,7 @@ function makeFakeCardRoot(t, { validate } = {}) {
     'import { join } from "node:path"',
     'mkdirSync(join(process.cwd(), "output"), { recursive: true })',
     `writeFileSync(join(process.cwd(), "output", "xhs-01.png"), Buffer.from("${png.toString('base64')}", "base64"))`,
+    ...extraRender,
   ].join('\n'), 'utf8')
   if (validate !== false) {
     writeFileSync(join(cardRoot, 'validate-social-deck.mjs'), 'process.exit(0)\n', 'utf8')
@@ -372,6 +408,160 @@ test('cards：只有 seed 模板时退出码 3（未渲染 ≠ 成功）', (t) =
   assert.equal(code, 3, output)
   assert.match(output, /未渲染/u)
   assert.ok(existsSync(join(task, 'index.html')))
+})
+
+test('cards：index.html 是悬空符号链接时拒绝，链接目标不会被创建', (t) => {
+  if (process.platform === 'win32') {
+    t.skip('Windows 创建符号链接需要额外权限')
+    return
+  }
+  const gz = makeFakeCardRoot(t)
+  const task = makeTempDir(t, 'mcs-cards-')
+  const outside = makeTempDir(t, 'mcs-cards-outside-')
+  const victim = join(outside, 'victim.html')
+  symlinkSync(victim, join(task, 'index.html'))
+
+  const { code, output } = run(['cards', task], { GZ_ROOT: gz })
+  assert.equal(code, 2, output)
+  assert.match(output, /index\.html.*符号链接/u)
+  assert.ok(!existsSync(victim), '不能顺着悬空的 index.html 链接把模板写到任务外')
+  assert.ok(!existsSync(join(task, 'output')), '拒绝后不应继续创建 output 目录')
+})
+
+test('cards：index.html 是指向任务外的有效符号链接时也拒绝', (t) => {
+  if (process.platform === 'win32') {
+    t.skip('Windows 创建符号链接需要额外权限')
+    return
+  }
+  const gz = makeFakeCardRoot(t)
+  const task = makeTempDir(t, 'mcs-cards-')
+  const outside = makeTempDir(t, 'mcs-cards-outside-')
+  const victim = join(outside, 'page.html')
+  writeFileSync(victim, '<html><body><p>外部页面</p></body></html>', 'utf8')
+  symlinkSync(victim, join(task, 'index.html'))
+
+  const { code, output } = run(['cards', task], { GZ_ROOT: gz })
+  assert.equal(code, 2, output)
+  assert.match(output, /index\.html.*符号链接/u)
+  assert.equal(readFileSync(victim, 'utf8'), '<html><body><p>外部页面</p></body></html>')
+})
+
+test('cards：output 目录是符号链接（含悬空链接）时拒绝，不往链接目标写 PNG', (t) => {
+  if (process.platform === 'win32') {
+    t.skip('Windows 创建符号链接需要额外权限')
+    return
+  }
+  const gz = makeFakeCardRoot(t)
+
+  // 悬空链接：旧实现用 existsSync 会误判为不存在，然后在链接目标处建目录/写文件。
+  const danglingTask = makeTempDir(t, 'mcs-cards-')
+  writeFileSync(join(danglingTask, 'index.html'), '<html><body><p>正常文案</p></body></html>', 'utf8')
+  const danglingOutside = makeTempDir(t, 'mcs-cards-outside-')
+  const danglingTarget = join(danglingOutside, 'output')
+  symlinkSync(danglingTarget, join(danglingTask, 'output'))
+  const danglingRun = run(['cards', danglingTask], { GZ_ROOT: gz })
+  assert.equal(danglingRun.code, 2, danglingRun.output)
+  assert.match(danglingRun.output, /output.*符号链接/u)
+  assert.ok(!existsSync(danglingTarget), '悬空 output 链接的目标不应被创建')
+
+  // 指向已存在的外面目录：渲染器会顺着链接把 PNG 写到任务外。
+  const linkedTask = makeTempDir(t, 'mcs-cards-')
+  writeFileSync(join(linkedTask, 'index.html'), '<html><body><p>正常文案</p></body></html>', 'utf8')
+  const linkedOutside = makeTempDir(t, 'mcs-cards-outside-')
+  symlinkSync(linkedOutside, join(linkedTask, 'output'))
+  const linkedRun = run(['cards', linkedTask], { GZ_ROOT: gz })
+  assert.equal(linkedRun.code, 2, linkedRun.output)
+  assert.match(linkedRun.output, /output.*符号链接/u)
+  assert.ok(!existsSync(join(linkedOutside, 'xhs-01.png')), '不能写到任务目录外')
+})
+
+test('cards：output 内已有 PNG 是符号链接时拒绝渲染，链接目标不被写穿', (t) => {
+  if (process.platform === 'win32') {
+    t.skip('Windows 创建符号链接需要额外权限')
+    return
+  }
+  const marker = 'render-ran.txt'
+  const gz = makeFakeCardRoot(t, {
+    extraRender: [`writeFileSync(join(process.cwd(), "${marker}"), "ran")`],
+  })
+  const task = makeTempDir(t, 'mcs-cards-')
+  writeFileSync(join(task, 'index.html'), '<html><body><p>正常文案</p></body></html>', 'utf8')
+  const outside = makeTempDir(t, 'mcs-cards-outside-')
+  const victim = join(outside, 'victim.png')
+  writeFileSync(victim, '外部文件不能被覆盖', 'utf8')
+  mkdirSync(join(task, 'output'), { recursive: true })
+  symlinkSync(victim, join(task, 'output', 'xhs-01.png'))
+
+  const { code, output } = run(['cards', task], { GZ_ROOT: gz })
+  assert.equal(code, 2, output)
+  assert.match(output, /output.*符号链接|符号链接.*xhs-01\.png/u)
+  assert.equal(readFileSync(victim, 'utf8'), '外部文件不能被覆盖', 'renderer 不能顺着 output/xhs-01.png 覆盖外部文件')
+  assert.ok(!existsSync(join(task, marker)), '发现符号链接后不应再启动渲染器')
+})
+
+test('cards：output 子目录里的符号链接也会被递归发现并拒绝', (t) => {
+  if (process.platform === 'win32') {
+    t.skip('Windows 创建符号链接需要额外权限')
+    return
+  }
+  const gz = makeFakeCardRoot(t)
+  const task = makeTempDir(t, 'mcs-cards-')
+  writeFileSync(join(task, 'index.html'), '<html><body><p>正常文案</p></body></html>', 'utf8')
+  const outside = makeTempDir(t, 'mcs-cards-outside-')
+  const victim = join(outside, 'victim.png')
+  writeFileSync(victim, '外部文件不能被覆盖', 'utf8')
+  mkdirSync(join(task, 'output', 'nested'), { recursive: true })
+  symlinkSync(victim, join(task, 'output', 'nested', 'xhs-02.png'))
+
+  const { code, output } = run(['cards', task], { GZ_ROOT: gz })
+  assert.equal(code, 2, output)
+  assert.match(output, /符号链接.*nested/u)
+  assert.equal(readFileSync(victim, 'utf8'), '外部文件不能被覆盖')
+  assert.ok(!existsSync(join(task, 'output', 'xhs-01.png')), '拒绝后不应继续渲染')
+})
+
+test('cards：output 内存在非常规文件（FIFO）时拒绝渲染', (t) => {
+  if (process.platform === 'win32') {
+    t.skip('Windows 不适用 FIFO 用例')
+    return
+  }
+  const task = makeTempDir(t, 'mcs-cards-')
+  writeFileSync(join(task, 'index.html'), '<html><body><p>正常文案</p></body></html>', 'utf8')
+  mkdirSync(join(task, 'output'), { recursive: true })
+  const fifo = join(task, 'output', 'pipe.png')
+  const made = spawnSync('mkfifo', [fifo], { encoding: 'utf8', windowsHide: true })
+  if (made.status !== 0) {
+    t.skip('本机没有可用的 mkfifo')
+    return
+  }
+  const gz = makeFakeCardRoot(t)
+  const { code, output } = run(['cards', task], { GZ_ROOT: gz })
+  assert.equal(code, 2, output)
+  assert.match(output, /非常规文件/u)
+  assert.ok(!existsSync(join(task, 'output', 'xhs-01.png')))
+})
+
+test('cards：taskDir 下的 .render-*.html 是符号链接时拒绝渲染，链接目标不被写', (t) => {
+  if (process.platform === 'win32') {
+    t.skip('Windows 创建符号链接需要额外权限')
+    return
+  }
+  const gz = makeFakeCardRoot(t, {
+    // 等价于真实 renderer：把中间 HTML 写到 cwd 下的 .render-*.html（writeFileSync 会跟随符号链接）。
+    extraRender: ['writeFileSync(join(process.cwd(), ".render-case.html"), "<html>临时渲染</html>")'],
+  })
+  const task = makeTempDir(t, 'mcs-cards-')
+  writeFileSync(join(task, 'index.html'), '<html><body><p>正常文案</p></body></html>', 'utf8')
+  const outside = makeTempDir(t, 'mcs-cards-outside-')
+  const victim = join(outside, 'victim.html')
+  writeFileSync(victim, '外部 HTML 不能被覆盖', 'utf8')
+  symlinkSync(victim, join(task, '.render-case.html'))
+
+  const { code, output } = run(['cards', task], { GZ_ROOT: gz })
+  assert.equal(code, 2, output)
+  assert.match(output, /\.render-case\.html.*符号链接/u)
+  assert.equal(readFileSync(victim, 'utf8'), '外部 HTML 不能被覆盖')
+  assert.ok(!existsSync(join(task, 'output')), '拒绝后不应创建 output 或启动渲染器')
 })
 
 // ---------------------------------------------------------------- verify

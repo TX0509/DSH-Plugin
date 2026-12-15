@@ -621,10 +621,11 @@ export function createWorksRouter({ store, requestRejection, hot = createHotServ
     // GET 一次回两份清单，客户端不必发两个请求；POST 的 save / remove 成功时直接回最新清单，
     // 界面不会出现「存了但还显示旧的」。语气库是增强项：内置文件坏了只少一组选项，不回 500。
     if (rest === '/api/tones') {
+      // 能不能用模型抽取：界面据此决定文字 / 作品 / 链接三条来源各走哪条路。每次现问，不缓存。
+      // GET 与 POST（save / remove）都带上这个字段：客户端会用响应里的清单整体替换本地状态，
+      // POST 若不带，保存/删除一次语气后界面就会误以为模型能力消失，直到重新 GET 才恢复。
+      const extract = toneExtractor === null ? { available: false, canFetch: false } : toneExtractor.capability()
       if (req.method === 'GET') {
-        // 顺带回一句「能不能用模型抽取」：界面据此决定文字 / 作品 / 链接三条来源各走哪条路
-        // （模型 / 本地统计 / Agent）。能力是现问的（宿主可能后配模型），不缓存。
-        const extract = toneExtractor === null ? { available: false, canFetch: false } : toneExtractor.capability()
         try {
           return sendJson(res, 200, { ...tones.list(), extract })
         } catch {
@@ -654,8 +655,14 @@ export function createWorksRouter({ store, requestRejection, hot = createHotServ
         const text = typeof body?.text === 'string' ? body.text : ''
         if (url === '' && text.trim() === '') return sendJson(res, 400, { error: 'bad-request' })
         if (url !== '' && !/^https?:\/\//iu.test(url)) return sendJson(res, 400, { error: 'bad-url' })
+        // 浏览器取消/超时断开后，宿主侧也要中止抓取和模型调用，别让已放弃的请求继续消耗额度。
+        const controller = new AbortController()
+        const abortOnClose = () => {
+          if (res.writableEnded !== true) controller.abort()
+        }
+        if (typeof res.once === 'function') res.once('close', abortOnClose)
         try {
-          const extracted = await toneExtractor.run({ url, text })
+          const extracted = await toneExtractor.run({ url, text, signal: controller.signal })
           return sendJson(res, 200, { ok: true, ...extracted })
         } catch (error) {
           const code = typeof error?.code === 'string' ? error.code : 'model-failed'
@@ -667,6 +674,8 @@ export function createWorksRouter({ store, requestRejection, hot = createHotServ
                 ? 503
                 : 502
           return sendJson(res, status, { error: code })
+        } finally {
+          if (typeof res.off === 'function') res.off('close', abortOnClose)
         }
       }
 
@@ -690,7 +699,7 @@ export function createWorksRouter({ store, requestRejection, hot = createHotServ
               : /^(?:bad-|name-too-long|hint-too-long|body-too-(?:short|long)|too-many|file-(?:unreadable|too-large)|empty|too-long)/u.test(result.error) ? 400 : 500
           return sendJson(res, status, { error: result.error })
         }
-        return sendJson(res, 200, result)
+        return sendJson(res, 200, action === 'save' || action === 'remove' ? { ...result, extract } : result)
       } catch {
         return sendJson(res, 500, { error: 'failed' })
       }
@@ -867,6 +876,10 @@ export function apply(ctx) {
         connection = undefined
       }
       if (typeof connection?.requestRejection !== 'function') {
+        // DSH 0.3+ 用 connection.admit()/WebRoute.auth 取代了旧的 requestRejection()；本插件的
+        // 路由注册显式声明 auth: 'required'，进入 handler 前由宿主 webServer 强制鉴权，
+        // 这不是“没有围栏”，不要误报成缺少 connection 服务。
+        if (typeof connection?.admit === 'function') return undefined
         if (!warnedNoFence) {
           warnedNoFence = true
           ctx.logger?.warn?.('dsh-multichannel-story: no connection service; works routes fall back to a same-origin fence only')
@@ -925,7 +938,7 @@ export function apply(ctx) {
         return result
       },
     })
-    const register = () => server.register({ kind: 'prefix', path: WORKS_BASE, handler: router })
+    const register = () => server.register({ kind: 'prefix', path: WORKS_BASE, auth: 'required', handler: router })
     // 子注入作用域自己有 effect 时优先用它：路由与试听用的 python 都随作用域销毁，
     // 而不是随整个插件（插件停用 / 升级时把还在跑的 python 收掉，别留最长 20 秒的后台任务）。
     const useScope = scope !== undefined && typeof scope.effect === 'function'

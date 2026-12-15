@@ -707,13 +707,55 @@ function formatRow(label, left, right) {
   return `  ${label.padEnd(12)} ${String(left).padStart(6)} → ${String(right).padStart(6)}  (${delta(left, right)})`
 }
 
-function main(argv) {
+/**
+ * 已知开关白名单：带值开关缺值/空值/以 `-` 开头都报错，未知开关也报错，
+ * 绝不把下一个 `--flag` 或 `-x` 当成目录名或 git ref；同时支持 `--flag=value` 写法。
+ */
+const CLI_SPEC = {
+  '--out': 'value',
+  '--against': 'value',
+  '--check': 'boolean',
+  '--measure': 'boolean',
+}
+
+export function parseCliArgs(argv) {
   const args = argv.slice(2)
-  const has = (flag) => args.includes(flag)
-  const value = (flag, fallback) => {
-    const index = args.indexOf(flag)
-    return index === -1 || args[index + 1] === undefined ? fallback : args[index + 1]
+  const flags = new Set()
+  const values = {}
+  for (let index = 0; index < args.length; index += 1) {
+    const token = args[index]
+    const eq = token.startsWith('--') ? token.indexOf('=') : -1
+    const name = eq === -1 ? token : token.slice(0, eq)
+    const inline = eq === -1 ? undefined : token.slice(eq + 1)
+    const kind = Object.hasOwn(CLI_SPEC, name) ? CLI_SPEC[name] : undefined
+    if (kind === undefined) throw new Error(`未知参数：${token}`)
+    if (kind === 'boolean') {
+      if (inline !== undefined) throw new Error(`${name} 是开关，不接受 = 值`)
+      flags.add(name)
+      continue
+    }
+    const value = inline !== undefined ? inline : args[(index += 1)]
+    if (value === undefined || value === '' || value.startsWith('-')) {
+      throw new Error(`${name} 需要一个值（不能为空，也不能以 - 开头）`)
+    }
+    values[name] = value
   }
+  return {
+    has: (flag) => flags.has(flag) || Object.hasOwn(values, flag),
+    value: (flag, fallback = '') => (Object.hasOwn(values, flag) ? values[flag] : fallback),
+  }
+}
+
+function main(argv) {
+  let cli
+  try {
+    cli = parseCliArgs(argv)
+  } catch (error) {
+    console.error(`错误：${error.message}`)
+    process.exitCode = 2
+    return
+  }
+  const { has, value } = cli
 
   const source = readFileSync(CLIENT_FILE, 'utf8')
   const outDir = resolve(value('--out', join(tmpdir(), 'mcs-preview')))

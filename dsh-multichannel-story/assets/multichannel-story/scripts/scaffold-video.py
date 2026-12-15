@@ -56,6 +56,7 @@ import math
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -325,7 +326,7 @@ def validate_scene(sc, index, width, height, proj):
             fail(f"{where}.photo 必须是非空字符串")
         if os.path.splitext(photo)[1].lower() not in PHOTO_EXTS:
             fail(f"{where}.photo 只接受图片扩展名 {'/'.join(PHOTO_EXTS)}（收到：{photo}）")
-        project_relative(proj, photo, f"{where}.photo")
+        project_relative(proj, photo, f"{where}.photo", must_exist=True)
     elif photo is not None and not isinstance(photo, str):
         fail(f"{where}.photo 必须是字符串")
     if photo_pos is not None:
@@ -672,6 +673,38 @@ def probe_duration(path):
         return None
 
 
+def _lstat_or_none(path):
+    try:
+        return os.lstat(path)
+    except FileNotFoundError:
+        return None
+    except OSError as error:
+        raise RuntimeError(f"无法检查路径 {path}：{error.strerror or error}") from None
+
+
+def _is_inside(root_real, target_real):
+    try:
+        return os.path.commonpath([root_real, target_real]) == root_real
+    except ValueError:  # Windows 跨盘符
+        return False
+
+
+def _makedirs_tracked(directory, root_real, created_dirs):
+    """创建目录并记录本次新建的目录（回滚时只删本次新建且已空的目录）。"""
+    missing = []
+    probe = directory
+    while probe and not os.path.lexists(probe):
+        missing.append(probe)
+        parent = os.path.dirname(probe)
+        if parent == probe:
+            break
+        probe = parent
+    os.makedirs(directory, exist_ok=True)
+    for path in reversed(missing):
+        if _is_inside(root_real, os.path.realpath(path)) and path not in created_dirs:
+            created_dirs.append(path)
+
+
 def check_preconditions(proj):
     """前置校验：工程存在、gsap 在、目录可写。全部通过才谈生成。"""
     if not os.path.isdir(proj):
@@ -681,34 +714,111 @@ def check_preconditions(proj):
         fail("工程里没有 assets/gsap.min.js —— 先 openmotion_create_project 创建工程")
     if not os.access(proj, os.W_OK):
         fail(f"工程目录不可写：{proj}")
+    root_real = os.path.realpath(proj)
     comp_dir = os.path.join(proj, "compositions")
-    if os.path.exists(comp_dir):
-        if not os.path.isdir(comp_dir):
+    try:
+        comp_entry = _lstat_or_none(comp_dir)
+    except RuntimeError as error:
+        fail(str(error))
+    if comp_entry is not None:
+        if stat.S_ISLNK(comp_entry.st_mode):
+            fail(f"compositions 不能是符号链接（普通或悬空链接都可能把生成文件写到工程外）：{comp_dir}")
+        if not stat.S_ISDIR(comp_entry.st_mode):
             fail(f"compositions 已存在但不是目录：{comp_dir}")
+        if not _is_inside(root_real, os.path.realpath(comp_dir)):
+            fail(f"compositions 的真实路径必须落在工程目录内：{comp_dir}")
         if not os.access(comp_dir, os.W_OK):
             fail(f"compositions 目录不可写：{comp_dir}")
 
 
 def commit_files(proj, files):
-    """先写工程内的临时目录，再逐个 os.replace 换上去；失败不会留下半套新文件。"""
+    """可回滚地提交工程文件：全部暂存后逐个替换，失败按逆序还原，成功再清备份。
+
+    入口 index.html 最后换：中途失败时旧入口仍可用。已存在的目标先挪进 stage 里的
+    备份目录，能原样保留文件内容/符号链接/目录；替换或读回阶段出错就逆序搬回去，
+    全新创建的目标则删掉。备份和暂存都在 stage 内，成功后随 stage 一起清理。
+    """
     stage = tempfile.mkdtemp(prefix=".scaffold-", dir=proj)
+    backup_dir = os.path.join(stage, "backup")
+    root_real = os.path.realpath(proj)
+    replaced = []
+    created_dirs = []
+    keep_stage = False
     try:
+        os.makedirs(backup_dir, exist_ok=True)
         for relative, content in files.items():
             target = os.path.join(stage, *relative.split("/"))
             os.makedirs(os.path.dirname(target), exist_ok=True)
             with open(target, "w", encoding="utf-8", newline="\n") as fh:
                 fh.write(content)
         # 入口 index.html 最后换：即使中途失败，旧入口仍然完整可用。
-        comp_dir = os.path.join(proj, "compositions")
-        os.makedirs(comp_dir, exist_ok=True)
-        for relative in files:
-            if not relative.startswith("compositions/"):
-                continue
-            os.replace(os.path.join(stage, *relative.split("/")),
-                       os.path.join(proj, *relative.split("/")))
-        os.replace(os.path.join(stage, "index.html"), os.path.join(proj, "index.html"))
+        ordered = [relative for relative in files if relative.startswith("compositions/")]
+        if "index.html" in files:
+            ordered.append("index.html")
+        ordered += [relative for relative in files if relative not in ordered]
+        # 写盘前逐个检查父目录：不允许任何一级是符号链接，真实路径必须在工程目录内。
+        for relative in ordered:
+            parts = relative.split("/")
+            current = proj
+            for part in parts[:-1]:
+                current = os.path.join(current, part)
+                entry = _lstat_or_none(current)
+                if entry is None:
+                    break
+                if stat.S_ISLNK(entry.st_mode):
+                    raise RuntimeError(f"父目录不能是符号链接：{os.path.relpath(current, proj)}")
+                if not stat.S_ISDIR(entry.st_mode):
+                    raise RuntimeError(f"父路径不是目录：{os.path.relpath(current, proj)}")
+            parent = os.path.dirname(os.path.join(proj, *parts))
+            if _lstat_or_none(parent) is not None and not _is_inside(root_real, os.path.realpath(parent)):
+                raise RuntimeError(f"目标父目录不在工程目录内：{os.path.relpath(parent, proj)}")
+            target = os.path.join(proj, *parts)
+            target_entry = _lstat_or_none(target)
+            if target_entry is not None and stat.S_ISDIR(target_entry.st_mode):
+                raise RuntimeError(f"目标不是普通文件：{relative}")
+        for slot, relative in enumerate(ordered):
+            target = os.path.join(proj, *relative.split("/"))
+            parent = os.path.dirname(target)
+            if not os.path.lexists(parent):
+                _makedirs_tracked(parent, root_real, created_dirs)
+            if not _is_inside(root_real, os.path.realpath(parent)):
+                raise RuntimeError(f"目标父目录不在工程目录内：{relative}")
+            backup = None
+            if os.path.lexists(target):
+                backup = os.path.join(backup_dir, f"{slot:03d}")
+                os.replace(target, backup)
+            replaced.append((relative, target, backup))
+            staged = os.path.join(stage, *relative.split("/"))
+            try:
+                os.replace(staged, target)
+            except OSError as error:
+                reason = error.strerror or str(error)
+                raise RuntimeError(f"替换 {relative} 失败：{reason}") from None
+    except Exception as error:
+        restore_failures = []
+        for relative, target, backup in reversed(replaced):
+            try:
+                if backup is not None:
+                    os.replace(backup, target)
+                elif os.path.lexists(target):
+                    os.remove(target)
+            except OSError as restore_error:
+                restore_failures.append(f"{relative}（{restore_error.strerror or restore_error}）")
+        if not restore_failures:
+            # 回滚掉本次新建的文件后，只删除本次新建且已空的目录（例如 compositions/）。
+            for directory in reversed(created_dirs):
+                try:
+                    os.rmdir(directory)
+                except OSError:
+                    pass
+        if restore_failures:
+            keep_stage = True
+            detail = "；".join(restore_failures)
+            fail(f"{error}；回滚也未完全成功：{detail}；原文件备份保留在 {stage}")
+        raise RuntimeError(f"写入工程文件失败，已回滚本次改动：{error}") from None
     finally:
-        shutil.rmtree(stage, ignore_errors=True)
+        if not keep_stage:
+            shutil.rmtree(stage, ignore_errors=True)
 
 
 def inline_fonts(proj):
@@ -791,7 +901,10 @@ def main():
     files = {"index.html": render_index(model)}
     for sc in scenes:
         files[f"compositions/{sc['id']}.html"] = render_scene(sc["id"], sc, model)
-    commit_files(proj, files)
+    try:
+        commit_files(proj, files)
+    except RuntimeError as error:
+        fail(str(error))
 
     print(f"✓ 生成 {len(scenes)} 个场景 + 根合成：{proj}")
     print(f"  时长 {num_text(model['duration'])}s / {model['width']}×{model['height']} / "

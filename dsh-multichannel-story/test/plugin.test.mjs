@@ -368,6 +368,7 @@ test('apply 把宿主 connection 的准入接到作品路由上', async (t) => {
   })
   apply(fake.ctx)
   assert.equal(routes.length, 1)
+  assert.equal(routes[0].auth, 'required', '路由要显式声明宿主鉴权，DSH 0.3 才会先认证再进入插件 handler')
   const res = fakeRes()
   await routes[0].handler(fakeReq({ url: `${WORKS_BASE}/api/works`, headers: { host: '127.0.0.1:1' } }), res)
   assert.equal(res.status, 401, '宿主说有会话才能读，就必须挡住')
@@ -1272,6 +1273,42 @@ test('语气路由：保存新建一条，落盘后 GET 能读到', async (t) =>
   await router(fakeReq({ url: `${WORKS_BASE}/api/tones`, headers: { host: '127.0.0.1:1' } }), listed)
   assert.deepEqual(listed.json().personal.map((tone) => tone.name), ['我的语气'])
   assert.equal(listed.json().builtin.length, savedBody.builtin.length, '内置那份不受写影响')
+})
+
+test('语气路由：POST save/remove 也回 extract，保存或删除不会把模型能力清掉', async (t) => {
+  const { router } = toneRouterFixture(t, { toneExtractor: fakeExtractor(async () => ({ name: 'x' })) })
+  const saved = fakeRes()
+  await router(postJson(`${WORKS_BASE}/api/tones`, { action: 'save', name: '我的语气', hint: '自用', body: '语'.repeat(120) }), saved)
+  assert.equal(saved.status, 200)
+  assert.deepEqual(saved.json().extract, { available: true, provider: 'deepseek-official', model: 'deepseek-v4-flash', canFetch: true })
+
+  const removed = fakeRes()
+  await router(postJson(`${WORKS_BASE}/api/tones`, { action: 'remove', id: saved.json().tone.id }), removed)
+  assert.equal(removed.status, 200)
+  assert.deepEqual(removed.json().extract, { available: true, provider: 'deepseek-official', model: 'deepseek-v4-flash', canFetch: true })
+})
+
+test('语气路由：客户端断开时把 abort 信号传给抽取器，不让模型调用继续空跑', async (t) => {
+  let seenSignal
+  const { router } = toneRouterFixture(t, {
+    toneExtractor: fakeExtractor(({ signal }) => {
+      seenSignal = signal
+      return new Promise((_resolve, reject) => {
+        signal.addEventListener('abort', () => reject(Object.assign(new Error('aborted'), { code: 'aborted' })), { once: true })
+      })
+    }),
+  })
+  const res = fakeRes()
+  const pending = router(postJson(`${WORKS_BASE}/api/tones`, { action: 'extract', url: 'https://example.com/a' }), res)
+  await new Promise((resolve) => setTimeout(resolve, 10))
+  assert.equal(seenSignal?.aborted, false, '请求进行中信号还未中止')
+
+  // 模拟浏览器超时/取消导致响应连接提前关闭（尚未 writableEnded）。
+  res.emit('close')
+  await pending
+  assert.equal(seenSignal.aborted, true, '客户端断开后必须 abort 抓取与模型调用')
+  assert.equal(res.status, 502)
+  assert.equal(res.json().error, 'aborted')
 })
 
 test('语气路由：校验失败回 400 且带上能对到界面文案的错误码', async (t) => {

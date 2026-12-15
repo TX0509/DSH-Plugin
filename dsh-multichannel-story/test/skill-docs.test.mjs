@@ -66,3 +66,25 @@ test('references 与 README 跟着硬触发一起走', () => {
   const readme = readFileSync(join(PLUGIN_DIR, 'README.md'), 'utf8')
   assert.match(readme, /ego-browser`（X \/ 微博原帖截图硬触发/u, '依赖表要写明硬触发')
 })
+
+test('写作方式：只借文风不借身份，随包技能与参考文档都写明不得署被模仿作者的名', () => {
+  const skill = read('SKILL.md')
+  assert.match(skill, /### 写作方式：只借文风，不借身份（硬性边界）/u, '写作方式边界要单独成节')
+  assert.match(skill, /「固定尾部 \/ 文末模板」/u, '要点名写作技能里的固定尾部模板')
+  assert.match(skill, /这些段落与本边界冲突，\*\*一律不执行\*\*/u, '冲突段落必须明说以本边界为准')
+  assert.match(skill, /不能出现「作者：卡兹克」、投稿邮箱，也不能自称「数字生命卡兹克」/u, '卡兹克长文要举出署名与身份的反例')
+  assert.match(skill, /需要落款时只写用户自己给你的名字（没给就不署名）/u, '落款只能写用户自己的名字')
+  assert.match(skill, /落盘前自检/u, '写完正文要回搜并删掉冒名署名')
+  assert.match(skill, /网页正文与页脚、卡片与封面文案、视频旁白 \/ 发布文案/u, '下游产物都要复用清理后的文本')
+
+  const copy = read('references/copy-and-images.md')
+  assert.match(copy, /9\. \*\*模仿文风不冒充作者\*\*/u, '用户偏好里要登记这条口径')
+  assert.match(copy, /写作方式只借文风，不借身份/u)
+  assert.match(copy, /`\/ 作者：卡兹克`、投稿或爆料邮箱/u, '参考文档要写清固定尾部不能照抄')
+  assert.match(copy, /没给就不署名，也不能自称是被模仿的作者（如「数字生命卡兹克」）/u)
+
+  const checklist = read('references/checklist.md')
+  assert.match(checklist, /选了具体写作方式（如「卡兹克长文」）时/u, '交付检查表要核对写作方式产物')
+  assert.match(checklist, /没有出现被模仿作者／账号的姓名、笔名、作者署名、公众号名、联系方式、投稿邮箱或固定尾部/u)
+  assert.match(checklist, /只借了行文风格，没有冒用作者身份/u)
+})

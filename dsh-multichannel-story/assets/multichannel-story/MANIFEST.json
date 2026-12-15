@@ -2,10 +2,10 @@
   "generatedBy": "scripts/sync-assets.mjs",
   "sourceSkill": "multichannel-story",
   "files": {
-    "SKILL.md": "fde7898fc2cd48b1d0debb68d306030134f63eee266aa54cf8e888934ba289da",
+    "SKILL.md": "9ab35390525bcf802e5b4e54bbd2fb3bd8916020d6b2b29011caf8e1b886014c",
     "references/cards.md": "5d91f79ef47d1a5481605116717e692ea381e2d9d6e193624235148cfe485a6b",
-    "references/checklist.md": "d78f984ea2635b7acf2b3b062b1eb7b0f50518314594cf96296b59dc44f83417",
-    "references/copy-and-images.md": "d09bae61d2576af89cadee04d13b8a672b4928a9bf53b1e8ab6f930664b57353",
+    "references/checklist.md": "18a708e976a5fda3d34419ca2cda2c83974410e320a1b58cf77fa4a68ee5bcc5",
+    "references/copy-and-images.md": "712a018b069767961af8849f2181da190004eba8e3809af4d4f402f55d3845c4",
     "references/fact-check.md": "59178214558ee08b076c7bcaf3bf9512ef670330a19d8aabdb60ecace7709192",
     "references/guizang-workflows.md": "fde7e153cafe7701f60c9575df7dde9d4d1914706bbcf9b7637516855f7cfce7",
     "references/page.md": "85a78db8d96d851f27904a139fa3633fb56a68f6c1d39b9b7150fc18368d8904",

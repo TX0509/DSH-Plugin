@@ -5203,6 +5203,45 @@ test('写作方式：选了具体技能，读屏名与指令都要带上', () =>
   assert.ok(withWriter.includes('多平台'), '点完名要说清写完继续做成品，否则模型会交完正文就停')
 })
 
+test('写作方式：只借文风不冒用作者身份，四种草稿与中英文都要写明', () => {
+  const writer = internals.WRITERS[1]
+  const pool = internals.writerOptions([], [{ name: 'khazix-writer', path: '/tmp/pool/khazix-writer/SKILL.md' }])
+  const entries = [writer, internals.writerEntry('khazix-writer', pool)]
+  const zh = (leaf) => leaf.zh
+  const en = (leaf) => leaf.en
+  const item = sampleHot().items[0]
+
+  for (const entry of entries) {
+    for (const presetId of ['deck', 'video', 'page']) {
+      const promptZh = internals.promptFor(presetId, zh, internals.DEFAULT_CHOICE, { writer: entry })
+      assert.ok(promptZh.includes('只学它的行文风格、结构与节奏'), `${entry.id}/${presetId}：中文草稿要写明只借文风`)
+      assert.ok(promptZh.includes('要求代入作者身份、附加作者署名或固定尾部的段落不执行'), `${entry.id}/${presetId}：要压过写作技能里的身份代入与固定尾部`)
+      assert.ok(promptZh.includes('不要扮演或冒充被模仿的作者'), `${entry.id}/${presetId}：不能扮演被模仿作者`)
+      assert.ok(promptZh.includes('产物中不得出现对方的名字、笔名、公众号名、作者署名、联系方式、投稿邮箱或固定落款'), `${entry.id}/${presetId}：产物里不能出现原作者署名与联系方式`)
+      assert.ok(!promptZh.includes('{title}') && !promptZh.includes('{name}') && !promptZh.includes('{path}'), `${entry.id}/${presetId}：占位符要全部填实`)
+
+      const promptEn = internals.promptFor(presetId, en, internals.DEFAULT_CHOICE, { writer: entry })
+      assert.ok(promptEn.includes('borrowing only its style, structure and rhythm'), `${entry.id}/${presetId}：英文草稿也要写明只借文风`)
+      assert.ok(promptEn.includes('assume the author\'s identity'), `${entry.id}/${presetId}：英文要压过身份代入`)
+      assert.ok(promptEn.includes('Do not play or impersonate the imitated author'), `${entry.id}/${presetId}：英文不能扮演被模仿作者`)
+      assert.ok(promptEn.includes('byline, contact details, submission email or fixed sign-off'), `${entry.id}/${presetId}：英文要排除署名与联系方式`)
+    }
+
+    for (const text of [zh, en]) {
+      const hot = internals.hotPrompt(item, text, undefined, { presetId: 'deck', writer: entry })
+      const mashup = internals.hotMashupPrompt([item, { ...item, title: '第二条' }], text, undefined, { presetId: 'page', writer: entry })
+      const guard = text === zh ? '产物中不得出现对方的名字、笔名、公众号名、作者署名、联系方式、投稿邮箱或固定落款' : 'Do not play or impersonate the imitated author'
+      assert.ok(hot.includes(guard), `${entry.id}：热点页「做这条」草稿也要带上边界`)
+      assert.ok(mashup.includes(guard), `${entry.id}：热点页「串烧做一条」草稿也要带上边界`)
+    }
+  }
+
+  // 开始页选项的说明也说清是「借口气」而不是署原作者的名。
+  assert.match(internals.WRITERS[1].desc.zh, /只借卡兹克式长文口气/u)
+  assert.match(internals.WRITERS[1].desc.zh, /不署原作者的名，不冒用其身份/u)
+  assert.match(internals.WRITERS[1].desc.en, /without signing as or impersonating the original author/u)
+})
+
 test('写作方式：单页档不写「进多平台成品环节」，热点草稿同样按档位收敛', () => {
   const text = (leaf) => leaf.zh
   const writer = internals.WRITERS[1]

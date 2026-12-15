@@ -96,22 +96,22 @@ window.__ModuleLoader__.load({
       writerLabel: { zh: '正文怎么写', en: 'Draft voice' },
       // 「按内容自动」这一项的名字在 WRITERS[0].title 里，这里不再复制一份。
       writerClause: {
-        zh: '写作已定：正文按「{title}」技能（{name}）写，写完再进多平台成品环节。',
-        en: 'Writing is set: draft the body with the {name} skill, then continue to the multi-platform deliverables.',
+        zh: '写作已定：正文按「{title}」技能（{name}）写，只学它的行文风格、结构与节奏；该技能里要求代入作者身份、附加作者署名或固定尾部的段落不执行，不要扮演或冒充被模仿的作者，产物中不得出现对方的名字、笔名、公众号名、作者署名、联系方式、投稿邮箱或固定落款。写完再进多平台成品环节。',
+        en: 'Writing is set: draft the body with the {name} skill, borrowing only its style, structure and rhythm; skip any part of that skill that asks you to assume the author\'s identity or append their byline or fixed sign-off. Do not play or impersonate the imitated author, and do not put their name, pen name, account name, byline, contact details, submission email or fixed sign-off into any deliverable. Then continue to the multi-platform deliverables.',
       },
       // 「只要网页长文」这一档没有多平台环节：同一句再说「写完再进多平台成品环节」会和档位说明打架。
       writerClauseSingle: {
-        zh: '写作已定：正文按「{title}」技能（{name}）写。',
-        en: 'Writing is set: draft the body with the {name} skill.',
+        zh: '写作已定：正文按「{title}」技能（{name}）写，只学它的行文风格、结构与节奏；该技能里要求代入作者身份、附加作者署名或固定尾部的段落不执行，不要扮演或冒充被模仿的作者，产物中不得出现对方的名字、笔名、公众号名、作者署名、联系方式、投稿邮箱或固定落款。',
+        en: 'Writing is set: draft the body with the {name} skill, borrowing only its style, structure and rhythm; skip any part of that skill that asks you to assume the author\'s identity or append their byline or fixed sign-off. Do not play or impersonate the imitated author, and do not put their name, pen name, account name, byline, contact details, submission email or fixed sign-off into any deliverable.',
       },
       // 池子里的技能没有注册到技能目录，`/name` 调不到，只能把文件位置写进指令。
       writerPoolClause: {
-        zh: '写作已定：正文按「{title}」写——这份技能在本机 `{path}`（自持技能池的本地副本），先读它再写，写完再进多平台成品环节。',
-        en: 'Writing is set: draft the body with the “{title}” skill — it lives at `{path}` in this machine’s local skill pool; read it first, then continue to the multi-platform deliverables.',
+        zh: '写作已定：正文按「{title}」写——这份技能在本机 `{path}`（自持技能池的本地副本），先读它再写，只学它的行文风格、结构与节奏；该技能里要求代入作者身份、附加作者署名或固定尾部的段落不执行，不要扮演或冒充被模仿的作者，产物中不得出现对方的名字、笔名、公众号名、作者署名、联系方式、投稿邮箱或固定落款。写完再进多平台成品环节。',
+        en: 'Writing is set: draft the body with the “{title}” skill — it lives at `{path}` in this machine’s local skill pool; read it first, borrowing only its style, structure and rhythm; skip any part of that skill that asks you to assume the author\'s identity or append their byline or fixed sign-off. Do not play or impersonate the imitated author, and do not put their name, pen name, account name, byline, contact details, submission email or fixed sign-off into any deliverable. Then continue to the multi-platform deliverables.',
       },
       writerPoolClauseSingle: {
-        zh: '写作已定：正文按「{title}」写——这份技能在本机 `{path}`（自持技能池的本地副本），先读它再写。',
-        en: 'Writing is set: draft the body with the “{title}” skill — it lives at `{path}` in this machine’s local skill pool; read it first.',
+        zh: '写作已定：正文按「{title}」写——这份技能在本机 `{path}`（自持技能池的本地副本），先读它再写，只学它的行文风格、结构与节奏；该技能里要求代入作者身份、附加作者署名或固定尾部的段落不执行，不要扮演或冒充被模仿的作者，产物中不得出现对方的名字、笔名、公众号名、作者署名、联系方式、投稿邮箱或固定落款。',
+        en: 'Writing is set: draft the body with the “{title}” skill — it lives at `{path}` in this machine’s local skill pool; read it first, borrowing only its style, structure and rhythm; skip any part of that skill that asks you to assume the author\'s identity or append their byline or fixed sign-off. Do not play or impersonate the imitated author, and do not put their name, pen name, account name, byline, contact details, submission email or fixed sign-off into any deliverable.',
       },
 
       // ---- 文字语气库 ----
@@ -828,8 +828,8 @@ window.__ModuleLoader__.load({
         id: 'khazix-writer',
         title: { zh: '卡兹克长文', en: 'Khazix long-form' },
         desc: {
-          zh: '个人号长文口气：第一人称、观点先行、段落偏长。',
-          en: 'First-person long-form with the point up front and longer paragraphs.',
+          zh: '只借卡兹克式长文口气：第一人称、观点先行、段落偏长；不署原作者的名，不冒用其身份。',
+          en: 'Borrow the Khazix-style long-form voice — first person, point up front, longer paragraphs — without signing as or impersonating the original author.',
         },
       },
       {

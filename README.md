@@ -57,8 +57,8 @@ node scripts/install.mjs --uninstall  # 卸载
 
 ## 兼容性
 
-- 本轮环境：DSH `0.3.0-rc.2`（macOS）；Web 与 Desktop 仍是两个独立 profile，插件在两端分别登记，本轮没有对两端逐一做真实界面与重启验收。
-- 各插件的 `engines.dsh` 只写实际验证过的版本：`dsh-stock-images` 要求 `0.2.2-rc.5` 起；`dsh-multichannel-story` 是精确集合 `0.2.2-rc.5 || 0.3.0-rc.2`（`0.2.2-rc.5` 为既有源码/界面核对，`0.3.0-rc.2` 为本轮自动化、包检查与未鉴权路由探测；DSH 校验时使用 semver 的 `includePrerelease: true`，该集合只放行这两个实测版本，排除 `0.2.2-rc.6`、`0.2.3-rc.1`、`0.3.0-rc.0`、`0.3.0-rc.1`、`0.3.0-rc.3` 与正式的 `0.3.0`）。
+- 本轮环境：DSH `0.3.0-rc.3`（Windows 11；运行中的 Desktop `0.3.0-rc.3`）；Web 与 Desktop 仍是两个独立 profile，插件在两端分别登记，本轮只在 Desktop 运行实例上验证了 `dsh-multichannel-story` 的热加载、技能登记、客户端槽位与未鉴权路由探测，没有对两端逐一做真实界面目视与完全重启验收。
+- 各插件的 `engines.dsh` 只写实际验证过的版本：`dsh-stock-images` 要求 `0.2.2-rc.5` 起；`dsh-multichannel-story` 是精确集合 `0.2.2-rc.5 || 0.3.0-rc.2 || 0.3.0-rc.3`（`0.2.2-rc.5` 为既有源码/界面核对，`0.3.0-rc.2` 为既有自动化、包检查与未鉴权路由探测，`0.3.0-rc.3` 为本轮 Windows 自动化测试、运行中 Desktop 热加载与未鉴权路由探测；DSH 校验时使用 semver 的 `includePrerelease: true`，该集合只放行这三个实测版本，排除 `0.2.2-rc.6`、`0.2.3-rc.1`、`0.3.0-rc.0`、`0.3.0-rc.1`、`0.3.0-rc.4` 与正式的 `0.3.0`）。
 - Node.js：`>=20`（安装脚本与测试需要；插件运行时不引入第三方依赖）。
 - 主题：跟随 DSH 的 `--dsw-*` / `--dsw-alias-*` token，支持亮色、暗色和第三方主题。
 - 平台：Web 与 Desktop 共用同一份客户端代码；Desktop 的顶部安全区、窄窗口和侧栏收起状态均已纳入布局处理。

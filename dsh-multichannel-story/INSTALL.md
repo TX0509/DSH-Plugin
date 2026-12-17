@@ -6,19 +6,20 @@ Host 半区只向 `ctx.skills` 注册一个技能；客户端半区提供**可�
 
 ## 1. 前提
 
-- DSH `0.2.2-rc.5 || 0.3.0-rc.2`（与 `package.json` 的 `engines.dsh` 一致，只声明这两个实测版本），Node `>= 20`。
+- DSH `0.2.2-rc.5 || 0.3.0-rc.2 || 0.3.0-rc.3`（与 `package.json` 的 `engines.dsh` 一致，只声明这三个实测版本），Node `>= 20`。
 - 本插件目录保持在本机固定位置（安装方式是 `link:`，挪走会让 profile 里的引用悬空）。
 
 **兼容性与验证状态**
 
 | 宿主 / 环境 | 状态 |
 | --- | --- |
-| DSH `0.3.0-rc.2`（本轮，当前环境：macOS 应用外壳） | 在当前 `0.3.0-rc.2` 环境完成**自动化测试、包检查、登记检查与未鉴权路由探测**（自动化测试使用 Node v26.13.0；`/multichannel-story/api/works` 无凭据返回 401，伪造跨站 `Origin` / `Host` 返回 403）；**真实宿主界面与 Desktop 重启未验证** |
-| DSH `0.2.2-rc.5` | 既有记录：源码契约核对、当时环境的 Web 宿主界面验证与截图；本轮没有在 Desktop 真机上复测这些界面项 |
-| Windows 11（Node v24） | 既有轮次的单测、静态检查与作品接口真实 HTTP 冒烟；**本轮未在 Windows 复测**，宿主窗口内的界面渲染仍未验证 |
+| DSH `0.3.0-rc.3`（本轮，当前环境：Windows 11，运行中的 Desktop 应用） | 本轮在 Windows 11（Node v24.19.0）完成 `npm test`（885 项：862 通过、23 项按平台/依赖跳过、0 失败）、包检查与登记检查；在运行中的 DSH Desktop `0.3.0-rc.3` 上热加载后 Host/Client 均激活：技能目录出现 `multichannel-story`，`main`、`sidebar.panellist`、`plugins.bundle.config` 三个槽位均有 active 登记；只读探测运行中宿主的 `/multichannel-story/api/works`：无凭据返回 401，伪造跨站 `Origin` 返回 403。**宿主窗口目视验收与 Desktop 完全重启未验证** |
+| DSH `0.3.0-rc.2`（既有记录：macOS 应用外壳） | 该轮在 `0.3.0-rc.2` 环境完成自动化测试、包检查、登记检查与未鉴权路由探测（自动化测试使用 Node v26.13.0；`/multichannel-story/api/works` 无凭据返回 401，伪造跨站 `Origin` / `Host` 返回 403）；真实宿主界面与 Desktop 重启未验证 |
+| DSH `0.2.2-rc.5` | 既有记录：源码契约核对、当时环境的 Web 宿主界面验证与截图；其后各轮没有在 Desktop 真机上复测这些界面项 |
+| Windows 11（Node v24） | 本轮：见上方 `0.3.0-rc.3` 行（`npm test` 与运行中 Desktop 热加载）；宿主窗口内的界面渲染仍未验证 |
 | Linux | 未验证 |
 
-`engines.dsh` 用精确集合 `0.2.2-rc.5 || 0.3.0-rc.2` 只声明两个实测版本。DSH 校验时使用 semver 的 `includePrerelease: true`；在此语义下只有 `0.2.2-rc.5` 与 `0.3.0-rc.2` 满足，`0.2.2-rc.6`、`0.2.3-rc.1`、`0.3.0-rc.0`、`0.3.0-rc.1`、`0.3.0-rc.3` 与正式版 `0.3.0` 都被排除（之前的范围写法会在 `includePrerelease: true` 下误放其中未验证的预发布版）。`0.2.2-rc.1` 只按文档核对过等价性、没有实机运行，同样不在声明集合内。
+`engines.dsh` 用精确集合 `0.2.2-rc.5 || 0.3.0-rc.2 || 0.3.0-rc.3` 只声明三个实测版本。DSH 校验时使用 semver 的 `includePrerelease: true`；在此语义下只有 `0.2.2-rc.5`、`0.3.0-rc.2` 与 `0.3.0-rc.3` 满足，`0.2.2-rc.6`、`0.2.3-rc.1`、`0.3.0-rc.0`、`0.3.0-rc.1`、`0.3.0-rc.4` 与正式版 `0.3.0` 都被排除（之前的范围写法会在 `includePrerelease: true` 下误放其中未验证的预发布版）。`0.2.2-rc.1` 只按文档核对过等价性、没有实机运行，同样不在声明集合内。
 
 ## 2. 安装到 Desktop 与 Web
 

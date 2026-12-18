@@ -66,15 +66,19 @@ export function parseReadiness(stdout) {
  * 用本机 Node 跑随包的 mcs.mjs。Electron 主进程里 process.execPath 是外壳可执行文件，
  * 需要 ELECTRON_RUN_AS_NODE=1 才会按 Node 运行；普通 Node 运行时不需要这个变量。
  */
-function defaultRun({ flags }) {
+function defaultRun({ flags, onChild }) {
   const node = process.execPath
-  const spawnImpl = (command, args, options) => spawn(command, args, {
-    ...options,
-    env: {
-      ...process.env,
-      ...(process.versions.electron === undefined ? {} : { ELECTRON_RUN_AS_NODE: '1' }),
-    },
-  })
+  const spawnImpl = (command, args, options) => {
+    const child = spawn(command, args, {
+      ...options,
+      env: {
+        ...process.env,
+        ...(process.versions.electron === undefined ? {} : { ELECTRON_RUN_AS_NODE: '1' }),
+      },
+    })
+    if (typeof onChild === 'function') onChild(child)
+    return child
+  }
   return runCommand(spawnImpl, node, [defaultReadinessScript(), 'preflight', ...flags, '--json'], PREFLIGHT_TIMEOUT_MS)
 }
 
@@ -84,13 +88,38 @@ function defaultRun({ flags }) {
  * @param {() => number} [options.now] 时钟（单测注入）
  * @param {number} [options.ttlMs] 缓存多久
  */
-export function createReadinessService({ run = defaultRun, now = () => Date.now(), ttlMs = 30_000 } = {}) {
+export function createReadinessService({ run, now = () => Date.now(), ttlMs = 30_000 } = {}) {
   /** preset → { expires, result } */
   const cache = new Map()
   /** preset → Promise：同一档位并发的「重新检查」只跑一次 */
   const pending = new Map()
+  /** 在途自检子进程：停用 / 卸载插件时一起收掉。 */
+  const active = new Set()
+  let disposed = false
+
+  const track = (child) => {
+    if (child === null || typeof child !== 'object') return
+    if (disposed) {
+      try {
+        child.kill?.('SIGKILL')
+      } catch {
+        // 已经退出
+      }
+      return
+    }
+    active.add(child)
+    try {
+      child.once?.('close', () => active.delete(child))
+    } catch {
+      // 没有事件接口的测试桩不影响
+    }
+  }
+  const runner = typeof run === 'function'
+    ? (input) => run({ ...input, onChild: track })
+    : (input) => defaultRun({ ...input, onChild: track })
 
   const check = ({ preset = 'deck', force = false } = {}) => {
+    if (disposed) return Promise.reject(Object.assign(new Error('disposed'), { code: 'disposed' }))
     if (!Object.prototype.hasOwnProperty.call(PRESET_FLAGS, preset)) {
       return Promise.reject(Object.assign(new Error('bad-preset'), { code: 'bad-preset' }))
     }
@@ -102,9 +131,16 @@ export function createReadinessService({ run = defaultRun, now = () => Date.now(
     // 用户点「重新检查」（force）说明不再相信上一份结果：先作废缓存，
     // 这样这次失败后下一次普通检查也会真的重试，而不是继续把旧的绿结果端回来。
     if (force) cache.delete(preset)
-    if (pending.has(preset)) return pending.get(preset)
-    const promise = Promise.resolve()
-      .then(() => run({ preset, flags: [...PRESET_FLAGS[preset]] }))
+    const prior = pending.get(preset)
+    if (prior !== undefined && !force) return prior
+    // 强制重检遇到旧检查还在跑：排在它后面重新跑一次，不能把旧结果原样端回来。
+    // 没了缓存，普通请求在这期间会等新的这次结果。
+    const wait = prior === undefined ? Promise.resolve() : prior.catch(() => {})
+    const promise = wait
+      .then(() => {
+        if (disposed) throw Object.assign(new Error('disposed'), { code: 'disposed' })
+        return runner({ preset, flags: [...PRESET_FLAGS[preset]] })
+      })
       .then((out) => {
         if (out?.timedOut === true) throw Object.assign(new Error('timeout'), { code: 'timeout' })
         if (out?.missing === true) throw Object.assign(new Error('preflight-failed'), { code: 'preflight-failed' })
@@ -115,11 +151,25 @@ export function createReadinessService({ run = defaultRun, now = () => Date.now(
         return { ...result, cached: false }
       })
       .finally(() => {
-        pending.delete(preset)
+        if (pending.get(preset) === promise) pending.delete(preset)
       })
     pending.set(preset, promise)
     return promise
   }
 
-  return { check }
+  /** 停用 / 卸载时杀掉在途自检；之后不再接受新的检查。 */
+  const dispose = () => {
+    if (disposed) return
+    disposed = true
+    for (const child of active) {
+      try {
+        child.kill?.('SIGKILL')
+      } catch {
+        // 子进程可能已退出
+      }
+    }
+    active.clear()
+  }
+
+  return { check, dispose }
 }

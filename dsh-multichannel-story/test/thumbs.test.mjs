@@ -224,3 +224,142 @@ test('截图实现：禁用页面 JavaScript、只允许静态渲染，并拦截
   assert.equal(readFileSync(outFile, 'utf8'), 'fake-jpeg')
   assert.equal(gone, 1, '无论成功失败都要关闭浏览器')
 })
+
+test('截图实现：goto 失败不截空白图、不落缓存，并通知页面级失败；启动失败不算页面级', async (t) => {
+  const dir = tempDir(t)
+  const entryFile = join(dir, 'index.html')
+  const outFile = join(dir, 'out.jpg')
+  writeFileSync(entryFile, '<html></html>')
+  let shots = 0
+  let closed = 0
+  const page = {
+    route: async () => {},
+    goto: async () => {
+      const error = new Error('net::ERR_FILE_NOT_FOUND')
+      error.code = 'ERR_FILE_NOT_FOUND'
+      throw error
+    },
+    waitForTimeout: async () => {},
+    screenshot: async () => {
+      shots += 1
+    },
+  }
+  const module = {
+    chromium: {
+      launch: async () => ({
+        newPage: async () => page,
+        close: async () => {
+          closed += 1
+        },
+      }),
+    },
+  }
+  let pageFailures = 0
+  const ok = await renderThumbnailWithPlaywright({
+    entryFile,
+    outFile,
+    load: async () => module,
+    onPageFailure: () => {
+      pageFailures += 1
+    },
+  })
+  assert.equal(ok, false)
+  assert.equal(shots, 0, '导航失败不能继续截图')
+  assert.equal(existsSync(outFile), false, '导航失败不能写缓存图')
+  assert.equal(pageFailures, 1, '页面级失败要通知服务只冷却这一份')
+  assert.equal(closed, 1)
+
+  let launchFailures = 0
+  const launchFailed = await renderThumbnailWithPlaywright({
+    entryFile,
+    outFile,
+    load: async () => ({ chromium: { launch: async () => { throw new Error('no browser') } } }),
+    onPageFailure: () => {
+      launchFailures += 1
+    },
+  })
+  assert.equal(launchFailed, false)
+  assert.equal(launchFailures, 0, '启动失败属于渲染器不可用，不是单页失败')
+})
+
+test('页面级失败只冷却该作品，不阻断其它作品；成功或冷却结束后按缓存键恢复', async (t) => {
+  const { store, dir } = fixture(t, {
+    a: { 'index.html': '<html>a</html>' },
+    b: { 'index.html': '<html>b</html>' },
+  })
+  let now = 1_000
+  const attempts = []
+  const service = createThumbService({
+    store,
+    dir,
+    now: () => now,
+    render: async ({ entryFile, outFile, onPageFailure }) => {
+      attempts.push(entryFile)
+      if (entryFile.endsWith(join('a', 'index.html'))) {
+        onPageFailure()
+        return false
+      }
+      writeFileSync(outFile, Buffer.from([0xff, 0xd8, 0xff]))
+      return true
+    },
+  })
+  assert.deepEqual(await service.ensure('a'), { ok: false, reason: 'render-failed' })
+  assert.equal(attempts.length, 1)
+  // 坏的是 a 的页面，但 b 不能被全局冷却挡住
+  assert.deepEqual(await service.ensure('b'), { ok: true, cached: false })
+  assert.equal(attempts.length, 2)
+  // a 自己按缓存键冷却 5 分钟，不反复重试
+  assert.deepEqual(await service.ensure('a'), { ok: false, reason: 'render-failed' })
+  assert.equal(attempts.length, 2)
+  now += 5 * 60_000 + 1
+  assert.deepEqual(await service.ensure('a'), { ok: false, reason: 'render-failed' })
+  assert.equal(attempts.length, 3, '冷却结束后允许再试这一份')
+})
+
+test('dispose：中止在途截图并返回 disposed，排队中的任务不再启动，之后拒绝生成', async (t) => {
+  const { store, dir } = fixture(t, {
+    a: { 'index.html': '<html>a</html>' },
+    b: { 'index.html': '<html>b</html>' },
+    c: { 'index.html': '<html>c</html>' },
+  })
+  const started = []
+  const signals = []
+  let release
+  const service = createThumbService({
+    store,
+    dir,
+    render: ({ entryFile, outFile, signal }) => {
+      started.push(entryFile)
+      signals.push(signal)
+      if (!entryFile.endsWith(join('a', 'index.html'))) {
+        writeFileSync(outFile, Buffer.from([0xff, 0xd8, 0xff]))
+        return Promise.resolve(true)
+      }
+      return new Promise((resolve) => {
+        release = () => {
+          try {
+            writeFileSync(outFile, Buffer.from([0xff, 0xd8, 0xff]))
+          } catch {
+            // 目录可能已被清理
+          }
+          resolve(true)
+        }
+      })
+    },
+  })
+  const first = service.ensure('a')
+  await new Promise((resolve) => setTimeout(resolve, 5))
+  const queuedB = service.ensure('b')
+  const queuedC = service.ensure('c')
+  await new Promise((resolve) => setTimeout(resolve, 5))
+  assert.equal(started.length, 1, '浏览器截图串行：第一张没完，后面排队')
+  service.dispose()
+  assert.equal(signals[0].aborted, true, '在途渲染要收到中止信号')
+  release()
+  const [ra, rb, rc] = await Promise.all([first, queuedB, queuedC])
+  assert.deepEqual(ra, { ok: false, reason: 'disposed' })
+  assert.deepEqual(rb, { ok: false, reason: 'disposed' })
+  assert.deepEqual(rc, { ok: false, reason: 'disposed' })
+  assert.equal(started.length, 1, 'dispose 后排队任务不再启动浏览器')
+  assert.deepEqual(await service.ensure('a'), { ok: false, reason: 'disposed' })
+})

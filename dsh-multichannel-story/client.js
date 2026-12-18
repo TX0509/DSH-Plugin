@@ -676,11 +676,15 @@ window.__ModuleLoader__.load({
         'restore-failed': { zh: '恢复时写文件失败；恢复前的版本仍在历史里，可以再试一次。', en: 'Writing the restore failed; the version from before the restore is still in the history, so you can try again.' },
         'not-found': { zh: '这份作品或这个历史版本已经不在了，刷新后再试。', en: 'That work or version is gone; refresh and try again.' },
         'bad-id': { zh: '作品名不合法，刷新列表再试。', en: 'That work name is not valid; refresh the list and try again.' },
-        'bad-snapshot': { zh: '历史版本的名称不合法。', en: 'That version name is not valid.' },
+        'bad-snapshot': { zh: '这个历史版本不完整或已损坏，无法恢复。', en: 'That version is incomplete or damaged and cannot be restored.' },
       },
       workHistoryUnknown: { zh: '没有成功，请刷新列表后再试。', en: 'That did not work; refresh the list and try again.' },
       snapshotFailed: { zh: '没能先给当前版本留档，编辑会话没有打开：', en: 'Could not save a copy of the current version first, so no editing session was opened: ' },
       remixStarted: { zh: '已新开对话，草稿里写好了「做同款」的指令；补上这次的内容再发送。', en: 'Opened a new Session with a “same style” draft; add this piece’s content and send.' },
+      editStartedPlain: {
+        zh: '当前宿主版本不支持自动留档；新对话的草稿里写好了「继续编辑」的指令，把要改的地方补上再发送。',
+        en: 'This host version cannot save a snapshot automatically. A new Session has the “keep editing” draft; add what you want changed, then send.',
+      },
       editStartedBackup: {
         zh: '已先留存当前版本；新对话的草稿里写好了「继续编辑」的指令，把要改的地方补上再发送。',
         en: 'Saved a copy of the current version first. A new Session has the “keep editing” draft; add what you want changed, then send.',
@@ -3849,6 +3853,7 @@ window.__ModuleLoader__.load({
 .mcs-viewer-history-time { color: var(--ink2); font-family: var(--mono); font-size: calc(var(--mcs-fs) - 3px); }
 .mcs-viewer-history-confirm { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 6px; }
 .mcs-viewer-history-done { margin-top: 4px; color: var(--ink2); }
+.mcs-viewer-history-done:empty { display: none; }
 /* 浮层顶栏和按钮在桌面壳里落在窗口 chrome 那一条：补顶部安全区，并明确它们不是拖拽区。 */
 html[data-platform="darwin"] .mcs-host-main .mcs-viewer-bar {
   padding-top: calc(10px + var(--dsh-frame-top-clearance, 0px));
@@ -5459,7 +5464,9 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
             if (inactive) return
             onOpen(work, work.entry)
           },
-        }, h(WorkThumb, { work, api })),
+        // 缩略图状态跟着作品版本走：恢复历史版本后 updatedAt / thumbnail 会变，
+        // 强制重挂载让新缓存键重新探测一次，而不是永久卡在「已经失败退回实时 iframe」。
+        }, h(WorkThumb, { key: `${work.id}:${String(work.updatedAt)}:${String(work.thumbnail)}`, work, api })),
         h('div', { className: 'mcs-work-body' },
           h('span', { className: 'mcs-work-kicker' }, kindsSummary(work, text)),
           h('span', { className: 'mcs-work-title', title: work.title }, work.title),
@@ -5538,6 +5545,25 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
      * 预览浮层：盖住工作台面板。网页 / PDF 用 iframe（网页带 sandbox，拿不到宿主同源身份），
      * 图片与视频用自己的元素；同一份作品的其它产物在底部文件条里直接切换。
      */
+    const VIEWER_FOCUS_SELECTOR = 'summary, button:not([disabled]), [href], iframe, video, [tabindex]:not([tabindex="-1"])'
+
+    /**
+     * 浮层里真正可聚焦的节点。闭合 `<details>` 里的按钮虽然在 DOM 里，却既看不见也 focus() 不了：
+     * 把它们算进 Tab 循环的末尾，会让 Shift+Tab / Tab 回绕落到不可见节点上而整个失灵。
+     */
+    function viewerFocusables(dialog) {
+      if (dialog === null || dialog === undefined || typeof dialog.querySelectorAll !== 'function') return []
+      return [...dialog.querySelectorAll(VIEWER_FOCUS_SELECTOR)].filter((node) => {
+        if (node === null || node === undefined) return false
+        if (typeof node.closest === 'function') {
+          const closed = node.closest('details:not([open])')
+          if (closed !== null && closed !== undefined && node.tagName !== 'SUMMARY') return false
+        }
+        if (typeof node.getClientRects === 'function' && node.getClientRects().length === 0) return false
+        return true
+      })
+    }
+
     function WorkViewer({ work, file, text, api, reveal, onReveal, onClose, onSelect, onRestore, lang = 'zh' }) {
       const baseId = useId()
       const dialogRef = useRef(null)
@@ -5549,6 +5575,7 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
       const [restoreError, setRestoreError] = useState('')
       const [restoreDone, setRestoreDone] = useState('')
       const alive = useRef(true)
+      const lastWorkIdRef = useRef(work?.id)
       // 确认态替换掉触发按钮时把焦点交给「恢复」；取消 / 成功后还回原来的「恢复这个版本」。
       const confirmRestoreRef = useRef(null)
       const restoreButtonRefs = useRef(new Map())
@@ -5573,6 +5600,12 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
       // （作品的更新时间与 history 数量都会在恢复 / 快照后变化，Host 文件路由忽略查询串）。
       const revision = encodeURIComponent(`${typeof work.updatedAt === 'string' ? work.updatedAt : ''}-${history.length}`)
       const previewSrc = (relative) => `${api.fileUrl(work.id, relative)}?v=${revision}`
+      const resetRestoreFeedback = () => {
+        setRestoreDone('')
+        setRestoreError('')
+        setConfirmRestore(null)
+        restoreFocusRef.current = null
+      }
       useEffect(() => {
         alive.current = true
         return () => {
@@ -5580,13 +5613,13 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
         }
       }, [])
       useEffect(() => {
-        if (restoreDone === '') return
-        // 换了另一份作品 / 另一份文件预览：上一次的恢复结果不再适用。
-        setRestoreDone('')
-        setRestoreError('')
-        restoreFocusRef.current = null
-        setConfirmRestore(null)
-      }, [work?.id, current])
+        // 换了另一份作品：上一次的恢复结果 / 错误不再适用。
+        // 预览文件的切换在文件按钮的 onClick 里清理；这里不依赖 current，
+        // 否则恢复成功同时 current 因文件不在旧快照里而回退时，会把成功提示与聚焦目标一起清掉。
+        if (lastWorkIdRef.current === work?.id) return
+        lastWorkIdRef.current = work?.id
+        resetRestoreFeedback()
+      }, [work?.id])
       useEffect(() => {
         if (confirmRestore !== null) {
           confirmRestoreRef.current?.focus?.()
@@ -5675,9 +5708,7 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
       useEffect(() => {
         if (typeof document === 'undefined' || typeof document.addEventListener !== 'function') return undefined
         const dialog = dialogRef.current
-        const focusablesOf = () => (dialog === null || dialog === undefined || typeof dialog.querySelectorAll !== 'function'
-          ? []
-          : [...dialog.querySelectorAll('summary, button:not([disabled]), [href], iframe, video, [tabindex]:not([tabindex="-1"])')])
+        const focusablesOf = () => viewerFocusables(dialog)
         const inside = (node) => dialog !== null && dialog !== undefined
           && typeof dialog.contains === 'function' && node !== null && node !== undefined && dialog.contains(node)
         const onKey = (event) => {
@@ -5755,8 +5786,8 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
           // 焦点陷阱：只有插件工作台被设成 inert，宿主侧栏仍可 Tab 到；这里把 Tab 圈在浮层里。
           if (event.key !== 'Tab') return
           const dialog = dialogRef.current
-          if (dialog === null || dialog === undefined || typeof dialog.querySelectorAll !== 'function') return
-          const focusables = [...dialog.querySelectorAll('summary, button:not([disabled]), [href], iframe, video, [tabindex]:not([tabindex="-1"])')]
+          const focusables = viewerFocusables(dialog)
+          if (dialog === null || dialog === undefined) return
           if (focusables.length === 0) return
           const first = focusables[0]
           const last = focusables[focusables.length - 1]
@@ -5803,7 +5834,11 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
             className: 'mcs-viewer-file',
             'aria-pressed': path === current ? 'true' : 'false',
             title: path,
-            onClick: () => onSelect(path),
+            onClick: () => {
+              // 用户主动换看另一份产物：上一次恢复的成功 / 失败提示只属于原来的预览。
+              resetRestoreFeedback()
+              onSelect(path)
+            },
           }, baseName(path))))
         : null,
       kind === 'page' ? h('p', { className: 'mcs-viewer-note' }, text(COPY.viewerNotePage)) : null,
@@ -5822,7 +5857,9 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
         ? null
         : h('div', { className: 'mcs-viewer-history' },
           restoreError === '' ? null : h('p', { className: 'mcs-error', role: 'alert' }, restoreError),
-          restoreDone === '' ? null : h('p', { className: 'mcs-viewer-history-done', role: 'status' }, restoreDone),
+          // 常驻的 live region：有历史版本时它随浮层一起挂好，之后只换文字，读屏才会播报「已恢复到…」。
+          h('p', { className: 'mcs-viewer-history-done', role: 'status', 'aria-live': 'polite' },
+            restoreDone === '' ? null : restoreDone),
           history.length === 0
             ? null
             : h('details', { className: 'mcs-viewer-history-list' },
@@ -8221,6 +8258,9 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
         // 作品请求的序号：连续刷新、删除成功、保存存放位置成功都会推进它，
         // 作废在途的旧 GET，避免旧列表把刚删掉的作品复活、或把 root 回滚成旧路径。
         const worksSeq = useRef(0)
+        // 用户最近一次要看的列表查询词（已成功 / 正在请求 / 请求失败都算）：动作回包与搜索交错时，
+        // 以它为准判断旧回包是否已经过期，不能拿动作发起时的闭包 query 覆盖新的搜索意图。
+        const worksIntent = useRef('')
         // 语气清单：内置随包 + 个人自建。读不到就是空清单（开始页不画这一组），不报错。
         const [tones, setTones] = useState(EMPTY_TONES)
         // 本机已装技能：开始页的「写作方式」与设置页的「技能」总览共用这一份。
@@ -8301,6 +8341,7 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
           const query = typeof data.query === 'string'
             ? data.query
             : typeof options.query === 'string' ? options.query : ''
+          if (options.append !== true) worksIntent.current = query
           const total = typeof data.total === 'number' ? data.total : items.length
           setWorks((prev) => {
             let merged = items
@@ -8339,17 +8380,18 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
           const seq = (worksSeq.current += 1)
           const stale = () => !alive.current || seq !== worksSeq.current
           const query = append
-            ? works.query
+            ? worksIntent.current
             : typeof options.query === 'string'
               ? options.query.trim().slice(0, 80)
-              // 搜索失败时 works.query 还是上一次成功的词：普通重试（刷新 / Retry）要重试刚才失败的那个。
-              : (works.error !== '' && typeof works.pendingQuery === 'string' && works.pendingQuery !== ''
-                ? works.pendingQuery
-                : works.query)
+              // 普通刷新 / 失败后的 Retry 重发最近一次意图（搜索失败时它仍是刚才失败的那个词）。
+              : worksIntent.current
+          if (!append) worksIntent.current = query
           const offset = append ? works.items.length : 0
           setWorks((prev) => append
             ? { ...prev, loadingMore: true, error: '', pendingQuery: '' }
-            : { ...prev, status: 'loading', error: '', pendingQuery: query })
+            // 新的非追加请求覆盖在途的「加载更多」：必须同时复位 loadingMore，
+            // 否则该 append 响应被作废后，加载更多按钮会永久停在「正在加载…」。
+            : { ...prev, status: 'loading', error: '', pendingQuery: query, loadingMore: false })
           Promise.resolve()
             .then(() => api.load({ query, offset }))
             .then((data) => {
@@ -8361,8 +8403,24 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
               const code = errorCodeOf(cause, '')
               setWorks((prev) => append
                 ? { ...prev, loadingMore: false, error: code, pendingQuery: '' }
-                : { ...prev, status: 'error', error: code })
+                : { ...prev, status: 'error', error: code, loadingMore: false })
             })
+        }
+
+        /**
+         * 把一次列表变更（删除 / 快照 / 恢复）的回包落进状态。
+         * 动作成功后服务端已包含这次变更，但回包里的 query 是动作发起时的：
+         * - 用序号作废动作发起前发出的列表 GET（它们可能不带刚写入的 history / 还含已删作品）；
+         * - 若动作期间用户又提交了新搜索（worksIntent 变了），旧回包不能覆盖新意图，
+         *   作废在途请求后按最新意图重读一次（此时读到的已是变更后的数据）。
+         */
+        const applyMutationSnapshot = (data, queryAtStart) => {
+          worksSeq.current += 1
+          if (worksIntent.current === queryAtStart) {
+            applySnapshot(data)
+            return
+          }
+          loadWorks({ query: worksIntent.current })
         }
 
         /**
@@ -8791,10 +8849,23 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
 
         // 有作品正被预览：浮层盖住面板时，底下的工作台不能再用 Tab 走进去，整块设成 inert。
         // （aria-modal 只表达语义，不能替键盘挡住背后的按钮。）
+        // 恢复历史版本可能让作品掉出当前搜索词 / 已加载分页，但 Host 回包带了恢复后的描述；
+        // 这类「被恢复的作品」在列表里找不到时用那份快照继续撑着浮层，直到用户自己关掉。
+        const retainedViewerWork = viewer !== null
+          && viewer.retainedWork !== null && typeof viewer.retainedWork === 'object'
+          && viewer.retainedWork.id === viewer.id
+          ? viewer.retainedWork
+          : undefined
         const viewerWork = viewer === null
           ? undefined
-          : works.items.find((work) => work.id === viewer.id)
+          : (works.items.find((work) => work.id === viewer.id) ?? retainedViewerWork)
         const viewerOpen = viewerWork !== undefined
+        useEffect(() => {
+          if (viewer === null || viewerWork !== undefined) return
+          // 作品从列表消失（不是恢复留档那种）：把陈旧的 viewer 状态一起清掉，
+          // 别让它以后重新进入列表时浮层又莫名其妙地弹出来。
+          setViewer(null)
+        }, [viewer, viewerWork])
         useEffect(() => {
           const node = contentRef.current
           if (node === null || node === undefined) return undefined
@@ -8979,7 +9050,9 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
         const editWork = (work) => {
           if (busy) return
           const root = workRoot()
-          const query = works.query
+          // 用最新意图而不是上次成功的 query：已有搜索在途时，动作回包也要按新词来，
+          // 不能拿旧 query 的列表把搜索清掉。
+          const query = worksIntent.current
           // 作品自己的目录优先：这样「只把作品目录登记成 Workspace」的用户也能复用那个工作区；
           // 列表接口没给目录时退回存放位置（草稿里的兜底句会指过去）。
           const target = typeof work?.folder === 'string' && work.folder !== ''
@@ -8997,13 +9070,18 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
             .then(() => api.snapshot(work.id, { query, limit: works.items.length }))
             .then((data) => {
               if (!alive.current) return
-              applySnapshot(data)
+              applyMutationSnapshot(data, query)
               openWorkDraft(editPrompt(work, t, { root }), t(COPY.editStartedBackup), target, root !== '' ? root : target)
             })
             .catch((cause) => {
               if (!alive.current) return
-              setBusy(false)
               const code = errorCodeOf(cause, '')
+              // 老 Host 没有 /api/works/snapshot：允许跳过留档继续编辑，不让「继续编辑」整项失效。
+              if (code === 'http-404' || code === 'read-failed' || code === 'unsupported') {
+                openWorkDraft(editPrompt(work, t, { root }), t(COPY.editStartedPlain), target, root !== '' ? root : target)
+                return
+              }
+              setBusy(false)
               setNotice(`${t(COPY.snapshotFailed)}${historyProblem(code, t)}`)
             })
         }
@@ -9021,14 +9099,14 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
             removingRef.current = null
             if (alive.current) setRemoving(null)
           }
+          const query = worksIntent.current
           Promise.resolve()
-            .then(() => api.remove(work.id, { query: works.query, limit: works.items.length }))
+            .then(() => api.remove(work.id, { query, limit: works.items.length }))
             .then((data) => {
               if (!alive.current) return
-              // 删除成功回的是新列表：推进序号，作废删除前发出的作品 GET，
-              // 否则旧响应晚到会把刚删掉的作品重新复活。
-              worksSeq.current += 1
-              applySnapshot(data)
+              // 删除成功回的是新列表：作废删除前发出的作品 GET，并按当前搜索意图落状态
+              // （期间新提交的搜索不能被发起时的旧 query 覆盖）。
+              applyMutationSnapshot(data, query)
               setViewer(null)
               setNotice(fill(t(COPY.workRemoved), { title: work.title }))
             })
@@ -9049,7 +9127,7 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
             return Promise.resolve({ ok: false, error: t(COPY.workHistoryUnknown) })
           }
           restoringRef.current = snapshotId
-          const query = works.query
+          const query = worksIntent.current
           // 提示里说「已恢复到哪一刻」，指的是被选中的那份旧快照；Host 回包里的 snapshot
           // 是恢复前刚刚新建的备份，不能拿它当恢复目标的时间。
           const target = (Array.isArray(work?.history) ? work.history : []).find((item) => item?.id === snapshotId)
@@ -9060,8 +9138,25 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
             .then(() => api.restore(work.id, snapshotId, { query, limit: works.items.length }))
             .then((data) => {
               if (!alive.current) return { ok: false, error: t(COPY.workHistoryUnknown) }
-              worksSeq.current += 1
-              applySnapshot(data)
+              // 恢复保留旧 mtime / 换回旧标题：作品可能掉出当前搜索词或已加载分页窗口。
+              // Host 回包单独带恢复后的作品描述；列表里没有它时让浮层继续用这份快照，
+              // 不让 viewerWork 变 undefined 把浮层连同成功提示一起卸掉。
+              // 先落 viewer 的保留快照再替换列表：任何渲染调度下都不会出现「列表已空、快照还没挂上」的中间态。
+              const listed = Array.isArray(data?.items) && data.items.some((item) => item?.id === work.id)
+              setViewer((prev) => {
+                if (prev === null || prev.id !== work.id) return prev
+                if (listed) return prev.retainedWork === undefined ? prev : { ...prev, retainedWork: undefined }
+                if (data?.work !== null && typeof data?.work === 'object') {
+                  return {
+                    ...prev,
+                    retainedWork: typeof work?.folder === 'string' && work.folder !== '' && typeof data.work.folder !== 'string'
+                      ? { ...data.work, folder: work.folder }
+                      : data.work,
+                  }
+                }
+                return prev
+              })
+              applyMutationSnapshot(data, query)
               const when = relativeTime(target?.createdAt, t, Date.now(), i18n.store.get()) || String(snapshotId)
               const message = fill(t(COPY.viewerRestored), { when })
               setNotice(message)
@@ -9915,6 +10010,7 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
         WorkCard,
         WorkThumb,
         WorkViewer,
+        viewerFocusables,
         SettingsPage,
         makePanel,
         makeConfigCard,

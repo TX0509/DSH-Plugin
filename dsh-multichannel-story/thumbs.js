@@ -77,9 +77,12 @@ const LAUNCH_ARGS = ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '
 
 /**
  * 用 Playwright 给入口 HTML 截首屏。
- * @returns {Promise<boolean>} 真正写成文件才算成功；浏览器 / 页面失败都返回 false。
+ * 返回 false 分两种：加载 / 启动 Playwright 失败（渲染器不可用），以及页面级失败。
+ * 页面级失败会调用 `onPageFailure`，让服务只对该作品冷却、不连累其它作品。
+ * @returns {Promise<boolean>} 真正写成文件才算成功；任何失败都返回 false，不抛。
  */
-export async function renderThumbnailWithPlaywright({ entryFile, outFile, load = loadPlaywright, width = THUMB_WIDTH, height = THUMB_HEIGHT }) {
+export async function renderThumbnailWithPlaywright({ entryFile, outFile, load = loadPlaywright, width = THUMB_WIDTH, height = THUMB_HEIGHT, onPageFailure, signal }) {
+  if (signal?.aborted === true) return false
   let module
   try {
     module = await load()
@@ -87,22 +90,48 @@ export async function renderThumbnailWithPlaywright({ entryFile, outFile, load =
     module = null
   }
   if (module === null || module === undefined || typeof module.chromium?.launch !== 'function') return false
+  if (signal?.aborted === true) return false
   let browser
   const temp = `${outFile}.tmp-${process.pid}-${Date.now()}`
   try {
     browser = await module.chromium.launch({ args: LAUNCH_ARGS })
+  } catch {
+    return false
+  }
+  let abortHandler = null
+  try {
+    if (signal?.aborted === true) return false
+    if (signal !== undefined && signal !== null && typeof signal.addEventListener === 'function') {
+      abortHandler = () => {
+        try {
+          browser?.close?.()?.catch?.(() => {})
+        } catch {
+          // 浏览器可能已经退出
+        }
+      }
+      signal.addEventListener('abort', abortHandler, { once: true })
+    }
     // 首屏缩略图不需要执行页面脚本：禁掉 JavaScript 后，页面里的脚本无法读取本地文件、
     // 开 WebSocket 或借浏览器身份做任何事；只保留 HTML / CSS / 图片的静态渲染。
     const page = await browser.newPage({ viewport: { width, height }, deviceScaleFactor: 1, javaScriptEnabled: false })
     // 截首屏也不需要出网：把 http(s) 资源请求一律中断，避免外链请求借本机浏览器身份联网。
-    await page.route(/^https?:\/\//iu, (route) => route.abort()).catch(() => {})
+    await page.route(/^https?:\/\//iu, (route) => route.abort())
     // waitUntil 用 load 而不是 networkidle：外链字体/统计脚本可能一直不安静，首屏图不需要等它们。
-    await page.goto(pathToFileURL(entryFile).href, { waitUntil: 'load', timeout: 20_000 }).catch(() => {})
+    // 导航失败 / 超时不能被吞掉再截一张空白页：它会让坏图被当成「生成成功」永久缓存。
+    await page.goto(pathToFileURL(entryFile).href, { waitUntil: 'load', timeout: 20_000 })
+    if (signal?.aborted === true) return false
     await page.waitForTimeout(250)
     await page.screenshot({ path: temp, type: 'jpeg', quality: 82 })
     renameSync(temp, outFile)
     return true
   } catch {
+    if (signal?.aborted !== true && typeof onPageFailure === 'function') {
+      try {
+        onPageFailure()
+      } catch {
+        // 通知失败不影响返回 false
+      }
+    }
     try {
       rmSync(temp, { force: true })
     } catch {
@@ -110,6 +139,13 @@ export async function renderThumbnailWithPlaywright({ entryFile, outFile, load =
     }
     return false
   } finally {
+    if (abortHandler !== null) {
+      try {
+        signal?.removeEventListener?.('abort', abortHandler)
+      } catch {
+        // signal 已销毁
+      }
+    }
     try {
       await browser?.close?.()
     } catch {
@@ -129,10 +165,32 @@ export async function renderThumbnailWithPlaywright({ entryFile, outFile, load =
 export function createThumbService({ store, dir = defaultThumbDir(), render = renderThumbnailWithPlaywright, now = () => Date.now() } = {}) {
   /** 渲染器不可用后的冷却时间：同一进程不再每张卡片都去试一次启动浏览器。 */
   let unavailableUntil = 0
+  /** 单个作品渲染失败的冷却（按缓存键）：只跳过这一份，不影响其它作品。 */
+  const failedUntil = new Map()
+  const COOLDOWN_MS = 5 * 60_000
   /** 串行化浏览器截图：作品页可能一次滚动到很多张，不能同时起 N 个 Chromium。 */
   let queue = Promise.resolve()
   /** 同一缓存键的并发请求合并。 */
   const pending = new Map()
+  const abort = new AbortController()
+  let disposed = false
+
+  const workFailed = (name) => {
+    const until = failedUntil.get(name)
+    if (until === undefined) return false
+    if (until > now()) return true
+    failedUntil.delete(name)
+    return false
+  }
+  const markWorkFailed = (name) => {
+    const at = now()
+    failedUntil.set(name, at + COOLDOWN_MS)
+    if (failedUntil.size > 200) {
+      for (const [key, until] of failedUntil) {
+        if (until <= at) failedUntil.delete(key)
+      }
+    }
+  }
 
   /** 计算一份作品当前的缩略图缓存定位；不是网页作品 / 路径不合法返回 null。 */
   const locate = (id, rootOverride = undefined, workOverride = undefined) => {
@@ -190,14 +248,18 @@ export function createThumbService({ store, dir = defaultThumbDir(), render = re
    * @returns {Promise<{ok: true, cached: boolean} | {ok: false, reason: string}>}
    */
   const ensure = async (id) => {
+    if (disposed) return { ok: false, reason: 'disposed' }
     const found = locate(id)
     if (found === null) return { ok: false, reason: 'not-a-page' }
     if (has(id)) return { ok: true, cached: true }
     if (now() < unavailableUntil) return { ok: false, reason: 'renderer-unavailable' }
+    if (workFailed(found.name)) return { ok: false, reason: 'render-failed' }
     if (pending.has(found.name)) return pending.get(found.name)
     const job = queue.then(async () => {
+      if (disposed) return { ok: false, reason: 'disposed' }
       if (has(id)) return { ok: true, cached: true }
       if (now() < unavailableUntil) return { ok: false, reason: 'renderer-unavailable' }
+      if (workFailed(found.name)) return { ok: false, reason: 'render-failed' }
       try {
         mkdirSync(dir, { recursive: true })
       } catch {
@@ -210,24 +272,54 @@ export function createThumbService({ store, dir = defaultThumbDir(), render = re
         return { ok: false, reason: 'cache-unwritable' }
       }
       let rendered = false
+      let pageFailed = false
       try {
-        rendered = await render({ entryFile: found.entryFile, outFile: found.file, width: THUMB_WIDTH, height: THUMB_HEIGHT })
+        rendered = await render({
+          entryFile: found.entryFile,
+          outFile: found.file,
+          width: THUMB_WIDTH,
+          height: THUMB_HEIGHT,
+          signal: abort.signal,
+          onPageFailure: () => {
+            pageFailed = true
+          },
+        })
       } catch {
         rendered = false
+        pageFailed = false
       }
+      if (disposed) return { ok: false, reason: 'disposed' }
       if (rendered !== true || !existsSync(found.file)) {
-        unavailableUntil = now() + 5 * 60_000
+        if (pageFailed) {
+          // 页面级失败（导航超时 / 页面异常）：只冷却这份作品自己的缓存键，
+          // 其它作品照常生成；否则一张坏页面会把整组卡片的落盘缩略图都拖回实时 iframe。
+          markWorkFailed(found.name)
+        } else {
+          unavailableUntil = now() + COOLDOWN_MS
+        }
         return { ok: false, reason: 'render-failed' }
       }
+      failedUntil.delete(found.name)
       return { ok: true, cached: false }
     })
     const settled = job.catch(() => ({ ok: false, reason: 'render-failed' })).finally(() => {
-      pending.delete(found.name)
+      if (pending.get(found.name) === settled) pending.delete(found.name)
     })
     pending.set(found.name, settled)
     queue = settled.then(() => {}, () => {})
     return settled
   }
 
-  return { has, fileOf, ensure, dir }
+  /** 停用 / 卸载：中止排队与正在进行的截图，之后不再接受生成请求。 */
+  const dispose = () => {
+    if (disposed) return
+    disposed = true
+    try {
+      abort.abort()
+    } catch {
+      // AbortController 已释放
+    }
+  }
+
+  return { has, fileOf, ensure, dir, dispose }
 }

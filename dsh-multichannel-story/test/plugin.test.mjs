@@ -294,7 +294,7 @@ test('webServer 可用时注册作品前缀路由；不可用时只提供技能'
     'dsh-multichannel-story: skill provider',
     'dsh-multichannel-story: pool skill provider',
     'dsh-multichannel-story: works routes',
-    'dsh-multichannel-story: voice samples',
+    'dsh-multichannel-story: host services',
   ], '路由与试听清理都注册在子作用域里（随 webServer 一起回收）')
   assert.equal(withServer.providers.length, 2, '两个 provider 照旧注册')
 
@@ -1706,6 +1706,8 @@ test('作品路由：快照 → 改文件 → 恢复，回包直接带最新列�
   assert.equal(back.json().restored, snapshotId)
   assert.equal(readFileSync(join(folder, 'index.html'), 'utf8'), '<html>v1</html>')
   assert.equal(back.json().items[0].history.length, 2, '恢复前又存了一份，所以有两份 history')
+  assert.equal(back.json().work.id, '一条', '恢复回包单独带作品描述，供掉出窗口时浮层续用')
+  assert.equal(back.json().work.history.length, 2)
   const safe = readFileSync(join(folder, 'article.md'), 'utf8')
   assert.equal(safe, '# 一条\n')
 
@@ -1718,6 +1720,43 @@ test('作品路由：快照 → 改文件 → 恢复，回包直接带最新列�
   await router(post('/api/works/snapshot', { id: '没有' }), missing)
   assert.equal(missing.status, 404)
   assert.equal(missing.json().error, 'not-found')
+
+  // 残缺 / 空快照目录：400 bad-snapshot，作品内容不动
+  mkdirSync(join(folder, '.history', '20261218-010203'), { recursive: true })
+  const corrupt = fakeRes()
+  await router(post('/api/works/restore', { id: '一条', snapshotId: '20261218-010203' }), corrupt)
+  assert.equal(corrupt.status, 400)
+  assert.equal(corrupt.json().error, 'bad-snapshot')
+  assert.equal(readFileSync(join(folder, 'index.html'), 'utf8'), '<html>v1</html>')
+})
+
+test('作品路由：恢复后作品不再匹配当前搜索词时，回包 work 仍带恢复后的描述', async (t) => {
+  const { router, root } = routerFixture(t)
+  const folder = join(root, '一条')
+  put(join(folder, 'article.md'), '# 旧标题\n')
+  put(join(folder, 'index.html'), '<html>v1</html>')
+  const post = (path, payload) => fakeReq({
+    method: 'POST',
+    url: `${WORKS_BASE}${path}`,
+    headers: { host: '127.0.0.1:1', 'content-type': 'application/json' },
+    body: JSON.stringify(payload),
+  })
+  const snap = fakeRes()
+  await router(post('/api/works/snapshot', { id: '一条' }), snap)
+  assert.equal(snap.status, 200)
+  const snapshotId = snap.json().snapshot.id
+  put(join(folder, 'article.md'), '# AI 新标题\n')
+  put(join(folder, 'index.html'), '<html>v2</html>')
+  const restored = fakeRes()
+  await router(post('/api/works/restore', { id: '一条', snapshotId, query: 'AI' }), restored)
+  assert.equal(restored.status, 200)
+  assert.equal(restored.json().restored, snapshotId)
+  assert.equal(readFileSync(join(folder, 'article.md'), 'utf8'), '# 旧标题\n')
+  assert.equal(restored.json().query, 'AI')
+  assert.deepEqual(restored.json().items, [], '恢复后的标题不再匹配搜索词，列表里没有它')
+  assert.equal(restored.json().total, 0)
+  assert.equal(restored.json().work.title, '旧标题', 'work 字段仍是恢复后的描述')
+  assert.equal(restored.json().work.history.length, 2)
 })
 
 test('作品路由：删除与快照保留当前搜索词，bad JSON / 错方法有稳定码', async (t) => {

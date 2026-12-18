@@ -62,7 +62,7 @@ import {
   saveTtsCredential,
   ttsCredentialStatus,
 } from './voice.js'
-import { MAX_WORKS_LIMIT, createWorkSnapshot, createWorksStore, resolveWorkFile, restoreWorkSnapshot, scanWorks, trashWork } from './works.js'
+import { MAX_WORKS_LIMIT, createWorkSnapshot, createWorksStore, describeWork, resolveWorkFile, restoreWorkSnapshot, scanWorks, trashWork } from './works.js'
 import { READINESS_PRESETS, createReadinessService } from './readiness.js'
 import { createThumbService } from './thumbs.js'
 import { createToneStore } from './tones.js'
@@ -705,9 +705,10 @@ export function createWorksRouter({ store, requestRejection, hot = createHotServ
         const status = typeof error?.status === 'number' ? error.status : 400
         return sendJson(res, status, { error: String(error?.code ?? error?.message ?? 'bad-json') })
       }
+      const id = typeof body?.id === 'string' ? body.id : ''
       const result = await restoreWorkSnapshot(
         store.resolveRoot(),
-        typeof body?.id === 'string' ? body.id : '',
+        id,
         typeof body?.snapshotId === 'string' ? body.snapshotId : '',
       )
       if (result.error !== undefined) {
@@ -716,10 +717,14 @@ export function createWorksRouter({ store, requestRejection, hot = createHotServ
           : result.error === 'not-found' ? 404 : 500
         return sendJson(res, status, { error: result.error })
       }
+      const info = store.info()
       return sendJson(res, 200, {
-        ...payload(store.info(), { query: body?.query, offset: body?.offset, limit: body?.limit }, thumbs),
+        ...payload(info, { query: body?.query, offset: body?.offset, limit: body?.limit }, thumbs),
         restored: result.restored,
         snapshot: result.snapshot,
+        // 恢复会把 updatedAt 拨回旧值或改掉标题：它可能掉出当前搜索词 / 已加载窗口，
+        // 回包单独带上恢复后的作品描述，浮层才能留在原处并显示新的 history / files。
+        work: id === '' ? null : describeWork(join(info.root, id), id),
       })
     }
 
@@ -1050,10 +1055,14 @@ export function apply(ctx) {
     const registryInventory = createSkillInventory(ctx.skills, { logger: ctx.logger })
     // 一次响应里同时给出「注册表」与「自持技能池」：面板只发一个请求，
     // 两处说法也不会打架（池子里的技能不进系统提示，只有工作台会点名）。
+    const readiness = createReadinessService()
+    const thumbs = createThumbService({ store })
     const router = createWorksRouter({
       store,
       requestRejection,
       voice,
+      readiness,
+      thumbs,
       tones: toneStore,
       toneExtractor,
       skills: async () => {
@@ -1078,7 +1087,11 @@ export function apply(ctx) {
     const useScope = scope !== undefined && typeof scope.effect === 'function'
     const effect = (fn, label) => (useScope ? scope.effect(fn, label) : ctx.effect(fn, label))
     effect(register, 'dsh-multichannel-story: works routes')
-    effect(() => () => voice.dispose(), 'dsh-multichannel-story: voice samples')
+    effect(() => () => {
+      readiness.dispose()
+      thumbs.dispose()
+      voice.dispose()
+    }, 'dsh-multichannel-story: host services')
   })
 }
 

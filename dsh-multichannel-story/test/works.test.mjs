@@ -838,3 +838,71 @@ test('历史快照：复制中途读不到源文件时整次快照失败并清�
     }
   }
 })
+
+test('历史快照：空 / 残缺快照拒绝恢复，当前作品一个字节不动', async (t) => {
+  const root = tempDir(t, 'mcs-snap-corrupt-')
+  const dir = join(root, '一条')
+  put(join(dir, 'article.md'), '# 当前稿\n')
+  put(join(dir, 'index.html'), '<html>current</html>')
+  const history = join(dir, HISTORY_DIR_NAME)
+  // 空目录（复制前崩溃会留下这种）
+  mkdirSync(join(history, '20261218-073000'), { recursive: true })
+  assert.deepEqual(
+    await restoreWorkSnapshot(root, '一条', '20261218-073000', new Date('2026-12-18T08:00:00.000Z')),
+    { error: 'bad-snapshot' },
+  )
+  assert.equal(readFileSync(join(dir, 'article.md'), 'utf8'), '# 当前稿\n', '拒绝残缺快照时不能先清当前作品')
+  assert.equal(readFileSync(join(dir, 'index.html'), 'utf8'), '<html>current</html>')
+  assert.equal(existsSync(join(history, '20261218-080000')), false, '无效快照不应该产生恢复前备份')
+  // 只有 notes.txt 的半成品也不算可恢复版本
+  put(join(history, '20261218-073001', 'notes.txt'), 'half-copied')
+  assert.deepEqual(
+    await restoreWorkSnapshot(root, '一条', '20261218-073001', new Date('2026-12-18T08:00:00.000Z')),
+    { error: 'bad-snapshot' },
+  )
+  assert.equal(readFileSync(join(dir, 'article.md'), 'utf8'), '# 当前稿\n')
+})
+
+test('历史快照：先写临时目录再改正式名；时钟回拨与满额恢复都不裁掉关键快照', async (t) => {
+  const base = Date.UTC(2026, 11, 18, 7, 30, 0)
+  const at = (seconds) => new Date(base + seconds * 1000)
+
+  // 1) 成功与失败都不留 .tmp-*，10 份满额后时钟回拨也不会把刚建的快照裁掉
+  const root = tempDir(t, 'mcs-snap-clock-')
+  const dir = join(root, '一条')
+  put(join(dir, 'article.md'), '# 一条\n')
+  put(join(dir, 'index.html'), '<html>v1</html>')
+  for (let index = 0; index < MAX_SNAPSHOTS; index += 1) {
+    assert.equal((await createWorkSnapshot(root, '一条', at(index))).error, undefined)
+  }
+  const history = join(dir, HISTORY_DIR_NAME)
+  assert.deepEqual(readdirSync(history).filter((name) => name.startsWith('.tmp-')), [], '成功快照不留临时目录')
+  const rolledBack = await createWorkSnapshot(root, '一条', at(-600))
+  assert.equal(rolledBack.error, undefined, JSON.stringify(rolledBack))
+  assert.equal(rolledBack.snapshot.id, '20261218-072000')
+  assert.equal(existsSync(join(history, rolledBack.snapshot.id)), true, '时钟回拨时刚建好的快照也必须保留')
+  assert.equal(rolledBack.history.some((item) => item.id === rolledBack.snapshot.id), true)
+  assert.equal(rolledBack.history.length, MAX_SNAPSHOTS)
+
+  // 2) 满额时恢复最旧一份：被恢复的那份与恢复前备份都保留，焦点目标不会凭空消失
+  const root2 = tempDir(t, 'mcs-snap-restore-cap-')
+  const work2 = join(root2, '一条')
+  put(join(work2, 'article.md'), '# v1\n')
+  put(join(work2, 'index.html'), '<html>v1</html>')
+  const ids = []
+  for (let index = 0; index < MAX_SNAPSHOTS; index += 1) {
+    const made = await createWorkSnapshot(root2, '一条', at(index))
+    assert.equal(made.error, undefined)
+    ids.push(made.snapshot.id)
+  }
+  put(join(work2, 'article.md'), '# v2\n')
+  put(join(work2, 'index.html'), '<html>v2</html>')
+  const restored = await restoreWorkSnapshot(root2, '一条', ids[0], new Date(Date.UTC(2026, 11, 18, 10, 0, 0)))
+  assert.equal(restored.error, undefined, JSON.stringify(restored))
+  assert.equal(readFileSync(join(work2, 'index.html'), 'utf8'), '<html>v1</html>')
+  assert.equal(restored.history.length, MAX_SNAPSHOTS)
+  assert.equal(restored.history.some((item) => item.id === ids[0]), true, '刚恢复的版本仍在 history 里')
+  assert.equal(restored.history.some((item) => item.id === '20261218-100000'), true, '恢复前备份仍在 history 里')
+  assert.equal(existsSync(join(work2, HISTORY_DIR_NAME, '20261218-100000', 'index.html')), true)
+  assert.deepEqual(readdirSync(join(work2, HISTORY_DIR_NAME)).filter((name) => name.startsWith('.tmp-')), [])
+})

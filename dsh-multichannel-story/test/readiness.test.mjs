@@ -147,3 +147,63 @@ test('登记表与开始页三档一致：视频档查视频链路，单页档�
     page: ['--page'],
   })
 })
+
+test('在途检查期间点「重新检查」：排在旧检查后面真的再跑一次，不端回旧结果', async () => {
+  let releaseFirst
+  let missing = ['old-dependency']
+  const firstReport = report(missing)
+  const calls = []
+  const service = createReadinessService({
+    run: ({ preset }) => {
+      calls.push(preset)
+      if (calls.length === 1) {
+        return new Promise((resolve) => {
+          releaseFirst = () => resolve({ stdout: firstReport, code: 1 })
+        })
+      }
+      return Promise.resolve({ stdout: report(missing), code: missing.length > 0 ? 1 : 0 })
+    },
+  })
+  const first = service.check({ preset: 'deck' })
+  await Promise.resolve()
+  assert.equal(calls.length, 1, '第一次检查已经启动并挂起')
+  missing = []
+  const forced = service.check({ preset: 'deck', force: true })
+  assert.equal(calls.length, 1, '旧检查还没结束，新检查排在它后面')
+  releaseFirst()
+  const [before, after] = await Promise.all([first, forced])
+  assert.equal(before.ready, false)
+  assert.equal(after.ready, true, '强制重检必须重新跑并读到修好后的结果')
+  assert.equal(calls.length, 2)
+  const cached = await service.check({ preset: 'deck' })
+  assert.equal(cached.cached, true)
+  assert.equal(cached.ready, true)
+})
+
+test('dispose：终止在途自检进程，之后拒绝新的检查', async () => {
+  let killed = 0
+  let settleRun
+  let service
+  service = createReadinessService({
+    run: ({ onChild }) => new Promise((resolve) => {
+      const child = {
+        kill: () => {
+          killed += 1
+          resolve({ stdout: '', code: -1 })
+        },
+        once: () => {},
+      }
+      onChild(child)
+      settleRun = () => resolve({ stdout: '', code: -1 })
+    }),
+  })
+  const running = service.check({ preset: 'deck' })
+  await Promise.resolve()
+  service.dispose()
+  assert.equal(killed, 1, '在途子进程要被杀掉')
+  await assert.rejects(() => running, (error) => error.code === 'preflight-failed')
+  await assert.rejects(() => service.check({ preset: 'deck' }), (error) => error.code === 'disposed')
+  settleRun?.()
+  service.dispose()
+  assert.equal(killed, 1, '重复 dispose 不重复杀进程')
+})

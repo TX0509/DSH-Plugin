@@ -15,7 +15,7 @@
  */
 
 import { closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, realpathSync, renameSync, statSync, writeSync } from 'node:fs'
-import { cp as cpAsync, lstat as lstatAsync, mkdir as mkdirAsync, readdir as readdirAsync, realpath as realpathAsync, rm as rmAsync } from 'node:fs/promises'
+import { cp as cpAsync, lstat as lstatAsync, mkdir as mkdirAsync, readdir as readdirAsync, realpath as realpathAsync, rename as renameAsync, rm as rmAsync } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, dirname, join, normalize, resolve, sep } from 'node:path'
 
@@ -755,7 +755,8 @@ export async function createWorkSnapshot(root, id, now = new Date(), keep = MAX_
   return withWorkLock(resolved.directory, async () => {
     const made = await takeSnapshot(resolved.directory, now)
     if (made.error !== undefined) return made
-    await pruneSnapshots(resolved.directory, keep)
+    // 刚建好的这份不能被裁剪掉：系统时钟回拨时它可能反而排在最旧的位置。
+    await pruneSnapshots(resolved.directory, keep, [made.snapshot.id])
     return { snapshot: { id: made.snapshot.id, createdAt: made.snapshot.createdAt }, history: listWorkSnapshots(resolved.directory) }
   })
 }
@@ -780,6 +781,8 @@ export async function restoreWorkSnapshot(root, id, snapshotId, now = new Date()
       source = await realpathAsync(candidate)
       const realHistory = await realpathAsync(history)
       if (source === realHistory || !source.startsWith(realHistory + sep)) return { error: 'not-found' }
+      // 崩溃 / 复制中途失败可能留下空或残缺目录：恢复前先确认它仍是一份能立住的作品。
+      if (!isWorkLike(source)) return { error: 'bad-snapshot' }
     } catch {
       return { error: 'not-found' }
     }
@@ -798,7 +801,8 @@ export async function restoreWorkSnapshot(root, id, snapshotId, now = new Date()
       }
       return { error: 'restore-failed' }
     }
-    await pruneSnapshots(directory, keep)
+    // 恢复前备份与刚恢复的这份都保留，其余按上限淘汰；时钟回拨时也不会删掉这两份。
+    await pruneSnapshots(directory, keep, [before.snapshot.id, snapshotId])
     return {
       restored: snapshotId,
       snapshot: { id: before.snapshot.id, createdAt: before.snapshot.createdAt },
@@ -860,36 +864,55 @@ async function takeSnapshot(directory, now) {
   const history = await historyDirectory(directory, true)
   if (history === null) return { error: 'snapshot-failed' }
   const base = snapshotBaseName(now)
-  let target = null
-  let id = null
-  for (let suffix = 1; suffix <= 999; suffix += 1) {
-    id = suffix === 1 ? base : `${base}-${suffix}`
-    const candidate = join(history, id)
-    try {
-      await mkdirAsync(candidate)
-      target = candidate
-      break
-    } catch (error) {
-      if (error?.code !== 'EEXIST') return { error: 'snapshot-failed' }
-      target = null
-    }
-  }
-  if (target === null) return { error: 'snapshot-failed' }
+  // 先复制到不匹配快照名的临时目录，确认完整后再 rename 成正式快照名：
+  // 不会把空/半成品目录当成历史版本列出来，也不会在崩溃时留下“有效”的残缺快照。
+  const staging = join(history, `.tmp-${base}-${process.pid}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`)
   try {
-    await copySnapshotEntries(directory, target, { allowHistory: false })
+    await mkdirAsync(staging)
   } catch {
-    try {
-      await rmAsync(target, { recursive: true, force: true })
-    } catch {
-      // 清不掉残留快照不影响返回值
-    }
     return { error: 'snapshot-failed' }
   }
-  const parsed = parseSnapshotId(id)
-  return { snapshot: { id, createdAt: parsed.createdAt, time: parsed.time, order: parsed.order } }
+  const clean = async () => {
+    try {
+      await rmAsync(staging, { recursive: true, force: true })
+    } catch {
+      // 临时目录清不掉不影响“快照失败”的结论
+    }
+  }
+  try {
+    await copySnapshotEntries(directory, staging, { allowHistory: false })
+    if (!isWorkLike(staging)) {
+      await clean()
+      return { error: 'snapshot-failed' }
+    }
+  } catch {
+    await clean()
+    return { error: 'snapshot-failed' }
+  }
+  for (let suffix = 1; suffix <= 999; suffix += 1) {
+    const id = suffix === 1 ? base : `${base}-${suffix}`
+    const candidate = join(history, id)
+    try {
+      await renameAsync(staging, candidate)
+      const parsed = parseSnapshotId(id)
+      return { snapshot: { id, createdAt: parsed.createdAt, time: parsed.time, order: parsed.order } }
+    } catch (error) {
+      // 只有目标已被占用才换后缀；权限等其它失败直接收手。
+      let occupied = false
+      try {
+        await lstatAsync(candidate)
+        occupied = true
+      } catch {
+        occupied = false
+      }
+      if (!occupied || error?.code === 'EACCES') break
+    }
+  }
+  await clean()
+  return { error: 'snapshot-failed' }
 }
 
-async function pruneSnapshots(directory, keep) {
+async function pruneSnapshots(directory, keep, protect = []) {
   if (!Number.isInteger(keep) || keep < 1) return
   const history = join(directory, HISTORY_DIR_NAME)
   let entries
@@ -905,9 +928,15 @@ async function pruneSnapshots(directory, keep) {
     if (parsed !== null) snapshots.push({ id: entry.name, ...parsed })
   }
   snapshots.sort((left, right) => right.time - left.time || right.order - left.order)
-  for (const snapshot of snapshots.slice(keep)) {
+  const protectedIds = new Set(Array.isArray(protect) ? protect : [])
+  let remaining = snapshots.length
+  // 从最旧的一份开始删；受保护的（本次新建 / 恢复前备份 / 刚恢复的）跳过，直到不超上限。
+  for (const snapshot of [...snapshots].reverse()) {
+    if (remaining <= keep) break
+    if (protectedIds.has(snapshot.id)) continue
     try {
       await rmAsync(join(history, snapshot.id), { recursive: true, force: true })
+      remaining -= 1
     } catch {
       // 清不掉的旧快照留到下次，不打断本次操作
     }

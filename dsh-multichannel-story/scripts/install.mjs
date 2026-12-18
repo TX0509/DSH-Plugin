@@ -541,6 +541,16 @@ function main() {
         } catch (error) {
           console.log('[warn] tts.json 没删除掉（' + error.message + '），请手动删除 ' + ttsConfig)
         }
+        // 缩略图缓存也只是插件自己生成的缓存：最后一个 profile 卸载后一起清掉。
+        const thumbs = path.join(sharedDir, 'thumbs')
+        try {
+          if (fs.existsSync(thumbs)) {
+            fs.rmSync(thumbs, { recursive: true, force: true })
+            console.log('[ok] 已清理作品缩略图缓存 ' + thumbs)
+          }
+        } catch (error) {
+          console.log('[warn] 作品缩略图缓存没清理掉（' + error.message + '），可手动删除 ' + thumbs)
+        }
       }
     }
   }

@@ -118,9 +118,9 @@ Windows 上额外看这几项（本轮没有 Windows 真机，这部分是给你
 - 改位置：**设置 → 存放位置** 可以点「选择目录…」用宿主的系统目录对话框挑（Windows / macOS 桌面与本机 Web 可用；远程浏览器、SSH、无头会话没有系统选择器，会提示手输），也可以直接填绝对路径（支持 `~`、正斜杠、两侧引号会被去掉）→ 保存。选目录只填输入框，不替你保存。目录不存在会连同父目录一起建好；保存后立即生效，不用重启。「恢复默认」回到上面那个路径。盘根、家目录和家目录的上级会被拒绝（它们会把整片真实目录扫成作品，「删除」还会移动它们），请给一个子目录。
 - 设置在 `$DSH_HOME/multichannel-story/config.json`（只有 `root` 一个字段）。它**不在 profile 里**，所以 Web 与 Desktop 两个 profile 共用同一份；换机时把这个文件一起带走，或在新机器上重新选一次位置。
 - 作品 = 存放位置下的一个子目录（含顶层 HTML、`cards/output/` 图片、顶层 mp4 或 pdf 任一即可）。**没有登记步骤**：磁盘上删掉目录，列表里就没了。
-- 作品页是封面卡片网格：点封面在面板里打开预览（网页 / 长图 / PDF / 视频，网页产物右下角自带配色与字体设置），底部文件条可在同一份作品的产物之间切换；「做同款」按这套风格新开一条，「继续编辑」在这份作品的原目录上接着改（这两个动作都会把存放位置复用/登记成一个工作区，会话才写得进作品目录），「删除」先把目录改名移进 `<存放位置>/.trash/`（作品页不再列出，文件还在，可手动拖回）。先要一次确认，不会一键销毁。
+- 作品页是封面卡片网格，支持按标题搜索与「加载更多」分页；没有封面的网页作品优先显示落盘缩略图（本机有可选 Playwright 时按需截图到 `$DSH_HOME/multichannel-story/thumbs/`，没有就退回实时 iframe）。点封面在面板里打开预览（网页 / 长图 / PDF / 视频，网页产物右下角自带配色与字体设置；浮层底部可展开「历史版本」确认后恢复快照），底部文件条可在同一份作品的产物之间切换；「做同款」（品牌主题带上原始 `--brand`）按这套风格新开一条，「继续编辑」先自动把当前作品快照到 `<作品>/.history/<时间戳>/`，再在这份作品的原目录上接着改——快照失败不会开编辑会话；**开始、热点「做这条 / 串烧做一条」、做同款、继续编辑**都会把存放位置复用 / 登记成一个工作区，会话才写得进作品目录。「删除」先把目录改名移进 `<存放位置>/.trash/`（作品页不再列出，文件还在，可手动拖回），先要一次确认，不会一键销毁。
 - 作品接口沿用宿主的准入（Host/Origin 围栏 + 浏览器会话），所以**直接用 `curl` 访问会得到 401/403**，这属于预期，不是坏了；要看接口内容请在登录后的页面里访问，或临时用宿主提供的调试方式。
-- 卸载插件**不会**自动删除存放位置、里面的作品、`config.json`（存放位置）、`tones.json`（个人语气库）或自持技能池 `skills/`；共享的 `voice-samples/` 与 `tts.json` 只有在卸载脚本确认所有 profile 都不再安装时才清理，条件见第 4 节。
+- 卸载插件**不会**自动删除存放位置、里面的作品、`config.json`（存放位置）、`tones.json`（个人语气库）或自持技能池 `skills/`；共享的 `voice-samples/`、`thumbs/` 与 `tts.json` 只有在卸载脚本确认所有 profile 都不再安装时才清理，条件见第 4 节。
 - 作品页依赖宿主提供 Web 服务。纯 CLI / headless 宿主上这一页会写「这个宿主没提供作品接口」，技能与「开始」页不受影响。
 
 ## 3.3 热点页（两个来源可切，个人自用）
@@ -181,10 +181,10 @@ node scripts/install.mjs --uninstall
 
 **脚本卸载时的清理规则**（`install.mjs --uninstall`）：
 
-- 只有当选中的与检测到的**所有 profile 都不再安装本插件**（`node_modules` 入口、`dsh.profile.bundles` 与 `dependencies` 登记都已没有；读不出来的 profile 保守视为仍安装），并且本次卸载没有任何 profile 失败时，才清理共享的 `$DSH_HOME/multichannel-story/voice-samples/` 试听缓存，并删除同目录的 `tts.json`（其中含明文配音 Key）。清理失败只给出 `[warn]`，不算卸载失败，可按提示手动删。
+- 只有当选中的与检测到的**所有 profile 都不再安装本插件**（`node_modules` 入口、`dsh.profile.bundles` 与 `dependencies` 登记都已没有；读不出来的 profile 保守视为仍安装），并且本次卸载没有任何 profile 失败时，才清理共享的 `$DSH_HOME/multichannel-story/voice-samples/` 试听缓存、`thumbs/` 缩略图缓存，并删除同目录的 `tts.json`（其中含明文配音 Key）。清理失败只给出 `[warn]`，不算卸载失败，可按提示手动删。
 - 只要还有任一 profile 仍安装着本插件（例如只卸了 `web`、Desktop 仍在用；或本轮只对某个 profile 执行卸载而另一个仍保留安装），`voice-samples/` 与 `tts.json` **都会保留**，不会把另一端还在用的试听缓存或 Key 清掉；等最后一个 profile 也卸载成功时再一起清理。`--dry-run` 只预演，不清理任何文件。
 - **始终不会自动删除**：`$DSH_HOME/multichannel-story/config.json`（存放位置）、`tones.json`（你自建的语气库）、`skills/`（自持技能池副本），以及存放位置里的作品和 `.trash/`。需要清理时请手动删除这些文件/目录。
-- 用应用内插件管理停用或卸载不经过安装脚本，也不会自动删除 `voice-samples/` 或 `tts.json`；可在完全退出 DSH 后手动删除缓存目录与 `tts.json`（Windows 在 `%USERPROFILE%\.dsh\multichannel-story\` 下，其他环境在 `$DSH_HOME/multichannel-story/` 下）。
+- 用应用内插件管理停用或卸载不经过安装脚本，也不会自动删除 `voice-samples/`、`thumbs/` 或 `tts.json`；可在完全退出 DSH 后手动删除缓存目录与 `tts.json`（Windows 在 `%USERPROFILE%\.dsh\multichannel-story\` 下，其他环境在 `$DSH_HOME/multichannel-story/` 下）。
 
 ## 5. 换机 / 迁移
 

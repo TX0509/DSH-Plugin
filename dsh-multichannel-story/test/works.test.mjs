@@ -4,23 +4,28 @@
  * 全部在临时目录里跑，不碰真实家目录；时间相关的断言用 utimes 固定 mtime。
  */
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve, sep } from 'node:path'
 import test from 'node:test'
 
 import {
   CONFIG_FILE,
+  HISTORY_DIR_NAME,
   MAX_FILES,
+  MAX_SNAPSHOTS,
   MAX_WORKS,
   WORKS_DIR_NAME,
   checkRootShape,
+  createWorkSnapshot,
   createWorksStore,
   defaultDshHome,
   defaultWorksRoot,
   describeWork,
   normalizeRootInput,
+  readPageBrand,
   readPageTheme,
+  restoreWorkSnapshot,
   resolveWorkFile,
   scanWorks,
   shortenHome,
@@ -302,7 +307,7 @@ test('扫描：没有 article.md / 没有产物 / 位置不存在时的表现', 
   assert.equal(onlyHtml.kind, 'page')
 
   const missing = join(root, '不存在')
-  assert.deepEqual(scanWorks(missing), { items: [], total: 0, truncated: false })
+  assert.deepEqual(scanWorks(missing), { items: [], total: 0, truncated: false, allTotal: 0 })
 })
 
 test('扫描：只有 markdown / json 的目录不算作品', (t) => {
@@ -585,4 +590,251 @@ test('删除：存放位置里的 .trash 是符号链接时拒绝，不把作品
   assert.deepEqual(trashWork(root, '一条'), { error: 'trash-failed' })
   assert.equal(existsSync(join(root, '一条', 'index.html')), true, '作品还在原处')
   assert.equal(existsSync(join(outsideTrash, '2026-11-30T08-00-00-000Z-一条')), false, '不能把作品挪到存放位置外')
+})
+
+// ---------------------------------------------------------------- 品牌色与历史快照
+
+test('品牌色：从 data-gz-brand 注释里读回原始色，非品牌页与坏值返回 null', (t) => {
+  const dir = tempDir(t, 'mcs-brand-')
+  put(join(dir, 'brand.html'), '<html data-family="magazine" data-theme="brand"><head><style data-gz-brand>/* 品牌主题 #4D6BFE · magazine：accent */\n[data-theme="brand"]{--accent:#5e75c1}</style></head></html>')
+  assert.equal(readPageBrand(dir, 'brand.html'), '#4d6bfe')
+  const work = describeWork(dir, '品牌页')
+  assert.ok(work !== null)
+  assert.equal(work.theme, 'brand')
+  assert.equal(work.brand, '#4d6bfe', '作品元数据要带上品牌色，做同款才能写 --brand')
+  put(join(dir, 'preset.html'), '<html data-family="swiss" data-theme="ikb"><style data-gz-brand>/* 品牌主题 #4D6BFE */</style></html>')
+  assert.equal(readPageBrand(dir, 'preset.html'), '#4d6bfe', '样式块在就照读，主题由调用方按 theme 判断')
+  put(join(dir, 'plain.html'), '<html data-family="magazine" data-theme="brand"><style data-gz-brand>[data-theme="brand"]{--accent:#5e75c1}</style></html>')
+  assert.equal(readPageBrand(dir, 'plain.html'), null, '没记原始品牌色就不编一个成品色')
+  put(join(dir, 'evil.html'), '<html data-theme="brand"><style data-gz-brand>/* 品牌主题 not-a-colour */</style></html>')
+  assert.equal(readPageBrand(dir, 'evil.html'), null, '非合法色值不进元数据')
+  put(join(dir, 'pic.png'), 'png')
+  assert.equal(readPageBrand(dir, 'pic.png'), null)
+})
+
+test('扫描：按标题 / 目录名搜索、分页与 allTotal，不改变默认结果', (t) => {
+  const root = tempDir(t, 'mcs-search-')
+  for (let index = 0; index < 5; index += 1) {
+    const dir = join(root, `项目-${index}`)
+    put(join(dir, 'article.md'), `# 标题 ${index % 2 === 0 ? 'AI 观察' : '其他'}\n`)
+    put(join(dir, 'index.html'), '<html></html>')
+    touchTree(dir, 100 + index)
+  }
+  const all = scanWorks(root)
+  assert.equal(all.allTotal, 5)
+  assert.deepEqual(all.items.map((work) => work.id), ['项目-0', '项目-1', '项目-2', '项目-3', '项目-4'])
+  const found = scanWorks(root, { query: 'ai 观察' })
+  assert.equal(found.total, 3, '大小写不敏感的标题包含搜索')
+  assert.equal(found.allTotal, 5)
+  assert.deepEqual(found.items.map((work) => work.id), ['项目-0', '项目-2', '项目-4'])
+  const byName = scanWorks(root, { query: '项目-3' })
+  assert.deepEqual(byName.items.map((work) => work.id), ['项目-3'], '目录名也参与匹配')
+  const page = scanWorks(root, { query: 'ai 观察', offset: 1 })
+  assert.deepEqual(page.items.map((work) => work.id), ['项目-2', '项目-4'], 'offset 从匹配结果里跳过，不是从全部作品里跳')
+  assert.equal(page.total, 3)
+  assert.equal(page.truncated, false)
+  assert.equal(scanWorks(root, { query: '不存在的词' }).total, 0)
+  assert.equal(scanWorks(root, { query: '   ' }).total, 5, '空白搜索按无查询处理')
+  // 分页上限仍然生效
+  for (let index = 5; index < 65; index += 1) {
+    put(join(root, `项目-${index}`, 'article.md'), '# 填充\n')
+    put(join(root, `项目-${index}`, 'index.html'), '<html></html>')
+  }
+  const first = scanWorks(root, { offset: 0 })
+  assert.equal(first.items.length, MAX_WORKS)
+  assert.equal(first.truncated, true)
+  assert.equal(first.allTotal, 65)
+  const second = scanWorks(root, { offset: MAX_WORKS })
+  assert.equal(second.items.length, 5)
+  assert.equal(second.truncated, false)
+  const limited = scanWorks(root, { limit: 3 })
+  assert.equal(limited.items.length, 3)
+  assert.equal(limited.total, 65)
+  assert.equal(limited.truncated, true)
+  assert.equal(scanWorks(root, { limit: 1000 }).items.length, 65, 'limit 只能放大到整批上限，不会越过 MAX_WORKS_LIMIT')
+  assert.equal(second.items[0].id !== first.items[0].id, true)
+})
+
+test('历史快照：继续编辑前留一份完整副本（不含 .history 与符号链接），不改原文件', async (t) => {
+  const root = tempDir(t, 'mcs-snap-root-')
+  const outside = tempDir(t, 'mcs-snap-out-')
+  put(join(outside, 'secret.txt'), 'secret')
+  const dir = join(root, '一条')
+  put(join(dir, 'article.md'), '# 原稿\n')
+  put(join(dir, 'index.html'), '<html>v1</html>')
+  put(join(dir, 'cards', 'output', 'xhs-01.png'), 'png-v1')
+  let linked = true
+  try {
+    symlinkSync(join(outside, 'secret.txt'), join(dir, 'link.txt'))
+  } catch {
+    linked = false
+  }
+  const at = new Date('2026-12-18T07:30:00.000Z')
+  const made = await createWorkSnapshot(root, '一条', at)
+  assert.equal(made.error, undefined, JSON.stringify(made))
+  assert.equal(made.snapshot.id, '20261218-073000')
+  assert.equal(made.snapshot.createdAt, '2026-12-18T07:30:00.000Z')
+  assert.deepEqual(made.history.map((snap) => snap.id), ['20261218-073000'])
+  const snapDir = join(dir, HISTORY_DIR_NAME, '20261218-073000')
+  assert.equal(readFileSync(join(snapDir, 'article.md'), 'utf8'), '# 原稿\n')
+  assert.equal(readFileSync(join(snapDir, 'index.html'), 'utf8'), '<html>v1</html>')
+  assert.equal(existsSync(join(snapDir, HISTORY_DIR_NAME)), false, '快照不能递归包含自己')
+  if (linked) assert.equal(existsSync(join(snapDir, 'link.txt')), false, '符号链接不进快照')
+  assert.equal(readFileSync(join(dir, 'index.html'), 'utf8'), '<html>v1</html>', '原文件一个字节不动')
+  // 同一秒再建一份：不覆盖第一份
+  const again = await createWorkSnapshot(root, '一条', at)
+  assert.equal(again.snapshot.id, '20261218-073000-2')
+  assert.equal(again.history.length, 2)
+  // 扫描不把 .history 当文件 / 产物
+  const work = describeWork(dir, '一条')
+  assert.deepEqual(work.history.map((snap) => snap.id), ['20261218-073000-2', '20261218-073000'])
+  assert.equal(work.files.some((file) => file.path.startsWith(HISTORY_DIR_NAME)), false)
+})
+
+test('历史快照：恢复前再存一份，所以恢复可逆；恢复后当前文件回到所选版本', async (t) => {
+  const root = tempDir(t, 'mcs-restore-root-')
+  const dir = join(root, '一条')
+  put(join(dir, 'article.md'), '# v1\n')
+  put(join(dir, 'index.html'), '<html>v1</html>')
+  put(join(dir, 'cards', 'output', 'xhs-01.png'), 'png-v1')
+  const t1 = new Date('2026-12-18T07:30:00.000Z')
+  const first = await createWorkSnapshot(root, '一条', t1)
+  assert.equal(first.snapshot.id, '20261218-073000')
+  // 改成 v2（还多了一个文件）
+  put(join(dir, 'article.md'), '# v2\n')
+  put(join(dir, 'index.html'), '<html>v2</html>')
+  put(join(dir, 'extra.txt'), 'extra-v2')
+  const t2 = new Date('2026-12-18T08:45:00.000Z')
+  const restored = await restoreWorkSnapshot(root, '一条', '20261218-073000', t2)
+  assert.equal(restored.error, undefined, JSON.stringify(restored))
+  assert.equal(restored.restored, '20261218-073000')
+  assert.equal(readFileSync(join(dir, 'article.md'), 'utf8'), '# v1\n')
+  assert.equal(readFileSync(join(dir, 'index.html'), 'utf8'), '<html>v1</html>')
+  assert.equal(existsSync(join(dir, 'extra.txt')), false, '恢复是整体回到那个版本，不保留新加的文件')
+  // v2 状态已被存成恢复前快照，可再恢复回去
+  assert.deepEqual(restored.history.map((snap) => snap.id), ['20261218-084500', '20261218-073000'])
+  assert.equal(readFileSync(join(dir, HISTORY_DIR_NAME, '20261218-084500', 'index.html'), 'utf8'), '<html>v2</html>')
+  const back = await restoreWorkSnapshot(root, '一条', '20261218-084500', new Date('2026-12-18T09:00:00.000Z'))
+  assert.equal(back.error, undefined)
+  assert.equal(readFileSync(join(dir, 'index.html'), 'utf8'), '<html>v2</html>')
+  assert.equal(readFileSync(join(dir, 'extra.txt'), 'utf8'), 'extra-v2')
+  assert.equal(existsSync(join(dir, HISTORY_DIR_NAME, '20261218-090000')), true)
+})
+
+test('历史快照：非法 id、不存在快照、越界作品与超上限清理', async (t) => {
+  const root = tempDir(t, 'mcs-snap-safe-')
+  const dir = join(root, '一条')
+  put(join(dir, 'article.md'), '# x\n')
+  put(join(dir, 'index.html'), '<html></html>')
+  assert.deepEqual(await createWorkSnapshot(root, '../outside'), { error: 'bad-id' })
+  assert.deepEqual(await createWorkSnapshot(root, '不存在'), { error: 'not-found' })
+  assert.deepEqual(await restoreWorkSnapshot(root, '一条', '../20261218-073000'), { error: 'bad-snapshot' })
+  assert.deepEqual(await restoreWorkSnapshot(root, '一条', '20261218-073000'), { error: 'not-found' })
+  assert.deepEqual(await restoreWorkSnapshot(root, '一条', '20261399-999999'), { error: 'bad-snapshot' })
+  for (let index = 1; index <= MAX_SNAPSHOTS + 2; index += 1) {
+    assert.equal((await createWorkSnapshot(root, '一条', new Date(Date.UTC(2026, 11, 18, 7, 30, index)))).error, undefined)
+  }
+  const work = describeWork(dir, '一条')
+  assert.equal(work.history.length, MAX_SNAPSHOTS, '超过上限的旧快照自动清掉')
+  assert.equal(work.history[0].id, `20261218-0730${String(MAX_SNAPSHOTS + 2).padStart(2, '0')}`)
+  // 只有非作品目录（没 article / HTML / 卡片）不能建快照
+  put(join(root, '杂项', 'notes.txt'), 'x')
+  assert.deepEqual(await createWorkSnapshot(root, '杂项'), { error: 'not-found' })
+})
+
+
+test('历史快照：.history 或快照目录是符号链接时拒绝读写，不跟到目录外', async (t) => {
+  const root = tempDir(t, 'mcs-snap-link-')
+  const outside = tempDir(t, 'mcs-snap-link-out-')
+  put(join(outside, 'secret.txt'), 'secret')
+  const dir = join(root, '一条')
+  put(join(dir, 'article.md'), '# x\n')
+  put(join(dir, 'index.html'), '<html></html>')
+  try {
+    linkDir(outside, join(dir, HISTORY_DIR_NAME))
+  } catch {
+    t.skip('这个平台/权限不允许建符号链接')
+    return
+  }
+  assert.deepEqual(await createWorkSnapshot(root, '一条'), { error: 'snapshot-failed' })
+  assert.deepEqual(await restoreWorkSnapshot(root, '一条', '20261218-073000'), { error: 'not-found' })
+  assert.equal(existsSync(join(outside, 'secret.txt')), true)
+})
+
+
+test('历史快照：并发首次快照 / 并发恢复串行执行，不产生半成品或交错内容', async (t) => {
+  const root = tempDir(t, 'mcs-concurrent-')
+  const dir = join(root, '一条')
+  put(join(dir, 'article.md'), '# v1\n')
+  put(join(dir, 'index.html'), '<html>v1</html>')
+  const t1 = new Date('2026-12-18T07:30:00.000Z')
+  // 同一个工作目录首次并发建 .history：两个都要成功，不能一个 EEXIST 直接失败
+  const [first, second] = await Promise.all([
+    createWorkSnapshot(root, '一条', t1),
+    createWorkSnapshot(root, '一条', t1),
+  ])
+  assert.equal(first.error, undefined, JSON.stringify(first))
+  assert.equal(second.error, undefined, JSON.stringify(second))
+  assert.deepEqual([first.snapshot.id, second.snapshot.id].sort(), ['20261218-073000', '20261218-073000-2'])
+  assert.deepEqual([first.history.length, second.history.length].sort(), [1, 2], '后完成的快照能看到前一份')
+
+  // 造出 v2 快照
+  put(join(dir, 'article.md'), '# v2\n')
+  put(join(dir, 'index.html'), '<html>v2</html>')
+  const v2 = await createWorkSnapshot(root, '一条', new Date('2026-12-18T08:00:00.000Z'))
+  assert.equal(v2.error, undefined, JSON.stringify(v2))
+  // 两个恢复并发：锁把两次恢复串行化，最终目录必须是完整一致的某个版本，不能混成半 v1 半 v2
+  const [restoreV1, restoreV2] = await Promise.all([
+    restoreWorkSnapshot(root, '一条', '20261218-073000', new Date('2026-12-18T09:00:00.000Z')),
+    restoreWorkSnapshot(root, '一条', '20261218-080000', new Date('2026-12-18T09:00:01.000Z')),
+  ])
+  assert.equal(restoreV1.error, undefined, JSON.stringify(restoreV1))
+  assert.equal(restoreV2.error, undefined, JSON.stringify(restoreV2))
+  const article = readFileSync(join(dir, 'article.md'), 'utf8')
+  const html = readFileSync(join(dir, 'index.html'), 'utf8')
+  assert.ok(
+    (article === '# v1\n' && html === '<html>v1</html>') || (article === '# v2\n' && html === '<html>v2</html>'),
+    `最终内容必须来自同一个版本，实际 article=${JSON.stringify(article)} html=${JSON.stringify(html)}`,
+  )
+  const snapshots = readdirSync(join(dir, HISTORY_DIR_NAME)).filter((name) => /^20261218-/.test(name))
+  assert.equal(snapshots.length, 5, '两份 v1、v2 与两次恢复前快照都在')
+})
+
+test('历史快照：复制中途读不到源文件时整次快照失败并清理半成品，不报成功', async (t) => {
+  const root = tempDir(t, 'mcs-snap-fail-')
+  const dir = join(root, '一条')
+  put(join(dir, 'article.md'), '# x\n')
+  put(join(dir, 'index.html'), '<html></html>')
+  const unreadable = join(dir, 'secret.txt')
+  put(unreadable, 'secret')
+  try {
+    chmodSync(unreadable, 0o000)
+  } catch {
+    t.skip('这个平台不支持修改读权限')
+    return
+  }
+  try {
+    // root 用户仍能读 000 文件：这个用例在该环境没有判别力，跳过而不是误判。
+    let readable = true
+    try {
+      readFileSync(unreadable)
+    } catch {
+      readable = false
+    }
+    if (readable) {
+      t.skip('当前用户能绕过文件读权限，无法用 chmod 模拟读取失败')
+      return
+    }
+    const made = await createWorkSnapshot(root, '一条', new Date('2026-12-18T07:30:00.000Z'))
+    assert.deepEqual(made, { error: 'snapshot-failed' })
+    const history = join(dir, HISTORY_DIR_NAME)
+    assert.equal(existsSync(history), true)
+    assert.deepEqual(readdirSync(history).filter((name) => name.startsWith('20261218')), [], '失败的回滚清理掉半成品快照')
+  } finally {
+    try {
+      chmodSync(unreadable, 0o644)
+    } catch {
+      // 清理权限失败不影响断言
+    }
+  }
 })

@@ -621,8 +621,18 @@ window.__ModuleLoader__.load({
       // ---- 作品页：存放位置下的每个项目目录就是一份作品，不用登记 ----
       worksTitle: { zh: '我的作品', en: 'My works' },
       worksCount: { zh: '{n} 份作品', en: '{n} works' },
+      worksFound: { zh: '找到 {n} 份（共 {total} 份）', en: 'Showing {n} of {total} works' },
       worksRefresh: { zh: '刷新', en: 'Refresh' },
       worksLoading: { zh: '正在读取作品…', en: 'Loading works…' },
+      worksSearchLabel: { zh: '按标题搜索作品', en: 'Search works by title' },
+      worksSearchPlaceholder: { zh: '按标题搜索', en: 'Search by title' },
+      worksSearchSubmit: { zh: '搜索', en: 'Search' },
+      worksSearchClear: { zh: '清除搜索', en: 'Clear search' },
+      worksNoMatch: { zh: '没有匹配「{q}」的作品。', en: 'No works match “{q}”.' },
+      worksNoMatchHint: { zh: '换个词，或清除搜索看全部作品。', en: 'Try another word, or clear the search to see all works.' },
+      worksLoadMore: { zh: '加载更多（还有 {n} 份）', en: 'Load more ({n} left)' },
+      worksLoadingMore: { zh: '正在加载…', en: 'Loading…' },
+      worksLoadLimit: { zh: '一次最多加载 600 份；更多作品请用搜索缩小范围，或到存放位置里翻看。', en: 'Up to 600 works are loaded at once; use search or open the storage folder for older ones.' },
       revealFailed: { zh: '没能在文件管理器里打开这个位置，可以直接复制上面的路径。', en: 'Could not open that location in the file manager; copy the path above instead.' },
       worksOpenFolder: { zh: '在文件夹中打开', en: 'Show folder' },
       worksEmptyTitle: { zh: '还没有作品', en: 'No works yet' },
@@ -661,8 +671,20 @@ window.__ModuleLoader__.load({
         'rename-failed': { zh: '移不动这个目录（可能被其他程序占用），关掉占用的程序再试。', en: 'Could not move that folder (another program may be using it); close it and try again.' },
       },
       workRemoveUnknown: { zh: '没有成功，请刷新列表后再试。', en: 'That did not work; refresh the list and try again.' },
+      workHistoryErrors: {
+        'snapshot-failed': { zh: '写不进作品的历史目录（或磁盘空间不足）。', en: 'Could not write to the work’s history folder (or the disk is full).' },
+        'restore-failed': { zh: '恢复时写文件失败；恢复前的版本仍在历史里，可以再试一次。', en: 'Writing the restore failed; the version from before the restore is still in the history, so you can try again.' },
+        'not-found': { zh: '这份作品或这个历史版本已经不在了，刷新后再试。', en: 'That work or version is gone; refresh and try again.' },
+        'bad-id': { zh: '作品名不合法，刷新列表再试。', en: 'That work name is not valid; refresh the list and try again.' },
+        'bad-snapshot': { zh: '历史版本的名称不合法。', en: 'That version name is not valid.' },
+      },
+      workHistoryUnknown: { zh: '没有成功，请刷新列表后再试。', en: 'That did not work; refresh the list and try again.' },
+      snapshotFailed: { zh: '没能先给当前版本留档，编辑会话没有打开：', en: 'Could not save a copy of the current version first, so no editing session was opened: ' },
       remixStarted: { zh: '已新开对话，草稿里写好了「做同款」的指令；补上这次的内容再发送。', en: 'Opened a new Session with a “same style” draft; add this piece’s content and send.' },
-      editStarted: { zh: '已新开对话，草稿里写好了「继续编辑」的指令；把要改的地方补上再发送。', en: 'Opened a new Session with a “keep editing” draft; add what you want changed, then send.' },
+      editStartedBackup: {
+        zh: '已先留存当前版本；新对话的草稿里写好了「继续编辑」的指令，把要改的地方补上再发送。',
+        en: 'Saved a copy of the current version first. A new Session has the “keep editing” draft; add what you want changed, then send.',
+      },
       // 「继续编辑」的草稿末尾：说清这一栏是给它写改动要求的，别让人以为要再贴一次原文。
       editHint: {
         zh: '（改什么：把要改的地方写在下面，例如「标题换一版」「配色改成墨绿」「第 3 张卡片重做」；写完再发送）',
@@ -679,6 +701,21 @@ window.__ModuleLoader__.load({
       viewerNoPreview: { zh: '这种文件不在面板里预览，用「在文件夹中打开」看原文件。', en: 'This file type is not previewed here; use “Show folder” to open the original.' },
       viewerOtherFiles: { zh: '其他文件 {n} 个', en: 'Other files ({n})' },
       viewerOtherHint: { zh: '这些文件不在面板里预览，用上面的「在文件夹中打开」看原文件。', en: 'These are not previewed here; use “Show folder” above to open the originals.' },
+      viewerHistory: { zh: '历史版本（{n}）', en: 'Versions ({n})' },
+      viewerHistoryHint: {
+        zh: '每次「继续编辑」前自动留一份；恢复某个版本前，会再存一份当时的状态。',
+        en: 'Saved before “Keep editing”, and again before any restore, so a restore can be undone too.',
+      },
+      viewerRestore: { zh: '恢复这个版本', en: 'Restore this version' },
+      viewerRestoreConfirm: { zh: '恢复到这个版本？当前内容会先存一份。', en: 'Restore this version? The current state is saved first.' },
+      viewerRestoreYes: { zh: '恢复', en: 'Restore' },
+      viewerRestoreCancel: { zh: '取消', en: 'Cancel' },
+      viewerRestoreBusy: { zh: '正在恢复…', en: 'Restoring…' },
+      viewerRestored: {
+        zh: '已恢复到 {when} 的版本；恢复前的状态也留在历史版本里。',
+        en: 'Restored the version from {when}; the state before restoring is in the history too.',
+      },
+      viewerRestoreFailed: { zh: '没恢复成功：', en: 'Could not restore: ' },
       brandTheme: { zh: '品牌主题', en: 'Brand theme' },
       // 自定义配色：一个基准色 → --brand，整套由上游收敛。下面几句把边界说在前面，
       // 免得用户以为「给什么色就出什么色」。
@@ -699,7 +736,10 @@ window.__ModuleLoader__.load({
         zh: '接近中性灰：杂志风会把它当墨色，强调色退回墨色（等于墨水经典）。',
         en: 'Close to neutral grey: Magazine treats it as ink, so the accent falls back to ink (same as Ink Classic).',
       },
-      worksTruncated: { zh: '只列出最新的 {n} 份，更早的请到存放位置里翻。', en: 'Only the newest {n} are listed; earlier ones are still in the storage location.' },
+      readinessMissing: { zh: '还有 {n} 项依赖没就绪', en: '{n} dependencies not ready' },
+      readinessRetry: { zh: '重新检查', en: 'Check again' },
+      readinessChecking: { zh: '正在检查…', en: 'Checking…' },
+      readinessFailed: { zh: '环境自检没跑起来；可能是找不到随包脚本或本机 Node。', en: 'The environment check could not run; the bundled script or local Node may be missing.' },
       kindPage: { zh: '网页', en: 'Page' },
       kindVideo: { zh: '视频', en: 'Video' },
       kindFiles: { zh: '文件', en: 'Files' },
@@ -1444,7 +1484,7 @@ window.__ModuleLoader__.load({
      *
      * 不共用开始页那个状态：开始页的档位是「这次交付什么」，热点页是「从这条热点做一篇什么」，
      * 在热点页为一条快讯换档，不该把开始页那套三件套悄悄改掉。
-     * 开始页那一档不落盘（每次打开回到默认档）；热点页这一档记在本机，换回来还是上次那一档。
+     * 两页各记各的：开始页用 PRESET_KEY，热点页用 HOT_KEY，换回来还是各自上次那一档。
      */
     const HOT_KEY = 'dsh-multichannel-story:hot'
 
@@ -1467,6 +1507,28 @@ window.__ModuleLoader__.load({
         if (storage === undefined || storage === null) return
         storage.setItem(HOT_KEY, normalizePreset(preset))
         emitPrefsChanged(HOT_KEY)
+      } catch {
+        // 隐私模式 / 配额满：选择仍对本次挂载生效
+      }
+    }
+
+    /** 开始页的产物档位：和热点页分开记，避免在热点页换档把「这次交付什么」悄悄改掉。 */
+    const PRESET_KEY = 'dsh-multichannel-story:preset'
+
+    function readPreset() {
+      try {
+        return normalizePreset(getStorage()?.getItem(PRESET_KEY))
+      } catch {
+        return PRESETS[0].id
+      }
+    }
+
+    function writePreset(preset) {
+      try {
+        const storage = getStorage()
+        if (storage === undefined || storage === null) return
+        storage.setItem(PRESET_KEY, normalizePreset(preset))
+        emitPrefsChanged(PRESET_KEY)
       } catch {
         // 隐私模式 / 配额满：选择仍对本次挂载生效
       }
@@ -2577,7 +2639,32 @@ window.__ModuleLoader__.load({
         return body
       }
       return {
-        load: () => request(apiUrl('api/works')),
+        // 作品列表：q 是按标题 / 目录名的包含搜索，offset 是「加载更多」翻页。
+        // 不传时与应用旧版完全一样（服务端按 MAX_WORKS 分页、offset=0）。
+        load: (options = {}) => {
+          const params = []
+          const query = typeof options.query === 'string' ? options.query.trim() : ''
+          if (query !== '') params.push(`q=${encodeURIComponent(query)}`)
+          if (Number.isInteger(options.offset) && options.offset > 0) params.push(`offset=${options.offset}`)
+          if (Number.isInteger(options.limit) && options.limit > 0) params.push(`limit=${options.limit}`)
+          return request(apiUrl(`api/works${params.length === 0 ? '' : `?${params.join('&')}`}`))
+        },
+        // 开跑前的环境就绪度（只读）：结果在 Host 侧按档位缓存，force 绕过缓存重新检查。
+        readiness: (preset, force = false) => request(
+          apiUrl(`api/readiness?preset=${encodeURIComponent(preset)}${force ? '&force=1' : ''}`),
+          { signal: timeoutSignal(HOT_CLIENT_TIMEOUT_MS) },
+        ),
+        // 作品缩略图：GET 读缓存 JPEG（<img> 直接用，404 就换按需生成）；POST 让 Host 截首屏并落盘。
+        thumbnailUrl: (id, version = '') => apiUrl(
+          `api/works/thumbnail?id=${encodeURIComponent(id)}${version ? `&v=${encodeURIComponent(version)}` : ''}`,
+        ),
+        ensureThumbnail: (id) => request(apiUrl('api/works/thumbnail'), {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ id }),
+          // 首次生成要起浏览器并等页面 load，给足 30 秒；超时后客户端退回实时 iframe。
+          signal: timeoutSignal(30_000),
+        }),
         // 热点页：默认走 Host 的 5 分钟缓存；用户点「刷新」时 force=1 直接问上游。
         // 来源由 Host 白名单校验：这里只传 id，不拼地址。
         loadHot: ({ source = '', force = false } = {}) => {
@@ -2651,11 +2738,39 @@ window.__ModuleLoader__.load({
           body: '{}',
         }),
         // 「删除」= 让宿主把作品目录移进 .trash；成功时回的是新列表，不用再拉一次。
-        remove: (id) => request(apiUrl('api/works/remove'), {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ id }),
-        }),
+        remove: (id, options = {}) => {
+          const body = { id }
+          if (typeof options.query === 'string' && options.query !== '') body.query = options.query
+          if (Number.isInteger(options.offset) && options.offset > 0) body.offset = options.offset
+          if (Number.isInteger(options.limit) && options.limit > 0) body.limit = options.limit
+          return request(apiUrl('api/works/remove'), {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify(body),
+          })
+        },
+        // 「继续编辑」前留快照；成功后回最新作品列表（带 history）。
+        snapshot: (id, options = {}) => {
+          const body = { id }
+          if (typeof options.query === 'string' && options.query !== '') body.query = options.query
+          if (Number.isInteger(options.limit) && options.limit > 0) body.limit = options.limit
+          return request(apiUrl('api/works/snapshot'), {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify(body),
+          })
+        },
+        // 恢复某个历史版本；恢复前 Host 会再存一份当前状态，所以这次操作本身也可逆。
+        restore: (id, snapshotId, options = {}) => {
+          const body = { id, snapshotId }
+          if (typeof options.query === 'string' && options.query !== '') body.query = options.query
+          if (Number.isInteger(options.limit) && options.limit > 0) body.limit = options.limit
+          return request(apiUrl('api/works/restore'), {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify(body),
+          })
+        },
         fileUrl: (id, rel) => apiUrl(`works/${encodeURIComponent(id)}/${String(rel).split('/').map(encodeURIComponent).join('/')}`),
         // 音色试听：样本地址直接交给 <audio>（浏览器自己做流式播放与 seek）；
         // 能不能试听由上面的能力探测决定。
@@ -2833,12 +2948,22 @@ window.__ModuleLoader__.load({
         : text({ zh: `作品「${title}」（${folder}），先看一下它再开始。`, en: `The work is “${title}” (${folder}); look at it before you start.` })
       const style = findStyle(work?.style)
       const theme = style?.themes.find((item) => item.id === work?.theme)
-      const styleLine = style !== undefined && theme !== undefined
+      // 品牌主题不在 themes.json 里：页面里记了当初的原始品牌色（works.js 的 readPageBrand），
+      // 有就写 --brand，让新作品还能收敛出同一套配色；没有才退回「沿用这份作品」。
+      const brand = work?.theme === BRAND_THEME && typeof work?.brand === 'string'
+        ? normalizeBrandColor(work.brand)
+        : null
+      const styleLine = style !== undefined && brand !== null
         ? text({
-          zh: `风格与配色沿用${text(style.name)}·${text(theme.name)}（--style ${style.id} --theme ${theme.id}）。`,
-          en: `Keep the style and palette ${text(style.name)} / ${text(theme.name)} (--style ${style.id} --theme ${theme.id}).`,
+          zh: `风格与配色沿用${text(style.name)}·品牌色 ${brand}（--style ${style.id} --brand "${brand}"，整套配色按这个颜色收敛）。`,
+          en: `Keep the style and palette ${text(style.name)} / brand ${brand} (--style ${style.id} --brand "${brand}"); the palette is derived from that colour.`,
         })
-        : text({ zh: '风格、版式与配色沿用这份作品。', en: 'Keep this work’s style, layout and palette.' })
+        : style !== undefined && theme !== undefined
+          ? text({
+            zh: `风格与配色沿用${text(style.name)}·${text(theme.name)}（--style ${style.id} --theme ${theme.id}）。`,
+            en: `Keep the style and palette ${text(style.name)} / ${text(theme.name)} (--style ${style.id} --theme ${theme.id}).`,
+          })
+          : text({ zh: '风格、版式与配色沿用这份作品。', en: 'Keep this work’s style, layout and palette.' })
       // 视频作品再补一句：画幅与音色在成片里，格式信息不在作品元数据里，
       // 所以要技能自己从工程或成片读出来，别默认成 9:16。
       const hasVideo = work?.kind === 'video' || (work?.counts?.videos ?? 0) > 0
@@ -2886,12 +3011,20 @@ window.__ModuleLoader__.load({
           : text({ zh: `作品「${title}」，先读一遍它现有的产物再动手。`, en: `The work is “${title}”; read its existing files before you change anything.` })
       const style = findStyle(work?.style)
       const theme = style?.themes.find((item) => item.id === work?.theme)
-      const styleLine = style !== undefined && theme !== undefined
+      const brand = work?.theme === BRAND_THEME && typeof work?.brand === 'string'
+        ? normalizeBrandColor(work.brand)
+        : null
+      const styleLine = style !== undefined && brand !== null
         ? text({
-          zh: `风格与配色保持不变：${text(style.name)}·${text(theme.name)}（--style ${style.id} --theme ${theme.id}）。`,
-          en: `Keep the style and palette: ${text(style.name)} / ${text(theme.name)} (--style ${style.id} --theme ${theme.id}).`,
+          zh: `风格与配色保持不变：${text(style.name)}·品牌色 ${brand}（--style ${style.id} --brand "${brand}"，整套配色按这个颜色收敛）。`,
+          en: `Keep the style and palette: ${text(style.name)} / brand ${brand} (--style ${style.id} --brand "${brand}"); the palette is derived from that colour.`,
         })
-        : text({ zh: '风格、版式与配色保持不变。', en: 'Keep this work’s style, layout and palette.' })
+        : style !== undefined && theme !== undefined
+          ? text({
+            zh: `风格与配色保持不变：${text(style.name)}·${text(theme.name)}（--style ${style.id} --theme ${theme.id}）。`,
+            en: `Keep the style and palette: ${text(style.name)} / ${text(theme.name)} (--style ${style.id} --theme ${theme.id}).`,
+          })
+          : text({ zh: '风格、版式与配色保持不变。', en: 'Keep this work’s style, layout and palette.' })
       const overwrite = folder === ''
         ? text({
           zh: '改动直接覆盖原有的文件：产物按原来那一套重出，同名的换掉、不另存一份（重出网页时按技能里的覆盖规则处理，mcs page 对已存在的同名文件要加 --force）。',
@@ -2932,6 +3065,13 @@ window.__ModuleLoader__.load({
       if (leaf !== undefined) return text(leaf)
       // 认不出的码（例如宿主 500）不要直接甩给用户看，给一句通用的重试说明。
       return text(COPY.workRemoveUnknown)
+    }
+
+    /** 历史快照 / 恢复失败的原因（Host 的稳定码）；认不出就只说再试一次。 */
+    function historyProblem(code, text) {
+      const leaf = COPY.workHistoryErrors[code]
+      if (leaf !== undefined) return text(leaf)
+      return text(COPY.workHistoryUnknown)
     }
 
     /**
@@ -3329,6 +3469,11 @@ window.__ModuleLoader__.load({
 .mcs-video-invalid { flex: 1 1 100%; margin: 0; color: var(--danger); font-size: calc(var(--mcs-fs) - 2px); line-height: 19px; }
 
 .mcs-cta-row { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin-top: 10px; }
+/* 开跑前的环境就绪度：只在当前档位缺依赖或自检失败时出现，贴在主按钮下面。 */
+.mcs-readiness { margin-top: 14px; padding: 12px 14px; border-radius: var(--r-md); background: color-mix(in srgb, var(--danger) 7%, var(--card)); box-shadow: inset 0 0 0 .5px var(--line); color: var(--ink2); font-size: calc(var(--mcs-fs) - 1.5px); line-height: 20px; }
+.mcs-readiness-title { color: var(--danger); font-weight: 500; }
+.mcs-readiness-list { margin: 6px 0 10px; padding-left: 18px; list-style: disc; }
+.mcs-readiness-item { margin-top: 2px; overflow-wrap: anywhere; }
 .mcs-cta {
   display: inline-flex;
   align-items: center;
@@ -3409,6 +3554,10 @@ window.__ModuleLoader__.load({
 .mcs-works-top { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .mcs-works-count { color: var(--ink2); font-size: calc(var(--mcs-fs) - 1px); line-height: 20px; }
 .mcs-works-actions { display: flex; align-items: center; gap: 8px; margin-left: auto; }
+/* 作品搜索：一行输入 + 搜索 / 清除；窄面板时按钮自己换行，输入框仍吃满余宽。 */
+.mcs-works-search { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+.mcs-works-search .mcs-works-search-input { flex: 1 1 220px; max-width: 360px; height: 32px; font-family: inherit; }
+.mcs-works-more { display: flex; justify-content: center; margin-top: 16px; }
 .mcs-ghost {
   height: 32px;
   padding: 0 12px;
@@ -3691,6 +3840,15 @@ window.__ModuleLoader__.load({
 .mcs-viewer-more-hint { margin-top: 4px; }
 .mcs-viewer-more-list { display: flex; flex-wrap: wrap; gap: 2px 14px; margin-top: 4px; }
 .mcs-viewer-more-file { overflow: hidden; max-width: 100%; font-family: var(--mono); text-overflow: ellipsis; white-space: nowrap; }
+/* 历史版本：折叠列表与恢复确认；条目里的时间用次要色，按钮用 ghost 样式。 */
+.mcs-viewer-history { flex: none; padding: 4px 16px 10px; border-top: .5px solid var(--line); color: var(--ink3); font-size: calc(var(--mcs-fs) - 2.5px); line-height: 18px; }
+.mcs-viewer-history-list > summary { cursor: pointer; color: var(--ink2); }
+.mcs-viewer-history-hint { margin-top: 4px; }
+.mcs-viewer-history-items { display: flex; flex-direction: column; gap: 4px; margin-top: 6px; }
+.mcs-viewer-history-item { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; }
+.mcs-viewer-history-time { color: var(--ink2); font-family: var(--mono); font-size: calc(var(--mcs-fs) - 3px); }
+.mcs-viewer-history-confirm { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.mcs-viewer-history-done { margin-top: 4px; color: var(--ink2); }
 /* 浮层顶栏和按钮在桌面壳里落在窗口 chrome 那一条：补顶部安全区，并明确它们不是拖拽区。 */
 html[data-platform="darwin"] .mcs-host-main .mcs-viewer-bar {
   padding-top: calc(10px + var(--dsh-frame-top-clearance, 0px));
@@ -5016,7 +5174,7 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
               }, text(COPY.tonesManage))))
     }
 
-    function StartPage({ preset, onPreset, choice = DEFAULT_CHOICE, onStyle, onTheme, onBrand, onStart, error, onRetry, busy, status, baseId, i18n, video = DEFAULT_VIDEO, onSize, onVoice, onEngine, onCustomSize, api, writer = DEFAULT_WRITER, writerOptions: options = [], onWriter, tone = DEFAULT_TONE, tones = EMPTY_TONES, onTone, onManageTones }) {
+    function StartPage({ preset, onPreset, choice = DEFAULT_CHOICE, onStyle, onTheme, onBrand, onStart, error, onRetry, busy, status, baseId, i18n, video = DEFAULT_VIDEO, onSize, onVoice, onEngine, onCustomSize, api, writer = DEFAULT_WRITER, writerOptions: options = [], onWriter, tone = DEFAULT_TONE, tones = EMPTY_TONES, onTone, onManageTones, readiness = null, onCheckReadiness }) {
       const t = i18n.text
       const current = PRESETS.find((item) => item.id === preset) ?? PRESETS[0]
       const style = findStyle(choice.style)
@@ -5037,6 +5195,13 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
       // 语气也进读屏名：语气会整段写进指令，按下去之前该听得出这次用的是哪一条。
       const toneCurrent = findTone(tones, tone)
       const toneName = toneCurrent === null ? '' : ` · ${t(COPY.tonesTitle)}：${t(toneCurrent.name)}`
+      // 环境就绪度只在「当前档位」有缺项或检查失败时画出来；全部就绪保持安静，不占开始页版面。
+      const readyCurrent = readiness !== null && readiness !== undefined && readiness.preset === preset ? readiness : null
+      const readyItems = Array.isArray(readyCurrent?.result?.items) ? readyCurrent.result.items : []
+      const readyMissing = readyItems.filter((item) => item !== null && typeof item === 'object' && item.status === 'missing')
+      const readyChecking = readyCurrent?.status === 'loading'
+      const readyFailed = readyCurrent?.status === 'error'
+      const showReadiness = readyMissing.length > 0 || readyFailed
       return h('div', { className: 'mcs-page' },
         h('header', { className: 'mcs-head' },
           h('h1', { className: 'mcs-title' }, t(COPY.startTitle))),
@@ -5094,6 +5259,33 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
             },
             h(Icon, { name: 'spark', size: 16 }),
             busy ? t(COPY.ctaBusy) : t(COPY.start))),
+          showReadiness
+            ? h('div', { className: 'mcs-readiness' },
+              // live region 只装状态文字，操作按钮放外面：交互控件不嵌在 role="status" 里。
+              h('div', { className: 'mcs-readiness-status', role: 'status', 'aria-live': 'polite' },
+                h('p', { className: 'mcs-readiness-title' },
+                  readyFailed
+                    ? t(COPY.readinessFailed)
+                    : fill(t(COPY.readinessMissing), { n: readyMissing.length })),
+                readyMissing.length === 0
+                || readyFailed
+                  ? null
+                  : h('ul', { className: 'mcs-readiness-list' }, readyMissing.map((item, index) => h('li', {
+                    key: `${item.label}-${index}`,
+                    className: 'mcs-readiness-item',
+                  }, item.detail === '' ? String(item.label) : `${item.label}：${item.detail}`)))),
+              typeof onCheckReadiness === 'function'
+                ? h('button', {
+                  type: 'button',
+                  className: 'mcs-ghost',
+                  'aria-disabled': readyChecking ? 'true' : undefined,
+                  onClick: () => {
+                    if (readyChecking) return
+                    onCheckReadiness()
+                  },
+                }, readyChecking ? t(COPY.readinessChecking) : t(COPY.readinessRetry))
+                : null)
+            : null,
           error === '' ? null : h('p', { className: 'mcs-error', role: 'alert' },
             h('span', null, error),
             onRetry === undefined ? null : h('button', {
@@ -5146,36 +5338,60 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
     }
 
     /**
-     * 封面：有图用图；网页作品没有封面时按 1440 宽渲染整页再缩到卡片宽度，
-     * 等于一张实时缩略图（和歸藏设计的作品库同一套做法）。进入视野才挂 iframe。
+     * 封面：有图用图。没有封面图的网页作品优先用 Host 落盘的缩略图（`work.thumbnail`：
+     * true 已有缓存、false 按需生成、undefined 是老 Host）；生成不了 / 老 Host 才退回
+     * 原来的实时 iframe（进入视野才挂）。按需生成期间先画占位图标，不先挂一整页 iframe。
      */
     function WorkThumb({ work, api }) {
       const ref = useRef(null)
-      const [live, setLive] = useState(false)
-      const [scale, setScale] = useState(0.2)
       const cover = typeof work.cover === 'string' && work.cover !== '' ? work.cover : null
       const canRender = cover === null && PAGE_ENTRY.test(work.entry)
+      // probe = 等进入视野再按需生成；thumb = 显示落盘 JPEG；live = 退回实时 iframe。
+      const [mode, setMode] = useState(() => (work.thumbnail === true ? 'thumb' : work.thumbnail === false ? 'probe' : 'live'))
+      const [visible, setVisible] = useState(work.thumbnail === true)
+      const [scale, setScale] = useState(0.2)
 
       useEffect(() => {
-        if (!canRender) return undefined
-        const node = ref.current
-        if (node === null || node === undefined) return undefined
-        // 老环境没有 IntersectionObserver：直接加载，宁可重一点也不空着。
+        if (!canRender || mode === 'thumb' || visible) return undefined
+        // 老环境没有 IntersectionObserver：直接进入加载，宁可慢一点也不空着。
         if (typeof IntersectionObserver === 'undefined') {
-          setLive(true)
+          setVisible(true)
           return undefined
         }
+        const node = ref.current
+        if (node === null || node === undefined) return undefined
         const observer = new IntersectionObserver((entries) => {
           if (!entries.some((entry) => entry.isIntersecting)) return
-          setLive(true)
+          setVisible(true)
           observer.disconnect()
         }, { rootMargin: '240px' })
         observer.observe(node)
         return () => observer.disconnect()
-      }, [canRender, work.id])
+      }, [canRender, mode, visible, work.id])
+
+      // 进入视野且还没有缓存：请 Host 截一张落盘图；不可用 / 失败就退回实时 iframe。
+      useEffect(() => {
+        if (!canRender || mode !== 'probe' || !visible) return undefined
+        if (typeof api?.ensureThumbnail !== 'function') {
+          setMode('live')
+          return undefined
+        }
+        let cancelled = false
+        Promise.resolve()
+          .then(() => api.ensureThumbnail(work.id))
+          .then((result) => {
+            if (!cancelled) setMode(result?.ok === true ? 'thumb' : 'live')
+          })
+          .catch(() => {
+            if (!cancelled) setMode('live')
+          })
+        return () => {
+          cancelled = true
+        }
+      }, [canRender, mode, visible, work.id])
 
       useEffect(() => {
-        if (!live) return undefined
+        if (!(canRender && visible && mode === 'live')) return undefined
         const node = ref.current
         if (node === null || node === undefined) return undefined
         const measure = () => {
@@ -5187,7 +5403,7 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
         const observer = new ResizeObserver(measure)
         observer.observe(node)
         return () => observer.disconnect()
-      }, [live])
+      }, [canRender, visible, mode])
 
       if (cover !== null) {
         return h('img', { className: 'mcs-work-cover', src: api.fileUrl(work.id, cover), alt: '', loading: 'lazy' })
@@ -5195,8 +5411,17 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
       if (!canRender) {
         return h('span', { className: 'mcs-work-glyph' }, h(Icon, { name: 'works', size: 24 }))
       }
+      if (mode === 'thumb') {
+        return h('img', {
+          className: 'mcs-work-cover',
+          src: api.thumbnailUrl(work.id, work.updatedAt),
+          alt: '',
+          loading: 'lazy',
+          onError: () => setMode('live'),
+        })
+      }
       return h('span', { className: 'mcs-work-live', ref, 'aria-hidden': true },
-        live
+        mode === 'live' && visible
           ? h('iframe', {
             className: 'mcs-work-frame',
             src: api.fileUrl(work.id, work.entry),
@@ -5205,7 +5430,7 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
             sandbox: 'allow-scripts allow-forms',
             style: { transform: `scale(${scale})` },
           })
-          : null)
+          : h('span', { className: 'mcs-work-glyph' }, h(Icon, { name: 'works', size: 24 })))
     }
 
     /** 一张作品卡片：封面（打开预览）+ 产物说明 + 标题 + 主题 + 做同款 / 继续编辑 / 删除。 */
@@ -5313,14 +5538,89 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
      * 预览浮层：盖住工作台面板。网页 / PDF 用 iframe（网页带 sandbox，拿不到宿主同源身份），
      * 图片与视频用自己的元素；同一份作品的其它产物在底部文件条里直接切换。
      */
-    function WorkViewer({ work, file, text, api, reveal, onReveal, onClose, onSelect }) {
+    function WorkViewer({ work, file, text, api, reveal, onReveal, onClose, onSelect, onRestore, lang = 'zh' }) {
       const baseId = useId()
       const dialogRef = useRef(null)
       const closeRef = useRef(null)
       const [full, setFull] = useState(false)
+      // 历史版本：恢复要先确认一次；在途状态、成功与失败都在浮层里就地说明。
+      const [confirmRestore, setConfirmRestore] = useState(null)
+      const [restoreBusy, setRestoreBusy] = useState('')
+      const [restoreError, setRestoreError] = useState('')
+      const [restoreDone, setRestoreDone] = useState('')
+      const alive = useRef(true)
+      // 确认态替换掉触发按钮时把焦点交给「恢复」；取消 / 成功后还回原来的「恢复这个版本」。
+      const confirmRestoreRef = useRef(null)
+      const restoreButtonRefs = useRef(new Map())
+      const restoreRefFns = useRef(new Map())
+      const restoreFocusRef = useRef(null)
+      const restoreButtonRef = (snapshotId) => {
+        let fn = restoreRefFns.current.get(snapshotId)
+        if (fn === undefined) {
+          fn = (node) => {
+            if (node === null || node === undefined) restoreButtonRefs.current.delete(snapshotId)
+            else restoreButtonRefs.current.set(snapshotId, node)
+          }
+          restoreRefFns.current.set(snapshotId, fn)
+        }
+        return fn
+      }
       const files = previewableFiles(work)
       const current = files.includes(file) ? file : (files[0] ?? work.entry)
       const kind = fileKind(current)
+      const history = Array.isArray(work?.history) ? work.history : []
+      // 恢复历史版本后文件名不变、内容已换：带版本参数让浏览器重新拉取预览资源
+      // （作品的更新时间与 history 数量都会在恢复 / 快照后变化，Host 文件路由忽略查询串）。
+      const revision = encodeURIComponent(`${typeof work.updatedAt === 'string' ? work.updatedAt : ''}-${history.length}`)
+      const previewSrc = (relative) => `${api.fileUrl(work.id, relative)}?v=${revision}`
+      useEffect(() => {
+        alive.current = true
+        return () => {
+          alive.current = false
+        }
+      }, [])
+      useEffect(() => {
+        if (restoreDone === '') return
+        // 换了另一份作品 / 另一份文件预览：上一次的恢复结果不再适用。
+        setRestoreDone('')
+        setRestoreError('')
+        restoreFocusRef.current = null
+        setConfirmRestore(null)
+      }, [work?.id, current])
+      useEffect(() => {
+        if (confirmRestore !== null) {
+          confirmRestoreRef.current?.focus?.()
+          return
+        }
+        const returnTo = restoreFocusRef.current
+        if (returnTo === null) return
+        restoreFocusRef.current = null
+        restoreButtonRefs.current.get(returnTo)?.focus?.()
+      }, [confirmRestore])
+      const doRestore = (snapshotId) => {
+        if (restoreBusy !== '' || typeof onRestore !== 'function') return
+        setRestoreBusy(snapshotId)
+        setRestoreError('')
+        setRestoreDone('')
+        Promise.resolve()
+          .then(() => onRestore(snapshotId))
+          .then((result) => {
+            if (!alive.current) return
+            if (result?.ok === true) {
+              restoreFocusRef.current = snapshotId
+              setConfirmRestore(null)
+              if (typeof result.message === 'string' && result.message !== '') setRestoreDone(result.message)
+            } else {
+              setRestoreError(typeof result?.error === 'string' && result.error !== '' ? result.error : text(COPY.workHistoryUnknown))
+            }
+          })
+          .catch(() => {
+            if (alive.current) setRestoreError(text(COPY.workHistoryUnknown))
+          })
+          .finally(() => {
+            if (alive.current) setRestoreBusy('')
+          })
+      }
       // 面板不预览的类型（article.md / annotations.json 等）仍要能看见名字：折叠列在浮层底部，
       // 否则相对旧详情页算是一次信息回退。
       const otherSeen = new Set()
@@ -5424,7 +5724,7 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
           // 也不会把上一份产物的滚动位置带过来。
           key: current,
           className: 'mcs-viewer-page',
-          src: api.fileUrl(work.id, current),
+          src: previewSrc(current),
           title: work.title,
           // 作品页面是用户/模型生成的内容：不给 allow-same-origin，它就拿不到宿主页面的
           // 同源身份，读不到会话与接口；仍然允许脚本，版式与页面自带的设置面板照常。
@@ -5433,9 +5733,9 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
           sandbox: kind === 'page' ? 'allow-scripts allow-popups allow-popups-to-escape-sandbox allow-forms' : undefined,
         })
         : kind === 'image'
-          ? h('img', { key: current, className: 'mcs-viewer-image', src: api.fileUrl(work.id, current), alt: '' })
+          ? h('img', { key: current, className: 'mcs-viewer-image', src: previewSrc(current), alt: '' })
           : kind === 'video'
-            ? h('video', { key: current, className: 'mcs-viewer-video', src: api.fileUrl(work.id, current), controls: true, preload: 'metadata' })
+            ? h('video', { key: current, className: 'mcs-viewer-video', src: previewSrc(current), controls: true, preload: 'metadata' })
             : h('p', { className: 'mcs-viewer-empty' }, text(COPY.viewerNoPreview))
 
       return h('div', {
@@ -5516,16 +5816,74 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
             key: path,
             className: 'mcs-viewer-more-file',
             title: path,
-          }, baseName(path))))))
+          }, baseName(path)))))
+      ,
+      history.length === 0 && restoreError === '' && restoreDone === ''
+        ? null
+        : h('div', { className: 'mcs-viewer-history' },
+          restoreError === '' ? null : h('p', { className: 'mcs-error', role: 'alert' }, restoreError),
+          restoreDone === '' ? null : h('p', { className: 'mcs-viewer-history-done', role: 'status' }, restoreDone),
+          history.length === 0
+            ? null
+            : h('details', { className: 'mcs-viewer-history-list' },
+              h('summary', null, fill(text(COPY.viewerHistory), { n: history.length })),
+              h('p', { className: 'mcs-viewer-history-hint' }, text(COPY.viewerHistoryHint)),
+              h('ul', { className: 'mcs-viewer-history-items' }, history.map((snapshot) => {
+                const when = relativeTime(snapshot.createdAt, text, Date.now(), lang) || String(snapshot.id ?? '')
+                const confirming = confirmRestore === snapshot.id
+                return h('li', { key: snapshot.id, className: 'mcs-viewer-history-item' },
+                  h('span', { className: 'mcs-viewer-history-time', title: String(snapshot.createdAt ?? '') }, when),
+                  confirming
+                    ? h('span', { className: 'mcs-viewer-history-confirm' },
+                      h('span', null, text(COPY.viewerRestoreConfirm)),
+                      h('button', {
+                        type: 'button',
+                        className: 'mcs-ghost',
+                        ref: confirmRestoreRef,
+                        'aria-disabled': restoreBusy !== '' ? 'true' : undefined,
+                        onClick: () => doRestore(snapshot.id),
+                      }, restoreBusy === snapshot.id ? text(COPY.viewerRestoreBusy) : text(COPY.viewerRestoreYes)),
+                      h('button', {
+                        type: 'button',
+                        className: 'mcs-ghost',
+                        'aria-disabled': restoreBusy !== '' ? 'true' : undefined,
+                        onClick: () => {
+                          if (restoreBusy !== '') return
+                          restoreFocusRef.current = snapshot.id
+                          setConfirmRestore(null)
+                        },
+                      }, text(COPY.viewerRestoreCancel)))
+                    : h('button', {
+                      type: 'button',
+                      className: 'mcs-ghost',
+                      ref: restoreButtonRef(snapshot.id),
+                      'aria-disabled': restoreBusy !== '' ? 'true' : undefined,
+                      onClick: () => {
+                        if (restoreBusy !== '') return
+                        setRestoreError('')
+                        setRestoreDone('')
+                        restoreFocusRef.current = snapshot.id
+                        setConfirmRestore(snapshot.id)
+                      },
+                    }, text(COPY.viewerRestore)))
+              })))))
     }
 
     /**
      * 作品页：存放位置 + 作品卡片网格。点封面开预览；「做同款」按这套风格另开一条；
      * 「继续编辑」在原作品上接着改；「删除」先要一次确认，再交给宿主把目录移进 .trash（不是真删）。
      */
-    function WorksPage({ works, text, api, onOpen, onRemix, onEdit, onRemove, onRefresh, onStart, reveal, onReveal, lang = 'zh', removing = null }) {
+    function WorksPage({ works, text, api, onOpen, onRemix, onEdit, onRemove, onRefresh, onStart, reveal, onReveal, lang = 'zh', removing = null, onSearch, onLoadMore, loadingMore = false }) {
       const [confirming, setConfirming] = useState(null)
       const titleRef = useRef(null)
+      const query = typeof works.query === 'string' ? works.query : ''
+      const allTotal = typeof works.allTotal === 'number' ? works.allTotal : works.total
+      const showSearch = typeof onSearch === 'function' && (allTotal > 0 || query !== '' || works.items.length > 0)
+      const [draft, setDraft] = useState(query)
+      // Host 回来的当前搜索词（清除搜索、保存位置后回默认）同步回输入框。
+      useEffect(() => {
+        setDraft(query)
+      }, [query])
       // 列表变了（删除成功 / 刷新后作品被挪走）就把确认态收回来：别让一个已不存在的作品挂着确认按钮。
       // 确认按钮随卡片卸载时焦点会掉到 body：成功删除后把焦点交到「我的作品」标题（tabIndex=-1），
       // 让键盘 / 读屏用户落在安全落点上；失败时作品还在列表里，确认按钮留着可直接重试。
@@ -5538,12 +5896,29 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
 
       const total = typeof works.total === 'number' ? works.total : works.items.length
       const hasItems = works.items.length > 0
+      const submitSearch = (event) => {
+        if (event !== null && event !== undefined && typeof event.preventDefault === 'function') event.preventDefault()
+        if (typeof onSearch === 'function') onSearch(draft.trim())
+      }
       let body
       if (works.status === 'error' && !hasItems) {
         body = h('div', { className: 'mcs-empty' },
           h('p', { className: 'mcs-empty-body' }, worksProblem(works, text)),
           h('div', { className: 'mcs-empty-actions' },
             h('button', { type: 'button', className: 'mcs-ghost', onClick: onRefresh }, text(COPY.retry))))
+      } else if (!hasItems && query !== '' && works.status !== 'loading') {
+        body = h('div', { className: 'mcs-empty' },
+          h('p', { className: 'mcs-empty-title' }, fill(text(COPY.worksNoMatch), { q: query })),
+          h('p', { className: 'mcs-empty-body' }, text(COPY.worksNoMatchHint)),
+          h('div', { className: 'mcs-empty-actions' },
+            h('button', {
+              type: 'button',
+              className: 'mcs-ghost',
+              onClick: () => {
+                setDraft('')
+                if (typeof onSearch === 'function') onSearch('')
+              },
+            }, text(COPY.worksSearchClear))))
       } else if (!hasItems) {
         body = h('div', { className: 'mcs-empty' },
           h('p', { className: 'mcs-empty-title' }, text(COPY.worksEmptyTitle)),
@@ -5589,7 +5964,9 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
         h('section', { className: 'mcs-section' },
           h('div', { className: 'mcs-works-top' },
             // 没有作品时不写「0 份作品」：下面的空态已经在说这件事，标题再重复一遍只是噪音。
-            total === 0 ? null : h('span', { className: 'mcs-works-count' }, fill(text(COPY.worksCount), { n: total })),
+            query !== ''
+              ? h('span', { className: 'mcs-works-count' }, fill(text(COPY.worksFound), { n: total, total: allTotal }))
+              : total === 0 ? null : h('span', { className: 'mcs-works-count' }, fill(text(COPY.worksCount), { n: total })),
             h('div', { className: 'mcs-works-actions' },
               h('button', {
                 type: 'button',
@@ -5601,16 +5978,50 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
               reveal === null || reveal === undefined || works.root === ''
                 ? null
                 : h('button', { type: 'button', className: 'mcs-ghost', onClick: () => onReveal(null) }, text(COPY.worksOpenFolder)))),
+          showSearch
+            ? h('form', { className: 'mcs-works-search', role: 'search', onSubmit: submitSearch },
+              h('input', {
+                type: 'search',
+                className: 'mcs-input mcs-works-search-input',
+                value: draft,
+                maxLength: 80,
+                placeholder: text(COPY.worksSearchPlaceholder),
+                'aria-label': text(COPY.worksSearchLabel),
+                onChange: (event) => setDraft(event?.target?.value ?? ''),
+              }),
+              h('button', { type: 'submit', className: 'mcs-ghost' }, text(COPY.worksSearchSubmit)),
+              query !== '' || draft !== ''
+                ? h('button', {
+                  type: 'button',
+                  className: 'mcs-ghost',
+                  onClick: () => {
+                    setDraft('')
+                    if (typeof onSearch === 'function') onSearch('')
+                  },
+                }, text(COPY.worksSearchClear))
+                : null)
+            : null,
           // 刷新失败但手里还有上一次的列表：保留列表，只在上面加一条错误提示，
           // 不要整块换成空态（那会让人以为作品没了）。
-          works.status === 'error' && hasItems
+          works.error !== '' && hasItems
             ? h('p', { className: 'mcs-error', role: 'alert' },
               h('span', null, worksProblem(works, text)),
               h('button', { type: 'button', className: 'mcs-retry', onClick: onRefresh }, text(COPY.retry)))
             : null,
           body,
-          works.truncated === true
-            ? h('p', { className: 'mcs-note' }, fill(text(COPY.worksTruncated), { n: works.items.length }))
+          works.truncated === true && hasItems
+            ? works.items.length >= MAX_WORKS_LOADED
+              ? h('p', { className: 'mcs-note' }, text(COPY.worksLoadLimit))
+              : h('div', { className: 'mcs-works-more' },
+                h('button', {
+                  type: 'button',
+                  className: 'mcs-ghost',
+                  'aria-disabled': loadingMore || works.status === 'loading' ? 'true' : undefined,
+                  onClick: () => {
+                    if (loadingMore || works.status === 'loading' || typeof onLoadMore !== 'function') return
+                    onLoadMore()
+                  },
+                }, loadingMore ? text(COPY.worksLoadingMore) : fill(text(COPY.worksLoadMore), { n: Math.max(0, total - works.items.length) })))
             : null))
     }
 
@@ -7668,6 +8079,9 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
 
     // ---------------------------------------------------------------- 工作台外壳
 
+    /** 客户端一次最多加载多少份作品；与 Host 的 MAX_WORKS_LIMIT（600）对齐。 */
+    const MAX_WORKS_LOADED = 600
+
     /** 作品页的初始状态：还没读到存放位置。 */
     const EMPTY_WORKS = {
       status: 'loading',
@@ -7678,6 +8092,10 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
       items: [],
       total: 0,
       truncated: false,
+      allTotal: 0,
+      query: '',
+      pendingQuery: '',
+      loadingMore: false,
       error: '',
     }
 
@@ -7713,6 +8131,14 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
       others: [],
       othersTotal: 0,
       pool: { root: '', entries: [] },
+      error: '',
+    }
+
+    /** 开跑前的环境就绪度：按当前档位在进程内查一次，结果缓存在 Host（30 秒）。 */
+    const EMPTY_READINESS = {
+      status: 'idle',
+      preset: '',
+      result: null,
       error: '',
     }
 
@@ -7771,7 +8197,8 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
         const t = i18n.text
         const baseId = useId()
         const [view, setView] = useState('start')
-        const [preset, setPreset] = useState(PRESETS[0].id)
+        // 开始页的档位同样记在本机：与热点页各存各的键，互不覆盖。
+        const [preset, setPreset] = useState(readPreset)
         // 热点页的档位：与开始页分开记（理由见 HOT_KEY 那一段）。
         const [hotPreset, setHotPreset] = useState(readHotPreset)
         // 风格与配色也是这次交付的一部分：选择记在本机，下次打开还是上次那一套。
@@ -7799,6 +8226,9 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
         // 本机已装技能：开始页的「写作方式」与设置页的「技能」总览共用这一份。
         // 读不到就是空清单（只剩「自动」），不报错、不挡住面板。
         const [skills, setSkills] = useState(EMPTY_SKILLS)
+        // 当前档位的环境依赖（视频档才查视频链路；缺项在「开始」旁边提示）。
+        const [readiness, setReadiness] = useState(EMPTY_READINESS)
+        const readinessSeq = useRef(0)
         // 正在切换的那一条（名字）；空串表示空闲。忙碌时其余开关不可点，避免并发写同一条记录。
         const [poolBusy, setPoolBusy] = useState('')
         // 写作方式的选项：注册表里真的装了的 + 自持技能池里拷进来的。
@@ -7833,6 +8263,8 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
         const [removing, setRemoving] = useState(null)
         // 同步的删除 guard：state 更新前的同一轮连点也不会发第二个 remove 请求。
         const removingRef = useRef(null)
+        // 恢复历史版本的同步 guard（同一轮连点只发一次；忙碌态在预览浮层里显示）。
+        const restoringRef = useRef(null)
         const [reveal, setReveal] = useState(null)
         const [notice, setNotice] = useState('')
         const alive = useRef(true)
@@ -7856,36 +8288,80 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
         // 打开预览的那个封面按钮：关掉浮层时把焦点还回去（DESIGN 4.2：焦点能返回）。
         const openerRef = useRef(null)
 
-        const applySnapshot = (data) => {
+        /**
+         * 把作品接口的一份快照落进状态。
+         * `append` 只用于「加载更多」：把新一页接在现有 items 后面并按 id 去重；
+         * 其余情况（刷新、搜索、删除 / 快照 / 恢复后的回包）整体替换。
+         * 兼容老 Host：没有 query / allTotal 字段时退回空查询与总数。
+         */
+        const applySnapshot = (data, options = {}) => {
           if (data === null || typeof data !== 'object') return
           const items = Array.isArray(data.items) ? data.items : []
           rootRef.current = typeof data.root === 'string' ? data.root : ''
-          setWorks({
-            status: 'ready',
-            root: rootRef.current,
-            displayRoot: typeof data.displayRoot === 'string' ? data.displayRoot : '',
-            defaultRoot: typeof data.defaultRoot === 'string' ? data.defaultRoot : '',
-            exists: data.exists !== false,
-            items,
-            total: typeof data.total === 'number' ? data.total : items.length,
-            truncated: data.truncated === true,
-            error: '',
+          const query = typeof data.query === 'string'
+            ? data.query
+            : typeof options.query === 'string' ? options.query : ''
+          const total = typeof data.total === 'number' ? data.total : items.length
+          setWorks((prev) => {
+            let merged = items
+            if (options.append === true) {
+              const seen = new Set(prev.items.map((work) => work?.id))
+              merged = [...prev.items, ...items.filter((work) => work !== null && typeof work === 'object' && !seen.has(work.id))]
+            }
+            const allTotal = typeof data.allTotal === 'number'
+              ? data.allTotal
+              : query === '' ? total : (prev.allTotal > 0 ? prev.allTotal : prev.total)
+            return {
+              status: 'ready',
+              root: rootRef.current,
+              displayRoot: typeof data.displayRoot === 'string' ? data.displayRoot : '',
+              defaultRoot: typeof data.defaultRoot === 'string' ? data.defaultRoot : '',
+              exists: data.exists !== false,
+              items: merged,
+              total,
+              truncated: data.truncated === true,
+              allTotal,
+              query,
+              pendingQuery: '',
+              loadingMore: false,
+              error: '',
+            }
           })
         }
 
-        const loadWorks = () => {
+        /**
+         * 读作品列表。`query` 按标题 / 目录名搜索；`append` 是「加载更多」：
+         * 用当前已加载条数作 offset 再接一页（进度由 works.loadingMore 标出，不把整页打回 loading）。
+         */
+        const loadWorks = (options = {}) => {
+          const append = options.append === true
+          if (append && works.items.length >= MAX_WORKS_LOADED) return
           const seq = (worksSeq.current += 1)
           const stale = () => !alive.current || seq !== worksSeq.current
-          setWorks((prev) => ({ ...prev, status: 'loading', error: '' }))
+          const query = append
+            ? works.query
+            : typeof options.query === 'string'
+              ? options.query.trim().slice(0, 80)
+              // 搜索失败时 works.query 还是上一次成功的词：普通重试（刷新 / Retry）要重试刚才失败的那个。
+              : (works.error !== '' && typeof works.pendingQuery === 'string' && works.pendingQuery !== ''
+                ? works.pendingQuery
+                : works.query)
+          const offset = append ? works.items.length : 0
+          setWorks((prev) => append
+            ? { ...prev, loadingMore: true, error: '', pendingQuery: '' }
+            : { ...prev, status: 'loading', error: '', pendingQuery: query })
           Promise.resolve()
-            .then(() => api.load())
+            .then(() => api.load({ query, offset }))
             .then((data) => {
               if (stale()) return
-              applySnapshot(data)
+              applySnapshot(data, { append, query })
             })
             .catch((cause) => {
               if (stale()) return
-              setWorks((prev) => ({ ...prev, status: 'error', error: errorCodeOf(cause, '') }))
+              const code = errorCodeOf(cause, '')
+              setWorks((prev) => append
+                ? { ...prev, loadingMore: false, error: code, pendingQuery: '' }
+                : { ...prev, status: 'error', error: code })
             })
         }
 
@@ -8142,6 +8618,43 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
         }
 
         /**
+         * 查当前档位的环境依赖（Host 跑随包的 mcs preflight，本机只读、有 30 秒缓存）。
+         * 同一时刻只认最后一次请求；切档位时旧档的检查结果作废，不把视频档的缺项挂到只要网页的档上。
+         */
+        const checkReadiness = (targetPreset, force = false) => {
+          if (typeof api?.readiness !== 'function') return
+          const seq = (readinessSeq.current += 1)
+          setReadiness((prev) => ({
+            status: 'loading',
+            preset: targetPreset,
+            result: prev.preset === targetPreset ? prev.result : null,
+            error: '',
+          }))
+          Promise.resolve()
+            .then(() => api.readiness(targetPreset, force))
+            .then((data) => {
+              if (!alive.current || seq !== readinessSeq.current) return
+              setReadiness({ status: 'ready', preset: targetPreset, result: data, error: '' })
+            })
+            .catch((cause) => {
+              if (!alive.current || seq !== readinessSeq.current) return
+              // 老 Host 没有这个路由（返回 404 / 读不到 JSON）：安静退回「没有这项提示」，
+              // 不要把版本不匹配报成「本机环境自检坏了」。
+              const code = errorCodeOf(cause, '')
+              if (code === 'read-failed' || code === 'http-404' || code === 'unsupported') {
+                setReadiness({ status: 'idle', preset: targetPreset, result: null, error: '' })
+                return
+              }
+              setReadiness((prev) => ({
+                status: 'error',
+                preset: targetPreset,
+                result: prev.preset === targetPreset ? prev.result : null,
+                error: code,
+              }))
+            })
+        }
+
+        /**
          * 池内技能开关：只改登记表里的一个布尔值，Host 随后让技能目录失效（即时生效）。
          * 失败时用顶部那条 notice 说一句——开关本身没有错误位，别让它静默失败。
          */
@@ -8183,10 +8696,18 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
           }
         }, [])
 
+        // 当前档位的环境就绪度：挂载后查一次，开始页换档位再查一次；旧档位响应由序号挡掉。
+        useEffect(() => {
+          checkReadiness(preset, false)
+          return () => {
+            readinessSeq.current += 1
+          }
+        }, [preset])
+
         // 多面板偏好同步：同页另一个实例写入后会广播 PREFS_EVENT（跨标签页是 storage 事件），
         // 这里重读最新持久化值，避免自己的界面停在旧值、下一次写回时覆盖别人刚改的字段。
         useEffect(() => {
-          const PREF_KEYS = [CHOICE_KEY, VIDEO_KEY, WRITER_KEY, TONE_KEY, HOT_KEY]
+          const PREF_KEYS = [CHOICE_KEY, VIDEO_KEY, WRITER_KEY, TONE_KEY, HOT_KEY, PRESET_KEY]
           const syncPrefs = (key) => {
             const nextChoice = readChoice()
             if (nextChoice.brand !== undefined) lastBrand.current = nextChoice.brand
@@ -8195,6 +8716,7 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
             setWriter(readWriter())
             setTone(readTone())
             setHotPreset(readHotPreset())
+            setPreset(readPreset())
             // 语气条目是动态清单：tone id 可能指向另一面板刚新建的语气，本面板的清单还是旧的，
             // 不重读就会出现「选中态指向不存在的条目 → 草稿里没有语气规范」。
             // 只有语气键变化（或未知键的全量同步）才重读清单；loadTones 只写 state、不写偏好，
@@ -8318,7 +8840,7 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
           setError('')
           setStatus('idle')
           setBusy(true)
-          openDraft(promptFor(preset, t, choice, {
+          const prompt = promptFor(preset, t, choice, {
             root: rootRef.current,
             video,
             // 只传「这台机器上真的可用」的那一条：清单还没读到时 writerEntry 会回自动，
@@ -8326,10 +8848,17 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
             writer: writerEntry(writer, writerChoices),
             // 语气传的是条目本身（不是 id）：指令里要内联它的正文，id 对模型没有意义。
             tone: findTone(tones, tone),
-          }), () => {
+          })
+          // 「开始」同样开在存放位置对应的 Workspace 里：否则新会话默认落在当前工作区，
+          // 工作区内修改模式下写不进存放位置，技能会按沙箱兜底另存一份。
+          openDraftForWorkspace(prompt, rootRef.current, rootRef.current, () => {
             if (!alive.current) return
             setBusy(false)
             setStatus('done')
+          }, (cause) => {
+            if (!alive.current) return
+            setBusy(false)
+            setError(t(COPY.startFailed) + String((cause && cause.message) || cause))
           })
         }
 
@@ -8362,6 +8891,32 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
           } catch {
             return null
           }
+        }
+
+        /**
+         * 先把存放位置解析成 Workspace，再在新会话里写草稿。
+         * 没有工作区服务、或登记失败时退回当前工作区；草稿里另有「写不进就停下」的兜底。
+         */
+        const openDraftForWorkspace = (prompt, workspacePath, workspaceCreatePath, done, onFail) => {
+          const open = (workspaceId) => openDraft(prompt, done, onFail, workspaceId)
+          const resolved = resolveWorkspace(workspacePath, workspaceCreatePath)
+          if (resolved === null) {
+            open(undefined)
+            return
+          }
+          if (typeof resolved.id === 'string') {
+            open(resolved.id)
+            return
+          }
+          Promise.resolve(resolved.pending).then(
+            (view) => {
+              // 登记过程中面板可能已经卸载（切走 / 关掉）：不再去开一个会话。
+              if (alive.current) open(typeof view?.workspaceId === 'string' ? view.workspaceId : undefined)
+            },
+            () => {
+              if (alive.current) open(undefined)
+            },
+          )
         }
 
         /**
@@ -8424,12 +8979,33 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
         const editWork = (work) => {
           if (busy) return
           const root = workRoot()
+          const query = works.query
           // 作品自己的目录优先：这样「只把作品目录登记成 Workspace」的用户也能复用那个工作区；
           // 列表接口没给目录时退回存放位置（草稿里的兜底句会指过去）。
           const target = typeof work?.folder === 'string' && work.folder !== ''
             ? work.folder
             : root
-          openWorkDraft(editPrompt(work, t, { root }), t(COPY.editStarted), target, root !== '' ? root : target)
+          setNotice('')
+          setError('')
+          setStatus('idle')
+          setBusy(true)
+          // 先留快照再开会话：快照失败就不开编辑会话，避免改坏了没有回退。
+          // 成功后用回来的新列表更新 history，再把「已先留存」写进提示。
+          Promise.resolve()
+            // 带上当前已加载条数（limit）：快照后保留用户已经「加载更多」出来的多页列表，
+            // 不把列表打回第一页、也不让第二页里的作品从卡片上消失。
+            .then(() => api.snapshot(work.id, { query, limit: works.items.length }))
+            .then((data) => {
+              if (!alive.current) return
+              applySnapshot(data)
+              openWorkDraft(editPrompt(work, t, { root }), t(COPY.editStartedBackup), target, root !== '' ? root : target)
+            })
+            .catch((cause) => {
+              if (!alive.current) return
+              setBusy(false)
+              const code = errorCodeOf(cause, '')
+              setNotice(`${t(COPY.snapshotFailed)}${historyProblem(code, t)}`)
+            })
         }
 
         /**
@@ -8446,7 +9022,7 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
             if (alive.current) setRemoving(null)
           }
           Promise.resolve()
-            .then(() => api.remove(work.id))
+            .then(() => api.remove(work.id, { query: works.query, limit: works.items.length }))
             .then((data) => {
               if (!alive.current) return
               // 删除成功回的是新列表：推进序号，作废删除前发出的作品 GET，
@@ -8464,6 +9040,42 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
             .then(settle, settle)
         }
 
+        /**
+         * 把一个历史快照恢复成当前内容；Host 会先把恢复前的状态也存一份，所以恢复也可逆。
+         * 成功后用回包替换作品列表（当前预览会跟着拿到新的 history / files）。
+         */
+        const restoreWork = (work, snapshotId) => {
+          if (restoringRef.current !== null) {
+            return Promise.resolve({ ok: false, error: t(COPY.workHistoryUnknown) })
+          }
+          restoringRef.current = snapshotId
+          const query = works.query
+          // 提示里说「已恢复到哪一刻」，指的是被选中的那份旧快照；Host 回包里的 snapshot
+          // 是恢复前刚刚新建的备份，不能拿它当恢复目标的时间。
+          const target = (Array.isArray(work?.history) ? work.history : []).find((item) => item?.id === snapshotId)
+          const settle = () => {
+            restoringRef.current = null
+          }
+          return Promise.resolve()
+            .then(() => api.restore(work.id, snapshotId, { query, limit: works.items.length }))
+            .then((data) => {
+              if (!alive.current) return { ok: false, error: t(COPY.workHistoryUnknown) }
+              worksSeq.current += 1
+              applySnapshot(data)
+              const when = relativeTime(target?.createdAt, t, Date.now(), i18n.store.get()) || String(snapshotId)
+              const message = fill(t(COPY.viewerRestored), { when })
+              setNotice(message)
+              return { ok: true, when, message }
+            })
+            .catch((cause) => {
+              const code = errorCodeOf(cause, '')
+              const error = historyProblem(code, t)
+              if (alive.current) setNotice(`${t(COPY.viewerRestoreFailed)}${error}`)
+              return { ok: false, error }
+            })
+            .finally(settle, settle)
+        }
+
         const openWork = (work, file) => {
           try {
             openerRef.current = typeof document === 'undefined' ? null : (document.activeElement ?? null)
@@ -8477,7 +9089,9 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
         }
 
         const choosePreset = (next) => {
-          setPreset(normalizePreset(next))
+          const value = normalizePreset(next)
+          setPreset(value)
+          writePreset(value)
           setStatus('idle')
           setError('')
         }
@@ -8637,8 +9251,8 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
 
         /**
          * 「做这条」：把热点写成新会话的选题草稿。
-         * 不落到存放位置的 Workspace 里：这是从零开一条内容，产物目录由技能按「存放位置」
-         * 现建（草稿里已经写了 root），和开始页的「开始」是同一条路径。
+         * 和开始页一样开在存放位置对应的 Workspace 里（产物目录由技能按「存放位置」现建），
+         * 否则工作区内修改模式下写不进存放位置。
          * 档位、成片规格与写作方式都带进去：热点页顶部只选了档位，另外两项沿用开始页记住的选择，
          * 不写进草稿的话模型会再问一遍。
          */
@@ -8654,7 +9268,7 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
             // writerClause 按条目的 id 判断自动档，直接传字符串会写出「按「」技能（{name}）」这种空指令。
             writer: writerEntry(writer, writerChoices),
             tone: findTone(tones, tone),
-          }), t(COPY.hotStarted))
+          }), t(COPY.hotStarted), rootRef.current)
         }
 
         /**
@@ -8702,7 +9316,7 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
             sourceLabel: hot.label,
             writer: writerEntry(writer, writerChoices),
             tone: findTone(tones, tone),
-          }), fill(t(COPY.hotMashupStarted), { n: list.length }), '', '', () => setPickedHot([]))
+          }), fill(t(COPY.hotMashupStarted), { n: list.length }), rootRef.current, rootRef.current, () => setPickedHot([]))
         }
 
         /**
@@ -8790,7 +9404,10 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
           if (next === 'hot' && hotIsStale()) loadHot({})
         }
 
-        const total = typeof works.total === 'number' ? works.total : works.items.length
+        // 导航徽章读的是全部作品数，不随搜索词变化（搜索时页头另有「找到 N 份」）。
+        const total = typeof works.allTotal === 'number' && works.allTotal > 0
+          ? works.allTotal
+          : typeof works.total === 'number' ? works.total : works.items.length
         const navItems = [
           { id: 'start', label: t(COPY.navStart), icon: 'home' },
           { id: 'hot', label: t(COPY.navHot), icon: 'hot' },
@@ -8860,6 +9477,8 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
           status,
           baseId,
           i18n,
+          readiness,
+          onCheckReadiness: () => checkReadiness(preset, true),
         })
         // 热点页要把「写作方式」写出来：开始页选了具体技能时这里显示同一份选择；
         // 自动档（id 为 auto）保持安静，不能把「按内容自动」也当成一行设置画出来。
@@ -8903,6 +9522,10 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
             if (works.status === 'loading') return
             loadWorks()
           },
+          // 搜索只按标题 / 目录名的包含匹配，由 Host 扫描；输入框本地受控，提交时才请求。
+          onSearch: (query) => loadWorks({ query }),
+          onLoadMore: () => loadWorks({ append: true }),
+          loadingMore: works.loadingMore === true,
           onStart: () => changeView('start', { focusView: true }),
           reveal,
           onReveal: revealTarget,
@@ -9021,6 +9644,8 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
           onReveal: revealTarget,
           onClose: () => setViewer(null),
           onSelect: (file) => setViewer((prev) => (prev === null ? prev : { ...prev, file })),
+          onRestore: (snapshotId) => restoreWork(viewerWork, snapshotId),
+          lang: i18n.store.get(),
         }))
       }
     }
@@ -9133,6 +9758,7 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
       __internals: {
         PACKAGE_NAME,
         PANEL_ID,
+        MAX_WORKS_LOADED,
         PREF_KEY,
         PREFS_EVENT,
         VOICE_CONFIG_EVENT,
@@ -9147,6 +9773,7 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
         AUTO_CHOICE,
         CHOICE_KEY,
         HOT_KEY,
+        PRESET_KEY,
         DEFAULT_CHOICE,
         ICONS,
         PRESET_ART,
@@ -9179,6 +9806,8 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
         normalizeChoice,
         readChoice,
         normalizePreset,
+        readPreset,
+        writePreset,
         readHotPreset,
         writeHotPreset,
         writeChoice,
@@ -9246,6 +9875,7 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
         resolveDirectoryPicker,
         relativeTime,
         worksProblem,
+        historyProblem,
         errorText,
         kindsSummary,
         fileKind,

@@ -10,9 +10,12 @@
  *    抖音) loads it through the shipped skill machinery.
  * 2. Serves the workbench's 作品 page when the composition carries a web server:
  *    the works listing, the configurable 存放位置, read-only files of the works
- *    inside it, and "delete" (which moves a work folder into `<root>/.trash/`
- *    instead of destroying it — see works.js). Without a web server the panel
- *    degrades to a hint and the skill keeps working.
+ *    inside it, search / pagination, "delete" (which moves a work folder into
+ *    `<root>/.trash/` instead of destroying it), and history snapshots saved
+ *    before "keep editing" / restoring one (see works.js). It also exposes the
+ *    pre-run environment readiness check and optional on-disk thumbnails of
+ *    web works. Without a web server the panel degrades to a hint and the skill
+ *    keeps working.
  * 3. Feeds the workbench's 热点 page from a fixed allowlist of sources
  *    (`HOT_SOURCES` in hot.js: AIHOT's "now trending" plus the 少数派 RSS feed):
  *    one anonymous, read-only GET per source, parsed into structured items and
@@ -24,11 +27,13 @@
  * Deliberately narrow elsewhere:
  * - no `ctx.tools.register`, no prompt section, no event listener, so the
  *   Agent's tool list, system prompt and turn handling are untouched;
- * - the only HTTP surface is `/multichannel-story/…`, which serves works that live
- *   inside the user's configured 存放位置 and nothing else, and the only write it
- *   performs is renaming one of those work folders into `.trash/`. Every request
- *   first passes the host's own `connection.requestRejection()` fence (Host/Origin
- *   trust plus browser authentication), then the plugin's same-origin check;
+ * - the only HTTP surface is `/multichannel-story/…`: works that live inside the
+ *   user's configured 存放位置, the fixed hot source allowlist, readiness probes,
+ *   and optional thumbnail generation. Writes stay inside that storage root's
+ *   `.trash/` or a work's `.history/` for snapshots/restores, plus the plugin's
+ *   own `thumbs/` cache. Every request first passes the host's own
+ *   `connection.requestRejection()` fence (Host/Origin trust plus browser
+ *   authentication), then the plugin's same-origin check;
  * - the provider is registered with the bundled rank (600), below the user
  *   roots (project 100/200, user 400/500), so an existing hand-installed copy in
  *   `~/.agents/skills/multichannel-story` still wins instead of being shadowed.
@@ -57,7 +62,9 @@ import {
   saveTtsCredential,
   ttsCredentialStatus,
 } from './voice.js'
-import { createWorksStore, resolveWorkFile, scanWorks, trashWork } from './works.js'
+import { MAX_WORKS_LIMIT, createWorkSnapshot, createWorksStore, resolveWorkFile, restoreWorkSnapshot, scanWorks, trashWork } from './works.js'
+import { READINESS_PRESETS, createReadinessService } from './readiness.js'
+import { createThumbService } from './thumbs.js'
 import { createToneStore } from './tones.js'
 import { SAMPLE_MAX_CHARS, analyzeToneSample } from './tones-analyze.js'
 import { createToneExtractor } from './tone-llm.js'
@@ -282,19 +289,49 @@ export function readJson(req, max = 16 * 1024) {
   })
 }
 
+/** 单次搜索最多认多少个字符：查询只是标题 / 目录名的包含匹配。 */
+const MAX_WORKS_QUERY = 80
+
+function worksQuery(value) {
+  return typeof value === 'string' ? value.trim().slice(0, MAX_WORKS_QUERY) : ''
+}
+
+function worksOffset(value) {
+  const number = Number(value)
+  return Number.isInteger(number) && number > 0 ? number : 0
+}
+
+function worksLimit(value) {
+  const number = Number(value)
+  return Number.isInteger(number) && number > 0 ? Math.min(number, MAX_WORKS_LIMIT) : undefined
+}
+
 /** 作品列表与存放位置的响应体：客户端只认这一份形状。 */
-function payload(info) {
-  const { items, total, truncated } = scanWorks(info.root)
+function payload(info, options = {}, thumbs = null) {
+  const query = worksQuery(options.query)
+  const offset = worksOffset(options.offset)
+  const limit = worksLimit(options.limit)
+  const { items, total, truncated, allTotal } = scanWorks(info.root, { query, offset, limit })
   return {
     ...info,
     // 每份作品带上自己的目录：客户端「在文件夹中打开」要用它，而不是每次都落到根目录。
-    items: items.map((work) => ({ ...work, folder: join(info.root, work.id) })),
+    items: items.map((work) => ({
+      ...work,
+      folder: join(info.root, work.id),
+      // 只有缓存里真有这张首屏图才标 true；客户端否则走按需生成（失败就退回实时预览）。
+      // 有封面的作品不走缩略图；其余直接把已扫描出的 work 交给服务，避免再对每份作品做一次目录扫描。
+      thumbnail: work.cover === null && thumbs !== null && typeof thumbs.has === 'function'
+        && thumbs.has(work.id, info.root, work) === true,
+    })),
     total,
     truncated,
+    allTotal,
+    query,
+    offset,
   }
 }
 
-function snapshot(store) {
+function snapshot(store, options = {}, thumbs = null) {
   const base = store.info()
   if (!base.exists) {
     // 打开作品页时有目录才算「有一个存放结果的地方」；建不出来就如实报 exists:false。
@@ -304,7 +341,7 @@ function snapshot(store) {
       // 权限/路径问题：下面按原样返回，界面自己提示
     }
   }
-  return payload(store.info())
+  return payload(store.info(), options, thumbs)
 }
 
 function serveFile(req, res, file, size) {
@@ -423,7 +460,7 @@ export function parseRange(header, size) {
  *   `togglePool` 是池内技能的开关（见 pool.js / pool-provider.js），默认回 unsupported。
  * @returns {(req: object, res: object) => Promise<void>}
  */
-export function createWorksRouter({ store, requestRejection, hot = createHotService(), voice = createVoiceService(), skills = async () => ({ ...EMPTY_INVENTORY }), togglePool = async () => ({ error: 'unsupported' }), tones = createToneStore(), toneExtractor = null, ttsConfigPath = defaultTtsConfigPath() }) {
+export function createWorksRouter({ store, requestRejection, hot = createHotService(), voice = createVoiceService(), skills = async () => ({ ...EMPTY_INVENTORY }), togglePool = async () => ({ error: 'unsupported' }), tones = createToneStore(), toneExtractor = null, ttsConfigPath = defaultTtsConfigPath(), readiness = createReadinessService(), thumbs = createThumbService({ store }) }) {
   const route = async (req, res) => {
     // 宿主自己的 Host/Origin 围栏 + 浏览器认证。这一步同时挡住 DNS rebinding
     // （那种场景下 Origin 与 Host 会一起变成攻击者的域名，只比这两者没用）。
@@ -571,6 +608,20 @@ export function createWorksRouter({ store, requestRejection, hot = createHotServ
       }
     }
 
+    // 开跑前的环境就绪度：只按档位查这一档要用的依赖（见 readiness.js 的固定开关表）。
+    // 结果缓存在进程内 30 秒，面板的「重新检查」用 force=1 绕过；自检失败只是提示，不拦开始。
+    if (rest === '/api/readiness') {
+      if (req.method !== 'GET') return sendJson(res, 405, { error: 'method' })
+      const preset = url.searchParams.get('preset') ?? 'deck'
+      if (!READINESS_PRESETS.includes(preset)) return sendJson(res, 400, { error: 'bad-preset' })
+      try {
+        return sendJson(res, 200, await readiness.check({ preset, force: url.searchParams.get('force') === '1' }))
+      } catch (error) {
+        const code = error?.code === 'bad-preset' ? 'bad-preset' : error?.code === 'timeout' ? 'timeout' : 'preflight-failed'
+        return sendJson(res, code === 'bad-preset' ? 400 : 502, { error: code, preset })
+      }
+    }
+
     // 池内技能的开关：只写登记表里的一个布尔值，随后由插件让技能目录失效（见 apply）。
     // 不移动任何文件——「打开」只是让 provider 下次 list() 时把它算进候选。
     if (rest === '/api/pool/toggle') {
@@ -614,7 +665,62 @@ export function createWorksRouter({ store, requestRejection, hot = createHotServ
         return sendJson(res, status, { error: result.error })
       }
       // 删除成功后直接回一份新的列表：客户端不用再发一次 GET，也不会出现「删了但还挂在列表上」。
-      return sendJson(res, 200, { ...payload(store.info()), removed: body.id, trashed: result.trashed })
+      // 还在搜索 / 翻页时回同一份筛选结果，删掉一条不会把用户的搜索词清空。
+      return sendJson(res, 200, {
+        ...payload(store.info(), { query: body?.query, offset: body?.offset, limit: body?.limit }, thumbs),
+        removed: body.id,
+        trashed: result.trashed,
+      })
+    }
+
+    // 「继续编辑」前的快照：把当前作品复制到 <作品>/.history/<时间>/，原文件一个字节不动。
+    // 返回最新列表（带 history），界面可直接显示「历史版本」数量。
+    if (rest === '/api/works/snapshot') {
+      if (req.method !== 'POST') return sendJson(res, 405, { error: 'method' })
+      let body
+      try {
+        body = await readJson(req)
+      } catch (error) {
+        const status = typeof error?.status === 'number' ? error.status : 400
+        return sendJson(res, status, { error: String(error?.code ?? error?.message ?? 'bad-json') })
+      }
+      const result = await createWorkSnapshot(store.resolveRoot(), typeof body?.id === 'string' ? body.id : '')
+      if (result.error !== undefined) {
+        const status = result.error === 'bad-id' ? 400 : result.error === 'not-found' ? 404 : 500
+        return sendJson(res, status, { error: result.error })
+      }
+      return sendJson(res, 200, {
+        ...payload(store.info(), { query: body?.query, offset: body?.offset, limit: body?.limit }, thumbs),
+        snapshot: result.snapshot,
+      })
+    }
+
+    // 恢复到某个快照：先把现状再存一份，再替换回选中的版本（恢复本身也可逆）。
+    if (rest === '/api/works/restore') {
+      if (req.method !== 'POST') return sendJson(res, 405, { error: 'method' })
+      let body
+      try {
+        body = await readJson(req)
+      } catch (error) {
+        const status = typeof error?.status === 'number' ? error.status : 400
+        return sendJson(res, status, { error: String(error?.code ?? error?.message ?? 'bad-json') })
+      }
+      const result = await restoreWorkSnapshot(
+        store.resolveRoot(),
+        typeof body?.id === 'string' ? body.id : '',
+        typeof body?.snapshotId === 'string' ? body.snapshotId : '',
+      )
+      if (result.error !== undefined) {
+        const status = result.error === 'bad-id' || result.error === 'bad-snapshot'
+          ? 400
+          : result.error === 'not-found' ? 404 : 500
+        return sendJson(res, status, { error: result.error })
+      }
+      return sendJson(res, 200, {
+        ...payload(store.info(), { query: body?.query, offset: body?.offset, limit: body?.limit }, thumbs),
+        restored: result.restored,
+        snapshot: result.snapshot,
+      })
     }
 
     // 文字语气库：内置那份随包分发（只读），个人那份写在 `$DSH_HOME/multichannel-story/tones.json`。
@@ -705,15 +811,43 @@ export function createWorksRouter({ store, requestRejection, hot = createHotServ
       }
     }
 
+    // 网页作品的落盘缩略图：GET / HEAD 读缓存（没有就 404），POST {id} 按需生成。
+    // 生成是可选能力（本机 Playwright + 浏览器）：不可用时回 ok:false，客户端退回实时预览。
+    if (rest === '/api/works/thumbnail') {
+      if (req.method === 'GET' || req.method === 'HEAD') {
+        const file = thumbs.fileOf(url.searchParams.get('id') ?? '')
+        return file === null ? sendJson(res, 404, { error: 'not-found' }) : serveFile(req, res, file, 0)
+      }
+      if (req.method !== 'POST') return sendJson(res, 405, { error: 'method' })
+      let body
+      try {
+        body = await readJson(req)
+      } catch (error) {
+        const status = typeof error?.status === 'number' ? error.status : 400
+        return sendJson(res, status, { error: String(error?.code ?? error?.message ?? 'bad-json') })
+      }
+      const id = typeof body?.id === 'string' ? body.id : ''
+      if (id === '') return sendJson(res, 400, { error: 'bad-id' })
+      try {
+        return sendJson(res, 200, await thumbs.ensure(id))
+      } catch {
+        return sendJson(res, 200, { ok: false, reason: 'render-failed' })
+      }
+    }
+
     if (rest === '/api/works' || rest === '/api/root' || rest === '/api/root/reset') {
       if (rest === '/api/works') {
         if (req.method !== 'GET') return sendJson(res, 405, { error: 'method' })
-        return sendJson(res, 200, snapshot(store))
+        return sendJson(res, 200, snapshot(store, {
+          query: url.searchParams.get('q') ?? '',
+          offset: url.searchParams.get('offset') ?? 0,
+          limit: url.searchParams.get('limit') ?? undefined,
+        }, thumbs))
       }
       try {
         const body = await readJson(req)
         const info = rest === '/api/root' ? store.saveRoot(body?.path) : store.resetRoot()
-        return sendJson(res, 200, payload(info))
+        return sendJson(res, 200, payload(info, {}, thumbs))
       } catch (error) {
         const status = typeof error?.status === 'number' ? error.status : 500
         return sendJson(res, status, { error: String(error?.code ?? error?.message ?? 'failed') })

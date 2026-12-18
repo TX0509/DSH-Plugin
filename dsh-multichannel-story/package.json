@@ -16,6 +16,8 @@
     "index.js",
     "client.js",
     "works.js",
+    "readiness.js",
+    "thumbs.js",
     "skills.js",
     "pool.js",
     "pool-provider.js",

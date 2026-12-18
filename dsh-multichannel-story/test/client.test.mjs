@@ -307,10 +307,31 @@ const fakeWorksApi = (options = {}) => ({
  * 调用方在 finally 里 `delete globalThis.fetch`（照现有用例的写法）。
  */
 const stubWorksFetch = (items, root = '/tmp/works') => {
-  globalThis.fetch = async (url) => {
+  globalThis.fetch = async (url, init) => {
     const text = String(url)
     if (text.endsWith('/api/works')) {
-      return { ok: true, status: 200, json: async () => ({ root, displayRoot: root, defaultRoot: root, exists: true, items, total: items.length }) }
+      return { ok: true, status: 200, json: async () => ({ root, displayRoot: root, defaultRoot: root, exists: true, items, total: items.length, allTotal: items.length, query: '', truncated: false }) }
+    }
+    if (text.endsWith('/api/works/snapshot')) {
+      const body = JSON.parse(init?.body ?? '{}')
+      const work = items.find((item) => item.id === body.id)
+      if (work === undefined) return { ok: false, status: 404, json: async () => ({ error: 'not-found' }) }
+      const snapshot = { id: '20261218-153000', createdAt: '2026-12-18T07:30:00.000Z' }
+      work.history = [snapshot, ...(Array.isArray(work.history) ? work.history : [])]
+      return { ok: true, status: 200, json: async () => ({ root, displayRoot: root, defaultRoot: root, exists: true, items, total: items.length, allTotal: items.length, query: body.query ?? '', snapshot }) }
+    }
+    if (text.endsWith('/api/works/restore')) {
+      const body = JSON.parse(init?.body ?? '{}')
+      const work = items.find((item) => item.id === body.id)
+      if (work === undefined) return { ok: false, status: 404, json: async () => ({ error: 'not-found' }) }
+      const before = { id: '20261218-160000', createdAt: '2026-12-18T08:00:00.000Z' }
+      const selected = (Array.isArray(work.history) ? work.history : []).find((item) => item.id === body.snapshotId)
+      if (selected === undefined) return { ok: false, status: 404, json: async () => ({ error: 'not-found' }) }
+      work.history = [before, ...work.history]
+      return { ok: true, status: 200, json: async () => ({ root, displayRoot: root, defaultRoot: root, exists: true, items, total: items.length, allTotal: items.length, query: body.query ?? '', restored: body.snapshotId, snapshot: before }) }
+    }
+    if (text.includes('/api/readiness')) {
+      return { ok: true, status: 200, json: async () => ({ preset: 'deck', ready: true, missing: 0, ok: 1, items: [{ section: '基础', status: 'ok', label: 'node', detail: '' }], checkedAt: '2026-12-18T07:30:00.000Z', cached: false }) }
     }
     return { ok: false, status: 404, json: async () => ({ error: 'not-found' }) }
   }
@@ -2245,7 +2266,7 @@ test('作品页：做同款开新会话并写进风格；删除调接口并把�
     await settle()
     const post = calls.find((call) => call.url.endsWith('/api/works/remove'))
     assert.equal(post.init.method, 'POST')
-    assert.deepEqual(JSON.parse(post.init.body), { id: 'w1' })
+    assert.deepEqual(JSON.parse(post.init.body), { id: 'w1', limit: 1 }, '删除带上已加载条数，删完保留当前分页')
     assert.ok(texts(mounted.tree).includes('已把「一条」移到存放位置的 .trash，可以从文件夹里找回。'), '删除后要给一条可恢复的说明')
     assert.ok(texts(mounted.tree).includes(internals.COPY.worksEmptyTitle.zh), '列表换成接口回的新一份')
   } finally {
@@ -2272,6 +2293,11 @@ test('作品页：继续编辑指向作品原目录、要求覆盖原产物，�
     if (text.endsWith('/api/works')) {
       return { ok: true, status: 200, json: async () => ({ root: '/tmp/works', displayRoot: '/tmp/works', defaultRoot: '/tmp/works', exists: true, items: [work], total: 1 }) }
     }
+    if (text.endsWith('/api/works/snapshot')) {
+      const snapshot = { id: '20261218-153000', createdAt: '2026-12-18T07:30:00.000Z' }
+      work.history = [snapshot, ...(Array.isArray(work.history) ? work.history : [])]
+      return { ok: true, status: 200, json: async () => ({ root: '/tmp/works', displayRoot: '/tmp/works', defaultRoot: '/tmp/works', exists: true, items: [work], total: 1, snapshot }) }
+    }
     return { ok: false, status: 404, json: async () => ({ error: 'not-found' }) }
   }
   try {
@@ -2295,7 +2321,7 @@ test('作品页：继续编辑指向作品原目录、要求覆盖原产物，�
     assert.ok(prompt.endsWith(internals.COPY.editHint.zh), '末尾留一行让用户写改动')
     assert.equal(fake.started[0][1].whenDraftExists, 'append', '草稿要追加而不是覆盖')
     assert.equal(fake.started[0][0], undefined, '没有工作区服务时退回当前工作区')
-    assert.ok(texts(mounted.tree).includes(internals.COPY.editStarted.zh), '完成后要告诉用户去补改动')
+    assert.ok(texts(mounted.tree).includes(internals.COPY.editStartedBackup.zh), '完成后要说明已先留存、去补改动')
   } finally {
     delete globalThis.fetch
   }
@@ -2793,6 +2819,9 @@ test('面板挂载时读一次作品接口，开始按钮把存放位置写进�
         json: async () => ({ root: '/tmp/works', displayRoot: '/tmp/works', defaultRoot: '/tmp/works', exists: true, items: [], total: 0 }),
       }
     }
+    if (text.includes('/api/readiness')) {
+      return { ok: true, status: 200, json: async () => ({ preset: 'deck', ready: true, missing: 0, ok: 1, items: [], checkedAt: '2026-12-18T07:30:00.000Z', cached: false }) }
+    }
     return { ok: false, status: 404, json: async () => ({ error: 'not-found' }) }
   }
   try {
@@ -2829,6 +2858,7 @@ test('面板：含视频档位把成片规格与音色写进草稿', async () =>
     assert.ok(prompt.includes(internals.VOICES[4].id), '音色 id 要写进草稿')
   } finally {
     storage.delete(internals.VIDEO_KEY)
+    storage.delete(internals.PRESET_KEY)
     delete globalThis.fetch
   }
 })
@@ -7943,6 +7973,7 @@ test('偏好：两个面板改尺寸 / 音色互不覆盖，同步后另一面�
     a.unmount()
     b.unmount()
     storage.delete(internals.VIDEO_KEY)
+    storage.delete(internals.PRESET_KEY)
     delete globalThis.fetch
   }
 })
@@ -8635,4 +8666,632 @@ test('callback ref 稳定：ChipGroup / Presets / 语气列表与分节 / 面板
   } finally {
     delete globalThis.fetch
   }
+})
+
+// ---------------------------------------------------------------- 五项优化回归
+
+test('偏好：开始页档位记在本机，换档不影响热点页；重挂载按上次档位恢复', async () => {
+  stubWorksFetch([])
+  storage.delete(internals.PRESET_KEY)
+  storage.delete(internals.HOT_KEY)
+  try {
+    const fake = fakeContext()
+    const mounted = mountPanel(fake)
+    await settle()
+    const startRadios = () => flatten(byRole(mounted.tree, 'radiogroup')[0])
+      .filter((element) => element.props.role === 'radio')
+    const radioOf = (id) => {
+      const title = internals.PRESETS.find((preset) => preset.id === id).title.zh
+      return startRadios().find((radio) => texts(radio).includes(title))
+    }
+    assert.equal(radioOf('deck').props['aria-checked'], true)
+    radioOf('page').props.onClick()
+    await settle()
+    assert.equal(storage.get(internals.PRESET_KEY), 'page', '档位要落盘')
+    assert.equal(radioOf('page').props['aria-checked'], true)
+
+    // 重挂载（刷新 / 下次打开）读回上次档位
+    const again = mountPanel(fakeContext())
+    await settle()
+    const againRadios = flatten(byRole(again.tree, 'radiogroup')[0]).filter((element) => element.props.role === 'radio')
+    assert.equal(againRadios.filter((radio) => radio.props['aria-checked'] === true).length, 1)
+    assert.ok(texts(againRadios.find((radio) => radio.props['aria-checked'] === true)).includes(internals.PRESETS[2].title.zh))
+
+    // 坏值回落默认档
+    storage.set(internals.PRESET_KEY, 'nope')
+    assert.equal(internals.readPreset(), 'deck')
+    mounted.unmount()
+    again.unmount()
+  } finally {
+    storage.delete(internals.PRESET_KEY)
+    storage.delete(internals.HOT_KEY)
+    delete globalThis.fetch
+  }
+})
+
+test('开始：开在存放位置对应的 Workspace（已有复用，没有登记；失败退回）', async () => {
+  stubWorksFetch([], '/tmp/works')
+  try {
+    const fake = fakeContext({
+      workspaces: { list: { getSnapshot: () => ({ items: [{ workspaceId: 'ws-root', path: '/tmp/works' }] }) } },
+    })
+    const mounted = mountPanel(fake)
+    await settle()
+    byClass(mounted.tree, 'mcs-cta').props.onClick()
+    await settle()
+    assert.equal(fake.started.length, 1)
+    assert.equal(fake.started[0][0], 'ws-root', '开始要落到存放位置的 Workspace')
+    assert.ok(fake.started[0][1].prompt.includes('/tmp/works'))
+    mounted.unmount()
+
+    const created = []
+    const fake2 = fakeContext({
+      workspaces: {
+        list: { getSnapshot: () => ({ items: [] }) },
+        create: (input) => {
+          created.push(input)
+          return Promise.resolve({ workspaceId: 'ws-new', path: input.path })
+        },
+      },
+    })
+    const mounted2 = mountPanel(fake2)
+    await settle()
+    byClass(mounted2.tree, 'mcs-cta').props.onClick()
+    await settle()
+    assert.deepEqual(created, [{ path: '/tmp/works' }], '没有包含存放位置的工作区就登记一个')
+    assert.equal(fake2.started[0][0], 'ws-new')
+    mounted2.unmount()
+
+    // 登记失败：退回当前工作区，仍然新开会话
+    const fake3 = fakeContext({
+      workspaces: { list: { getSnapshot: () => ({ items: [] }) }, create: () => Promise.reject(new Error('no')) },
+    })
+    const mounted3 = mountPanel(fake3)
+    await settle()
+    byClass(mounted3.tree, 'mcs-cta').props.onClick()
+    await settle()
+    assert.equal(fake3.started.length, 1)
+    assert.equal(fake3.started[0][0], undefined)
+    mounted3.unmount()
+  } finally {
+    delete globalThis.fetch
+  }
+})
+
+test('热点：做这条与串烧也开在存放位置的 Workspace', async () => {
+  stubHotFetch({ hot: manyHot(2) })
+  try {
+    const fake = fakeContext({
+      workspaces: { list: { getSnapshot: () => ({ items: [{ workspaceId: 'ws-root', path: '/tmp/works' }] }) } },
+    })
+    const mounted = mountPanel(fake)
+    await settle()
+    navTo(mounted.tree, 'hot').props.onClick()
+    await settle()
+    byClassAll(mounted.tree, 'mcs-hot-use')[0].props.onClick()
+    await settle()
+    assert.equal(fake.started[0][0], 'ws-root', '做这条要绑定 Workspace')
+
+    // 勾两条串烧
+    const boxes = hotInputs(mounted.tree)
+    boxes[0].props.onChange()
+    boxes[1].props.onChange()
+    await settle()
+    const mash = byAnyClass(mounted.tree, 'mcs-hot-mash-start')
+    assert.equal(Boolean(mash.props.disabled), false)
+    mash.props.onClick()
+    await settle()
+    assert.equal(fake.started.length, 2)
+    assert.equal(fake.started[1][0], 'ws-root', '串烧也要绑定 Workspace')
+    mounted.unmount()
+  } finally {
+    delete globalThis.fetch
+  }
+})
+
+test('作品搜索：输入提交 / 清除调用回调，无匹配给专属空态，加载更多带剩余数量', async () => {
+  const work = editableWork()
+  const searched = []
+  const more = []
+  const props = (overrides = {}) => ({
+    works: sampleWorks({ items: [work], total: 1, allTotal: 1 }),
+    text: (leaf) => leaf.zh,
+    api: fakeWorksApi(),
+    onOpen: () => {},
+    onRemix: () => {},
+    onEdit: () => {},
+    onRemove: () => {},
+    onRefresh: () => {},
+    onStart: () => {},
+    reveal: null,
+    onReveal: () => {},
+    onSearch: (value) => searched.push(value),
+    onLoadMore: () => more.push(true),
+    loadingMore: false,
+    ...overrides,
+  })
+  const mounted = mount(internals.WorksPage, props())
+  const form = byClass(mounted.tree, 'mcs-works-search')
+  assert.ok(form !== undefined, '有作品时要画搜索表单')
+  const input = byAnyClass(mounted.tree, 'mcs-works-search-input')
+  input.props.onChange({ target: { value: '  AI  ' } })
+  await settle(1)
+  byClass(mounted.tree, 'mcs-works-search').props.onSubmit({ preventDefault() {} })
+  assert.deepEqual(searched, ['AI'], '提交时去掉两侧空白再查')
+  byAnyClass(mounted.tree, 'mcs-works-search-input').props.onChange({ target: { value: '其他' } })
+  await settle(1)
+  const clear = flatten(mounted.tree).find((button) => button.type === 'button' && texts(button).includes(internals.COPY.worksSearchClear.zh))
+  assert.ok(clear !== undefined)
+  clear.props.onClick()
+  assert.deepEqual(searched, ['AI', ''], '清除搜索传空串')
+  assert.equal(byAnyClass(mounted.tree, 'mcs-works-search-input').props.value, '', '清除同时清空输入框')
+  mounted.unmount()
+
+  // 无匹配：不画「还没有作品」，给搜索词和清除入口
+  const noMatch = internals.WorksPage(props({
+    works: sampleWorks({ items: [], total: 0, allTotal: 5, query: '不存在', status: 'ready', exists: true }),
+  }))
+  assert.ok(texts(noMatch).some((line) => line.includes('没有匹配「不存在」的作品')), texts(noMatch).join('|'))
+  assert.ok(!texts(noMatch).includes(internals.COPY.worksEmptyTitle.zh))
+  assert.ok(texts(noMatch).some((line) => line.includes('共 5 份')))
+
+  // 加载更多：还有 2 份时显示按钮，点它触发回调
+  const moreTree = internals.WorksPage(props({
+    works: sampleWorks({ items: [work], total: 3, allTotal: 4, query: '', truncated: true, status: 'ready', exists: true }),
+  }))
+  const moreButton = flatten(moreTree).find((button) => button.type === 'button' && texts(button).join('').includes('加载更多'))
+  assert.ok(moreButton !== undefined)
+  assert.ok(texts(moreButton).join('').includes('2 份'))
+  moreButton.props.onClick()
+  assert.deepEqual(more, [true])
+  const loading = internals.WorksPage(props({
+    works: sampleWorks({ items: [work], total: 3, allTotal: 4, truncated: true, status: 'ready', exists: true }),
+    loadingMore: true,
+  }))
+  const loadingButton = flatten(loading).find((button) => button.type === 'button' && texts(button).join('').includes(internals.COPY.worksLoadingMore.zh))
+  assert.equal(loadingButton.props['aria-disabled'], 'true')
+})
+
+test('作品搜索：面板请求带 q / offset、回包按 query 渲染，加载更多用已加载条数作 offset', async () => {
+  const workA = editableWork({ id: 'a', title: 'AI 一' })
+  const workB = editableWork({ id: 'b', title: '其他' })
+  const requested = []
+  globalThis.fetch = async (url) => {
+    const text = String(url)
+    requested.push(text)
+    if (text.includes('/api/readiness')) {
+      return { ok: true, status: 200, json: async () => ({ preset: 'page', ready: true, missing: 0, items: [] }) }
+    }
+    if (text.includes('/api/works?')) {
+      const q = new URL(text, 'http://x').searchParams.get('q') ?? ''
+      const offset = Number(new URL(text, 'http://x').searchParams.get('offset') ?? '0')
+      const items = q === 'AI' ? [workA] : [workA, workB]
+      return { ok: true, status: 200, json: async () => ({ root: '/tmp/works', displayRoot: '/tmp/works', defaultRoot: '/tmp/works', exists: true, items: offset > 0 ? [] : items, total: q === 'AI' ? 1 : 3, allTotal: 3, query: q, truncated: q === '' && offset === 0, offset }) }
+    }
+    if (text.endsWith('/api/works')) {
+      return { ok: true, status: 200, json: async () => ({ root: '/tmp/works', displayRoot: '/tmp/works', defaultRoot: '/tmp/works', exists: true, items: [workA, workB], total: 3, allTotal: 3, query: '', truncated: true, offset: 0 }) }
+    }
+    return { ok: false, status: 404, json: async () => ({ error: 'not-found' }) }
+  }
+  try {
+    const mounted = mountPanel(fakeContext())
+    await settle()
+    navTo(mounted.tree, 'works').props.onClick()
+    await settle()
+    const worksEl = () => rawFind(mounted.tree, (element) => element.type === internals.WorksPage).props
+    assert.equal(worksEl().works.truncated, true)
+    worksEl().onSearch('AI')
+    await settle()
+    assert.ok(requested.some((url) => url.includes('/api/works?q=AI')), requested.join('\n'))
+    assert.equal(worksEl().works.query, 'AI')
+    assert.deepEqual(worksEl().works.items.map((work) => work.id), ['a'])
+    assert.ok(texts(mounted.tree).some((line) => line.includes('找到 1 份（共 3 份）')))
+
+    // 清除搜索后回到全部；加载更多用当前已加载条数作 offset
+    worksEl().onSearch('')
+    await settle()
+    worksEl().onLoadMore()
+    await settle()
+    assert.ok(requested.some((url) => url.includes('/api/works?offset=2')), requested.join('\n'))
+    mounted.unmount()
+  } finally {
+    delete globalThis.fetch
+  }
+})
+
+test('继续编辑：先留快照再开会话；快照失败不开会话并说明原因', async () => {
+  const work = editableWork()
+  globalThis.fetch = async (url) => {
+    const text = String(url)
+    if (text.includes('/api/readiness')) return { ok: true, status: 200, json: async () => ({ preset: 'deck', ready: true, missing: 0, items: [] }) }
+    if (text.endsWith('/api/works')) return { ok: true, status: 200, json: async () => ({ root: '/tmp/works', displayRoot: '/tmp/works', defaultRoot: '/tmp/works', exists: true, items: [work], total: 1, allTotal: 1, query: '', truncated: false }) }
+    if (text.endsWith('/api/works/snapshot')) return { ok: false, status: 500, json: async () => ({ error: 'snapshot-failed' }) }
+    return { ok: false, status: 404, json: async () => ({ error: 'not-found' }) }
+  }
+  try {
+    const fake = fakeContext()
+    const mounted = mountPanel(fake)
+    await settle()
+    navTo(mounted.tree, 'works').props.onClick()
+    await settle()
+    const edit = flatten(mounted.tree).find((button) => hasClass(button, 'mcs-work-act') && texts(button).includes(internals.COPY.workEdit.zh))
+    edit.props.onClick()
+    await settle()
+    assert.equal(fake.started.length, 0, '快照没成就不开编辑会话')
+    assert.ok(texts(mounted.tree).some((line) => line.includes(internals.COPY.snapshotFailed.zh) && line.includes('写不进作品的历史目录')), texts(mounted.tree).join('|'))
+    mounted.unmount()
+  } finally {
+    delete globalThis.fetch
+  }
+})
+
+test('历史版本：恢复先确认，成功后回包刷新 history 并给出提示（浮层 + 面板接线）', async () => {
+  const work = editableWork({
+    history: [{ id: '20261218-153000', createdAt: '2026-12-18T07:30:00.000Z' }],
+  })
+  const calls = []
+  globalThis.fetch = async (url, init) => {
+    const text = String(url)
+    if (text.includes('/api/readiness')) return { ok: true, status: 200, json: async () => ({ preset: 'deck', ready: true, missing: 0, items: [] }) }
+    if (text.endsWith('/api/works')) return { ok: true, status: 200, json: async () => ({ root: '/tmp/works', displayRoot: '/tmp/works', defaultRoot: '/tmp/works', exists: true, items: [work], total: 1, allTotal: 1, query: '', truncated: false }) }
+    if (text.endsWith('/api/works/restore')) {
+      const body = JSON.parse(init.body)
+      calls.push(body)
+      const before = { id: '20261218-160000', createdAt: '2026-12-18T08:00:00.000Z' }
+      work.history = [before, ...work.history]
+      return { ok: true, status: 200, json: async () => ({ root: '/tmp/works', displayRoot: '/tmp/works', defaultRoot: '/tmp/works', exists: true, items: [work], total: 1, allTotal: 1, query: body.query ?? '', truncated: false, restored: body.snapshotId, snapshot: before }) }
+    }
+    return { ok: false, status: 404, json: async () => ({ error: 'not-found' }) }
+  }
+  try {
+    // 1. 面板接线：打开预览，直接把快照 id 交给浮层拿到的 onRestore，回包后作品 history 变成 2 份
+    const mounted = mountPanel(fakeContext())
+    await settle()
+    navTo(mounted.tree, 'works').props.onClick()
+    await settle()
+    byClass(mounted.tree, 'mcs-work-open').props.onClick()
+    await settle()
+    const viewerProps = () => rawFind(mounted.tree, (element) => element.type === internals.WorkViewer).props
+    assert.equal(viewerProps().work.history.length, 1)
+    const result = await viewerProps().onRestore('20261218-153000')
+    await settle()
+    assert.equal(result.ok, true)
+    assert.deepEqual(calls, [{ id: 'w1', snapshotId: '20261218-153000', limit: 1 }], '空查询不往请求体里塞多余字段，limit 保留已加载列表')
+    assert.equal(viewerProps().work.history.length, 2, '恢复前备份进入 history')
+    assert.ok(result.message.includes('已恢复到'), '结果带成功提示给浮层就地显示')
+    mounted.unmount()
+  } finally {
+    delete globalThis.fetch
+  }
+})
+
+test('历史版本：浮层内先确认再恢复、在途态与失败提示都不离开浮层', async () => {
+  const work = editableWork({
+    history: [{ id: '20261218-153000', createdAt: '2026-12-18T07:30:00.000Z' }],
+  })
+  const restored = []
+  let release
+  let fail = false
+  const mounted = mount(internals.WorkViewer, {
+    work,
+    file: 'index.html',
+    text: (leaf) => leaf.zh,
+    api: fakeWorksApi(),
+    reveal: null,
+    onReveal: () => {},
+    onClose: () => {},
+    onSelect: () => {},
+    onRestore: (snapshotId) => new Promise((resolve) => {
+      restored.push(snapshotId)
+      release = () => resolve(fail ? { ok: false, error: '写不进作品的历史目录（或磁盘空间不足）。' } : { ok: true, message: internals.COPY.viewerRestored.zh.replace('{when}', '30 分钟前') })
+    }),
+  })
+  // history 折叠块存在，摘要写数量
+  const summary = flatten(mounted.tree).find((element) => element.type === 'summary' && texts(element).some((line) => line.includes('历史版本（1）')))
+  assert.ok(summary !== undefined)
+  const restore = flatten(mounted.tree).find((button) => button.type === 'button' && texts(button).join('') === internals.COPY.viewerRestore.zh)
+  assert.ok(restore !== undefined)
+  restore.props.onClick()
+  await settle(1)
+  assert.ok(texts(mounted.tree).some((line) => line.includes(internals.COPY.viewerRestoreConfirm.zh)), '恢复前先确认')
+  assert.equal(restored.length, 0, '确认前不发请求')
+
+  const yes = flatten(mounted.tree).find((button) => button.type === 'button' && texts(button).join('') === internals.COPY.viewerRestoreYes.zh)
+  yes.props.onClick()
+  await settle(1)
+  assert.deepEqual(restored, ['20261218-153000'])
+  assert.ok(texts(mounted.tree).some((line) => line.includes(internals.COPY.viewerRestoreBusy.zh)), '在途时按钮说正在恢复')
+  release()
+  await settle()
+  assert.ok(texts(mounted.tree).some((line) => line.includes('已恢复到')), '成功后浮层内给提示')
+  assert.equal(flatten(mounted.tree).some((button) => texts(button).join('') === internals.COPY.viewerRestoreYes.zh), false, '成功后确认态收起')
+
+  // 失败：错误说明留在浮层历史区，不当成功
+  fail = true
+  const restoreAgain = flatten(mounted.tree).find((button) => button.type === 'button' && texts(button).join('') === internals.COPY.viewerRestore.zh)
+  restoreAgain.props.onClick()
+  await settle(1)
+  const yesAgain = flatten(mounted.tree).find((button) => button.type === 'button' && texts(button).join('') === internals.COPY.viewerRestoreYes.zh)
+  yesAgain.props.onClick()
+  await settle(1)
+  release()
+  await settle()
+  const historyBox = byClass(mounted.tree, 'mcs-viewer-history')
+  assert.ok(historyBox !== undefined)
+  assert.ok(texts(historyBox).some((line) => line.includes('写不进作品的历史目录')))
+  mounted.unmount()
+})
+
+test('环境就绪度：缺项时在主按钮下提示并可重新检查；全部就绪不占版面', async () => {
+  const calls = []
+  let missing = true
+  globalThis.fetch = async (url) => {
+    const text = String(url)
+    if (text.includes('/api/readiness')) {
+      const urlObj = new URL(text, 'http://x')
+      calls.push({ preset: urlObj.searchParams.get('preset'), force: urlObj.searchParams.get('force') })
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          preset: urlObj.searchParams.get('preset') ?? 'deck',
+          ready: !missing,
+          missing: missing ? 1 : 0,
+          ok: missing ? 2 : 3,
+          items: missing
+            ? [{ section: '视频链路', status: 'missing', label: 'edge-tts', detail: 'python3 -m pip install edge-tts' }]
+            : [{ section: '基础', status: 'ok', label: 'node', detail: '' }],
+        }),
+      }
+    }
+    if (text.endsWith('/api/works')) return { ok: true, status: 200, json: async () => ({ root: '/tmp/works', displayRoot: '/tmp/works', defaultRoot: '/tmp/works', exists: true, items: [], total: 0 }) }
+    return { ok: false, status: 404, json: async () => ({ error: 'not-found' }) }
+  }
+  try {
+    const mounted = mountPanel(fakeContext())
+    await settle()
+    assert.deepEqual(calls[0], { preset: 'deck', force: null }, '挂载按当前档位查一次')
+    assert.ok(byClass(mounted.tree, 'mcs-readiness') !== undefined, '有缺项要显示')
+    const boxText = texts(byClass(mounted.tree, 'mcs-readiness')).join('|')
+    assert.ok(boxText.includes('还有 1 项依赖没就绪'))
+    assert.ok(boxText.includes('edge-tts') && boxText.includes('pip install edge-tts'))
+    const statusRegion = byClass(mounted.tree, 'mcs-readiness-status')
+    assert.equal(statusRegion.props.role, 'status')
+    assert.equal(statusRegion.props['aria-live'], 'polite')
+    assert.equal(flatten(statusRegion).some((element) => element.type === 'button'), false, '交互按钮不能在 live region 里面')
+    assert.ok(flatten(byClass(mounted.tree, 'mcs-readiness')).some((element) => element.type === 'button'), '按钮仍在就绪度面板里')
+    // 缺项不拦开始：按钮仍可点
+    assert.equal(byClass(mounted.tree, 'mcs-cta').props['aria-disabled'], undefined)
+
+    // 点重新检查：force=1，且按当前档位查
+    const retry = flatten(byClass(mounted.tree, 'mcs-readiness')).find((button) => button.type === 'button')
+    retry.props.onClick()
+    await settle()
+    assert.deepEqual(calls.at(-1), { preset: 'deck', force: '1' })
+
+    // 依赖齐了：提示整块消失
+    missing = false
+    const retry2 = flatten(byClass(mounted.tree, 'mcs-readiness')).find((button) => button.type === 'button')
+    retry2.props.onClick()
+    await settle()
+    assert.equal(byClass(mounted.tree, 'mcs-readiness'), undefined)
+
+    // 切到含视频档：重新查 video；自检失败显示失败说明
+    const videoRadio = flatten(byRole(mounted.tree, 'radiogroup')[0])
+      .filter((element) => element.props.role === 'radio')
+      .find((radio) => texts(radio).some((line) => line.includes(internals.PRESETS[1].title.zh)))
+    videoRadio.props.onClick()
+    await settle()
+    assert.deepEqual(calls.at(-1), { preset: 'video', force: null })
+    mounted.unmount()
+  } finally {
+    delete globalThis.fetch
+    storage.delete(internals.PRESET_KEY)
+  }
+})
+
+test('作品缩略图：有缓存图直接显示；没有缓存则进入视野后按需生成，失败退回实时 iframe', async () => {
+  const baseWork = { id: 'page-only', title: '只有网页', entry: 'index.html', cover: null, updatedAt: '2026-12-18T08:00:00.000Z' }
+  const api = {
+    fileUrl: (id, rel) => `work/${id}/${rel}`,
+    thumbnailUrl: (id, version) => `thumb/${id}?v=${encodeURIComponent(version)}`,
+  }
+
+  // 1. Host 已有缓存（thumbnail: true）→ 直接 <img>，不请求生成、不挂 iframe
+  const cached = internals.WorkThumb({ work: { ...baseWork, thumbnail: true }, api: { ...api, ensureThumbnail: async () => { throw new Error('不该调用') } } })
+  const cachedImg = byClass(cached, 'mcs-work-cover')
+  assert.ok(cachedImg !== undefined)
+  assert.equal(cachedImg.props.src, 'thumb/page-only?v=2026-12-18T08%3A00%3A00.000Z')
+  assert.equal(cachedImg.props.loading, 'lazy')
+
+  // 2. Host 明确没有缓存（thumbnail: false）→ 初始不挂 iframe，按需生成成功后换成落盘图
+  const requested = []
+  const mounted = mount(internals.WorkThumb, {
+    work: { ...baseWork, thumbnail: false },
+    api: {
+      ...api,
+      ensureThumbnail: async (id) => {
+        requested.push(id)
+        return { ok: true, cached: false }
+      },
+    },
+  })
+  await settle()
+  assert.deepEqual(requested, ['page-only'], '进入视野后按需请求生成')
+  const thumbImg = byClass(mounted.tree, 'mcs-work-cover')
+  assert.ok(thumbImg !== undefined)
+  assert.equal(thumbImg.props.src, 'thumb/page-only?v=2026-12-18T08%3A00%3A00.000Z')
+  assert.equal(flatten(mounted.tree).some((element) => element.type === 'iframe'), false, '生成后用缓存图，不挂整页 iframe')
+  // 图片加载失败（缓存被清掉）→ 退回实时 iframe
+  thumbImg.props.onError()
+  await settle()
+  const frame = byClass(mounted.tree, 'mcs-work-frame')
+  assert.ok(frame !== undefined, '缩略图加载失败要有实时预览兜底')
+  assert.equal(frame.props.src, 'work/page-only/index.html')
+  assert.equal(frame.props.sandbox, 'allow-scripts allow-forms')
+  mounted.unmount()
+
+  // 3. 生成接口不可用（返回 ok:false）或网络失败 → 实时 iframe，不留占位死图
+  for (const ensure of [async () => ({ ok: false, reason: 'renderer-unavailable' }), async () => { throw new Error('network') }]) {
+    const fallback = mount(internals.WorkThumb, {
+      work: { ...baseWork, thumbnail: false },
+      api: { ...api, ensureThumbnail: ensure },
+    })
+    await settle()
+    const liveFrame = byClass(fallback.tree, 'mcs-work-frame')
+    assert.ok(liveFrame !== undefined, '生成失败要退回原来的实时 iframe')
+    assert.equal(liveFrame.props.src, 'work/page-only/index.html')
+    fallback.unmount()
+  }
+
+  // 4. 缓存图已存在但 `ensureThumbnail` 接口缺省（老 Host / 单测桩）→ 覆盖图仍优先
+  const oldHost = internals.WorkThumb({ work: { ...baseWork, thumbnail: undefined }, api })
+  assert.ok(byClass(oldHost, 'mcs-work-live') !== undefined, '老 Host 走原来的实时缩略图')
+})
+
+test('作品接口：缩略图地址与按需生成请求体', async () => {
+  const seen = []
+  const api = internals.createWorksApi(async (url, init) => {
+    seen.push({ url: String(url), init })
+    return { ok: true, status: 200, json: async () => ({ ok: true, cached: false }) }
+  })
+  assert.equal(api.thumbnailUrl('2026 一条', 'v1'), 'multichannel-story/api/works/thumbnail?id=2026%20%E4%B8%80%E6%9D%A1&v=v1')
+  await api.ensureThumbnail('2026 一条')
+  assert.equal(seen[0].url, 'multichannel-story/api/works/thumbnail')
+  assert.equal(seen[0].init.method, 'POST')
+  assert.deepEqual(JSON.parse(seen[0].init.body), { id: '2026 一条' })
+  assert.ok(seen[0].init.signal !== undefined, '生成要给超时信号（起浏览器最长 30 秒）')
+})
+
+test('做同款 / 继续编辑：品牌主题带着原始品牌色写 --brand，与普通主题的 --theme 分开', () => {
+  const text = (leaf) => leaf.zh
+  const work = editableWork({ style: 'magazine', theme: 'brand', brand: '#4d6bfe' })
+  const remix = internals.remixPrompt(work, text, { root: '/tmp/works' })
+  assert.ok(remix.includes('--style magazine --brand "#4d6bfe"'), remix)
+  assert.ok(!remix.includes('--theme brand'), '品牌主题不在 themes.json 里，不能写成 --theme brand')
+  assert.ok(!remix.includes('沿用这份作品的风格'), '读得出品牌色时不再退回含糊的通用句')
+  const edit = internals.editPrompt(work, text, { root: '/tmp/works' })
+  assert.ok(edit.includes('--style magazine --brand "#4d6bfe"'), edit)
+  assert.ok(!edit.includes('--theme brand'))
+
+  // 没有合法品牌色（老页面 / 被改坏）时退回原来的通用句，不编一个颜色
+  const missing = internals.remixPrompt(editableWork({ style: 'magazine', theme: 'brand', brand: undefined }), text, {})
+  assert.ok(missing.includes('沿用这份作品'))
+  assert.ok(!missing.includes('--brand'))
+  const preset = internals.remixPrompt(editableWork({ style: 'swiss', theme: 'ikb', brand: '#4d6bfe' }), text, {})
+  assert.ok(preset.includes('--style swiss --theme ikb'))
+  assert.ok(!preset.includes('--brand'), '普通主题不拿 brand 字段改写指令')
+})
+
+test('分页：加载更多后点继续编辑，快照请求带 limit，回来的列表仍保留已加载的第二页', async () => {
+  const works = Array.from({ length: 62 }, (_, index) => editableWork({ id: `w${index}`, title: `作品 ${index}` }))
+  const bodies = []
+  globalThis.fetch = async (url, init) => {
+    const text = String(url)
+    if (text.includes('/api/readiness')) return { ok: true, status: 200, json: async () => ({ preset: 'deck', ready: true, missing: 0, items: [] }) }
+    if (text.endsWith('/api/works/snapshot')) {
+      const body = JSON.parse(init.body)
+      bodies.push(body)
+      const target = works.find((work) => work.id === body.id)
+      target.history = [{ id: '20261218-160000', createdAt: '2026-12-18T08:00:00.000Z' }, ...(target.history ?? [])]
+      const limit = body.limit ?? 60
+      const items = works.slice(0, limit)
+      return { ok: true, status: 200, json: async () => ({ root: '/tmp/works', displayRoot: '/tmp/works', defaultRoot: '/tmp/works', exists: true, items, total: works.length, allTotal: works.length, query: body.query ?? '', truncated: items.length < works.length }) }
+    }
+    if (text.includes('/api/works')) {
+      const parsed = new URL(text, 'http://x')
+      const offset = Number(parsed.searchParams.get('offset') ?? '0')
+      const limit = Number(parsed.searchParams.get('limit') ?? '60')
+      const items = works.slice(offset, offset + limit)
+      return { ok: true, status: 200, json: async () => ({ root: '/tmp/works', displayRoot: '/tmp/works', defaultRoot: '/tmp/works', exists: true, items, total: works.length, allTotal: works.length, query: '', truncated: offset + items.length < works.length }) }
+    }
+    return { ok: false, status: 404, json: async () => ({ error: 'not-found' }) }
+  }
+  try {
+    const fake = fakeContext()
+    const mounted = mountPanel(fake)
+    await settle()
+    navTo(mounted.tree, 'works').props.onClick()
+    await settle()
+    const worksProps = () => rawFind(mounted.tree, (element) => element.type === internals.WorksPage).props
+    assert.equal(worksProps().works.items.length, 60, '第一页 60 份')
+    assert.equal(worksProps().works.truncated, true)
+    worksProps().onLoadMore()
+    await settle()
+    assert.equal(worksProps().works.items.length, 62, '加载更多接上第二页')
+    // 对第二页里的作品点继续编辑：Host 回包必须仍含 62 份，不能缩回第一页让作品消失
+    worksProps().onEdit(worksProps().works.items[61])
+    await settle()
+    assert.deepEqual(bodies, [{ id: 'w61', limit: 62 }], '快照请求带当前已加载条数')
+    assert.equal(worksProps().works.items.length, 62, '快照回包后第二页仍在')
+    assert.ok(worksProps().works.items.some((work) => work.id === 'w61' && work.history.length === 1))
+    assert.equal(fake.started.length, 1, '快照成功后照常开会话')
+    mounted.unmount()
+  } finally {
+    delete globalThis.fetch
+  }
+})
+
+test('搜索失败后重试：Retry 重发刚才失败的查询，不回退到旧关键词', async () => {
+  const workA = editableWork({ id: 'a', title: 'AI 一' })
+  const workB = editableWork({ id: 'b', title: '其他' })
+  const requested = []
+  let failAi = true
+  globalThis.fetch = async (url) => {
+    const text = String(url)
+    requested.push(text)
+    if (text.includes('/api/readiness')) return { ok: true, status: 200, json: async () => ({ preset: 'deck', ready: true, missing: 0, items: [] }) }
+    if (text.includes('/api/works')) {
+      const q = new URL(text, 'http://x').searchParams.get('q') ?? ''
+      if (q === 'AI' && failAi) return { ok: false, status: 502, json: async () => ({ error: 'timeout' }) }
+      const items = q === 'AI' ? [workA] : [workA, workB]
+      return { ok: true, status: 200, json: async () => ({ root: '/tmp/works', displayRoot: '/tmp/works', defaultRoot: '/tmp/works', exists: true, items, total: items.length, allTotal: 2, query: q, truncated: false }) }
+    }
+    return { ok: false, status: 404, json: async () => ({ error: 'not-found' }) }
+  }
+  try {
+    const mounted = mountPanel(fakeContext())
+    await settle()
+    navTo(mounted.tree, 'works').props.onClick()
+    await settle()
+    const worksProps = () => rawFind(mounted.tree, (element) => element.type === internals.WorksPage).props
+    worksProps().onSearch('AI')
+    await settle()
+    assert.equal(worksProps().works.query, '', '失败后已提交的查询仍是上一次成功的')
+    assert.equal(worksProps().works.pendingQuery, 'AI', '但记住刚才失败的是 AI')
+    assert.ok(worksProps().works.error !== '')
+    failAi = false
+    worksProps().onRefresh()
+    await settle()
+    const aiRequests = requested.filter((url) => url.includes('q=AI'))
+    assert.equal(aiRequests.length, 2, '重试要用 AI 再查一次')
+    assert.equal(worksProps().works.query, 'AI', '成功后状态切到 AI')
+    assert.deepEqual(worksProps().works.items.map((work) => work.id), ['a'])
+    mounted.unmount()
+  } finally {
+    delete globalThis.fetch
+  }
+})
+
+test('作品页：加载到 600 份后不再显示「加载更多」，改为说明上限', () => {
+  const items = Array.from({ length: 600 }, (_, index) => editableWork({ id: `w${index}`, title: `作品 ${index}` }))
+  const tree = internals.WorksPage({
+    works: sampleWorks({ items, total: 650, allTotal: 650, truncated: true, status: 'ready', exists: true }),
+    text: (leaf) => leaf.zh,
+    api: fakeWorksApi(),
+    onOpen: () => {},
+    onRemix: () => {},
+    onEdit: () => {},
+    onRemove: () => {},
+    onRefresh: () => {},
+    onStart: () => {},
+    reveal: null,
+    onReveal: () => {},
+    onSearch: () => {},
+    onLoadMore: () => { throw new Error('到上限后不该再加载更多') },
+  })
+  assert.ok(texts(tree).some((line) => line.includes('一次最多加载 600 份')), '到上限要说明怎么找更早的作品')
+  const more = flatten(tree).find((element) => element.type === 'button' && texts(element).join('').includes('加载更多'))
+  assert.equal(more, undefined, '到 600 份后不再留点不动的加载更多按钮')
+  assert.equal(internals.MAX_WORKS_LOADED, 600)
 })

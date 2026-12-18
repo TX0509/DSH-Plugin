@@ -1604,3 +1604,209 @@ test('语气路由：analyze 能收下一整篇长样本（默认 16 KiB 请求�
   assert.equal(res.status, 200, '放宽上限只对语气路由生效，这里必须能过')
   assert.ok(res.json().stats.sample.sentences > 500)
 })
+
+// ---------------------------------------------------------------- 环境就绪度 / 搜索 / 快照路由
+
+test('就绪度路由：按白名单档位查询、force 透传，失败与坏档位都有稳定码', async (t) => {
+  const home = tempDir(t, 'mcs-home-')
+  const dshHome = tempDir(t, 'mcs-dsh-')
+  const store = createWorksStore({ dshHome, home })
+  const asked = []
+  const readiness = {
+    check: async (options) => {
+      asked.push(options)
+      if (options.preset === 'video') throw Object.assign(new Error('timeout'), { code: 'timeout' })
+      return { preset: options.preset, ready: options.preset !== 'page', missing: options.preset === 'page' ? 1 : 0, ok: 2, items: [], checkedAt: '2026-12-18T07:30:00.000Z', cached: false }
+    },
+  }
+  const router = createWorksRouter({ store, readiness })
+  const ok = fakeRes()
+  await router(fakeReq({ url: `${WORKS_BASE}/api/readiness?preset=deck&force=1`, headers: { host: '127.0.0.1:1' } }), ok)
+  assert.equal(ok.status, 200)
+  assert.equal(ok.json().ready, true)
+  assert.deepEqual(asked[0], { preset: 'deck', force: true })
+
+  const bad = fakeRes()
+  await router(fakeReq({ url: `${WORKS_BASE}/api/readiness?preset=unknown`, headers: { host: '127.0.0.1:1' } }), bad)
+  assert.equal(bad.status, 400)
+  assert.equal(bad.json().error, 'bad-preset')
+  assert.equal(asked.length, 1, '坏档位不该触发自检')
+
+  const failed = fakeRes()
+  await router(fakeReq({ url: `${WORKS_BASE}/api/readiness?preset=video`, headers: { host: '127.0.0.1:1' } }), failed)
+  assert.equal(failed.status, 502)
+  assert.equal(failed.json().error, 'timeout')
+
+  const method = fakeRes()
+  await router(fakeReq({ method: 'POST', url: `${WORKS_BASE}/api/readiness?preset=deck`, headers: { host: '127.0.0.1:1' } }), method)
+  assert.equal(method.status, 405)
+
+  const cross = fakeRes()
+  await router(fakeReq({ url: `${WORKS_BASE}/api/readiness?preset=deck`, headers: { host: '127.0.0.1:1', origin: 'https://evil.example' } }), cross)
+  assert.equal(cross.status, 403)
+})
+
+test('作品路由：搜索与 offset 分页透传，返回 query / allTotal；空结果仍是合法列表', async (t) => {
+  const { router, root } = routerFixture(t)
+  for (const [name, title] of [['a', 'AI 日报'], ['b', '其他文章'], ['c', 'AI 周报']]) {
+    put(join(root, name, 'article.md'), `# ${title}\n`)
+    put(join(root, name, 'index.html'), '<html></html>')
+  }
+  const res = fakeRes()
+  await router(fakeReq({ url: `${WORKS_BASE}/api/works?q=${encodeURIComponent('ai')}&offset=1`, headers: { host: '127.0.0.1:1' } }), res)
+  assert.equal(res.status, 200)
+  const body = res.json()
+  assert.equal(body.query, 'ai')
+  assert.equal(body.total, 2)
+  assert.equal(body.allTotal, 3)
+  assert.equal(body.items.length, 1)
+  assert.equal(body.truncated, false)
+
+  const none = fakeRes()
+  await router(fakeReq({ url: `${WORKS_BASE}/api/works?q=nothing-here`, headers: { host: '127.0.0.1:1' } }), none)
+  assert.equal(none.status, 200)
+  assert.deepEqual(none.json().items, [])
+  assert.equal(none.json().total, 0)
+  assert.equal(none.json().allTotal, 3)
+
+  const limited = fakeRes()
+  await router(fakeReq({ url: `${WORKS_BASE}/api/works?limit=1`, headers: { host: '127.0.0.1:1' } }), limited)
+  assert.equal(limited.status, 200)
+  assert.equal(limited.json().items.length, 1, 'limit 允许客户端一次取回已加载的多页')
+  assert.equal(limited.json().total, 3)
+  assert.equal(limited.json().allTotal, 3)
+  assert.equal(limited.json().truncated, true)
+})
+
+test('作品路由：快照 → 改文件 → 恢复，回包直接带最新列表与 history', async (t) => {
+  const { router, root } = routerFixture(t)
+  const folder = join(root, '一条')
+  put(join(folder, 'article.md'), '# 一条\n')
+  put(join(folder, 'index.html'), '<html>v1</html>')
+
+  const post = (path, payload) => fakeReq({
+    method: 'POST',
+    url: `${WORKS_BASE}${path}`,
+    headers: { host: '127.0.0.1:1', 'content-type': 'application/json' },
+    body: JSON.stringify(payload),
+  })
+
+  const snap = fakeRes()
+  await router(post('/api/works/snapshot', { id: '一条', query: '一' }), snap)
+  assert.equal(snap.status, 200)
+  const snapshotId = snap.json().snapshot.id
+  assert.match(snapshotId, /^\d{8}-\d{6}/u)
+  assert.equal(snap.json().items[0].history.length, 1)
+  assert.equal(snap.json().query, '一', '搜索词随变更回包保留')
+
+  put(join(folder, 'index.html'), '<html>v2</html>')
+  const back = fakeRes()
+  await router(post('/api/works/restore', { id: '一条', snapshotId }), back)
+  assert.equal(back.status, 200)
+  assert.equal(back.json().restored, snapshotId)
+  assert.equal(readFileSync(join(folder, 'index.html'), 'utf8'), '<html>v1</html>')
+  assert.equal(back.json().items[0].history.length, 2, '恢复前又存了一份，所以有两份 history')
+  const safe = readFileSync(join(folder, 'article.md'), 'utf8')
+  assert.equal(safe, '# 一条\n')
+
+  // 坏快照名 / 缺字段：400，不是 500
+  const bad = fakeRes()
+  await router(post('/api/works/restore', { id: '一条', snapshotId: '../x' }), bad)
+  assert.equal(bad.status, 400)
+  assert.equal(bad.json().error, 'bad-snapshot')
+  const missing = fakeRes()
+  await router(post('/api/works/snapshot', { id: '没有' }), missing)
+  assert.equal(missing.status, 404)
+  assert.equal(missing.json().error, 'not-found')
+})
+
+test('作品路由：删除与快照保留当前搜索词，bad JSON / 错方法有稳定码', async (t) => {
+  const { router, root } = routerFixture(t)
+  put(join(root, 'ai-一', 'article.md'), '# AI 一\n')
+  put(join(root, 'ai-一', 'index.html'), '<html></html>')
+  put(join(root, '无关', 'article.md'), '# 其他\n')
+  put(join(root, '无关', 'index.html'), '<html></html>')
+  const res = fakeRes()
+  await router(fakeReq({
+    method: 'POST',
+    url: `${WORKS_BASE}/api/works/snapshot`,
+    headers: { host: '127.0.0.1:1', 'content-type': 'application/json' },
+    body: JSON.stringify({ id: 'ai-一', query: 'ai' }),
+  }), res)
+  assert.equal(res.status, 200)
+  assert.equal(res.json().query, 'ai')
+  assert.deepEqual(res.json().items.map((work) => work.id), ['ai-一'])
+
+  const badJson = fakeRes()
+  await router(fakeReq({
+    method: 'POST',
+    url: `${WORKS_BASE}/api/works/snapshot`,
+    headers: { host: '127.0.0.1:1', 'content-type': 'application/json' },
+    body: '{bad',
+  }), badJson)
+  assert.equal(badJson.status, 400)
+
+  const wrong = fakeRes()
+  await router(fakeReq({ url: `${WORKS_BASE}/api/works/snapshot`, headers: { host: '127.0.0.1:1' } }), wrong)
+  assert.equal(wrong.status, 405)
+})
+
+test('作品缩略图路由：列表标出已有缓存，POST 按需生成，GET 只发缓存里的 JPEG', async (t) => {
+  const home = tempDir(t, 'mcs-home-')
+  const dshHome = tempDir(t, 'mcs-dsh-')
+  const store = createWorksStore({ dshHome, home })
+  const root = store.info().root
+  put(join(root, 'a', 'index.html'), '<html>a</html>')
+  put(join(root, 'b', 'index.html'), '<html>b</html>')
+  const cacheFile = join(tempDir(t, 'mcs-thumb-file-'), 'a.jpg')
+  writeFileSync(cacheFile, Buffer.from('fake-jpeg-bytes'))
+  const ensured = []
+  const thumbs = {
+    has: (id) => id === 'a',
+    fileOf: (id) => (id === 'a' ? cacheFile : null),
+    ensure: async (id) => {
+      ensured.push(id)
+      return id === 'b' ? { ok: false, reason: 'renderer-unavailable' } : { ok: true, cached: true }
+    },
+  }
+  const router = createWorksRouter({ store, thumbs })
+  const list = fakeRes()
+  await router(fakeReq({ url: `${WORKS_BASE}/api/works`, headers: { host: '127.0.0.1:1' } }), list)
+  assert.equal(list.json().items.find((work) => work.id === 'a').thumbnail, true)
+  assert.equal(list.json().items.find((work) => work.id === 'b').thumbnail, false)
+
+  const ensure = fakeRes()
+  await router(fakeReq({
+    method: 'POST',
+    url: `${WORKS_BASE}/api/works/thumbnail`,
+    headers: { host: '127.0.0.1:1', 'content-type': 'application/json' },
+    body: JSON.stringify({ id: 'b' }),
+  }), ensure)
+  assert.equal(ensure.status, 200)
+  assert.deepEqual(ensure.json(), { ok: false, reason: 'renderer-unavailable' })
+  assert.deepEqual(ensured, ['b'])
+
+  const empty = fakeRes()
+  await router(fakeReq({
+    method: 'POST',
+    url: `${WORKS_BASE}/api/works/thumbnail`,
+    headers: { host: '127.0.0.1:1', 'content-type': 'application/json' },
+    body: '{}',
+  }), empty)
+  assert.equal(empty.status, 400)
+
+  const image = fakeRes()
+  await router(fakeReq({ url: `${WORKS_BASE}/api/works/thumbnail?id=a`, headers: { host: '127.0.0.1:1' } }), image)
+  await finished(image)
+  assert.equal(image.status, 200)
+  assert.equal(image.headers['content-type'], 'image/jpeg')
+  assert.equal(image.text(), 'fake-jpeg-bytes')
+
+  const missing = fakeRes()
+  await router(fakeReq({ url: `${WORKS_BASE}/api/works/thumbnail?id=nope`, headers: { host: '127.0.0.1:1' } }), missing)
+  assert.equal(missing.status, 404)
+
+  const wrong = fakeRes()
+  await router(fakeReq({ method: 'DELETE', url: `${WORKS_BASE}/api/works/thumbnail`, headers: { host: '127.0.0.1:1' } }), wrong)
+  assert.equal(wrong.status, 405)
+})

@@ -7,13 +7,15 @@
  *   2. 把一个用户改过的目录安全地存进 `$DSH_HOME/multichannel-story/config.json`；
  *   3. 扫描该目录，把每个项目目录描述成一条作品（标题、类型、封面、可预览入口、文件清单）；
  *   4. 为文件服务解析安全路径（不许跳出作品目录、不许点文件、不许符号链接逃逸）；
- *   5. 把用户点「删除」的作品目录移进存放位置下的 `.trash/`（可手动找回，不做不可逆删除）。
+ *   5. 把用户点「删除」的作品目录移进存放位置下的 `.trash/`（可手动找回，不做不可逆删除）；
+ *   6. 给「继续编辑」前的作品留快照（作品目录里的 `.history/<快照>/`），并能恢复。
  *
- * 作品文件只读：本模块不会创建、修改或删除用户的产物；会写磁盘的只有三件事——
- * mkdir 存放位置、写配置文件、把作品目录 rename 进 `.trash`。
+ * 作品文件本身仍然只读：除了用户确认的「删除」与「恢复」之外，本模块不会改写产物；
+ * 它会写的就是存放位置、配置文件、`.trash/` 与作品自己的 `.history/` 快照。
  */
 
 import { closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, realpathSync, renameSync, statSync, writeSync } from 'node:fs'
+import { cp as cpAsync, lstat as lstatAsync, mkdir as mkdirAsync, readdir as readdirAsync, realpath as realpathAsync, rm as rmAsync } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, dirname, join, normalize, resolve, sep } from 'node:path'
 
@@ -29,11 +31,39 @@ export const CONFIG_FILE = 'config.json'
 /** 一次最多列多少份作品：作品页是给人看的，超过只提示「更早的没列出来」。 */
 export const MAX_WORKS = 60
 
+/** 单次响应最多允许返回多少份（客户端编辑 / 删除 / 恢复时保留已加载的多页）。 */
+export const MAX_WORKS_LIMIT = 600
+
 /** 每份作品最多列多少个文件（卡片一组就有 9 张，留够余量）。 */
 export const MAX_FILES = 40
 
 /** 「删除」不是真删：作品目录挪进这个隐藏子目录，作品页不再列出，用户能找回。 */
 export const TRASH_DIR_NAME = '.trash'
+
+/** 作品自己的历史快照目录（在作品目录里，不进作品清单）。 */
+export const HISTORY_DIR_NAME = '.history'
+
+/** 每份作品最多留多少个快照；更早的自动清掉。 */
+export const MAX_SNAPSHOTS = 10
+
+/**
+ * 同一进程里对同一个作品目录的异步文件操作（快照 / 恢复）串行执行。
+ * 快照与恢复现在都包含 await；不串行的话，两个请求可能在清空目录与复制文件之间交错。
+ */
+const workLocks = new Map()
+
+async function withWorkLock(directory, task) {
+  const key = directory
+  const previous = workLocks.get(key) ?? Promise.resolve()
+  const run = previous.catch(() => {}).then(task)
+  const settled = run.then(() => {}, () => {})
+  workLocks.set(key, settled)
+  try {
+    return await run
+  } finally {
+    if (workLocks.get(key) === settled) workLocks.delete(key)
+  }
+}
 
 const IMAGE_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif'])
 const VIDEO_EXTENSIONS = new Set(['.mp4', '.webm', '.mov'])
@@ -343,6 +373,47 @@ export function readPageTheme(directory, entry) {
   }
 }
 
+const BRAND_STYLE_BLOCK = /<style\b[^>]*\bdata-gz-brand\b[^>]*>([\s\S]*?)<\/style>/iu
+const BRAND_IN_COMMENT = /品牌主题\s*(#[0-9a-fA-F]{6})/u
+/** 品牌样式块写在页面头部；样式表可能几十 KB，给 256 KiB 足够，也不至于整页读进内存。 */
+const BRAND_HEAD_BYTES = 256 * 1024
+
+/**
+ * 从品牌主题页面里读回用户当初给的那个色值。
+ *
+ * `render.mjs` 会先生成 `<style data-gz-brand>/* 品牌主题 #4D6BFE · … *\/…</style>`；
+ * 收敛后的 `--accent` 已经不是原色，再拿它当 `--brand` 会二次收敛，所以只认样式块开头
+ * 注释里记录的原始品牌色。读不到就返回 null（「做同款」那时保留原来的通用说法）。
+ * 返回值一律小写 `#rrggbb`，可直接拼进草稿。
+ * @param {string} directory 作品目录
+ * @param {string} entry 入口文件（不是 HTML 时直接返回 null）
+ */
+export function readPageBrand(directory, entry) {
+  if (typeof entry !== 'string' || !PAGE_EXTENSIONS.has(extensionOf(entry))) return null
+  let handle
+  try {
+    handle = openSync(join(directory, entry), 'r')
+    const buffer = Buffer.alloc(BRAND_HEAD_BYTES)
+    const bytes = readSync(handle, buffer, 0, buffer.length, 0)
+    const head = buffer.toString('utf8', 0, bytes)
+    const block = BRAND_STYLE_BLOCK.exec(head)?.[1] ?? ''
+    const match = BRAND_IN_COMMENT.exec(block)
+    if (match === null) return null
+    const token = match[1].toLowerCase()
+    return /^#[0-9a-f]{6}$/u.test(token) ? token : null
+  } catch {
+    return null
+  } finally {
+    if (handle !== undefined) {
+      try {
+        closeSync(handle)
+      } catch {
+        // 关不掉也不影响结论
+      }
+    }
+  }
+}
+
 /**
  * 把一个项目目录描述成一份作品；不像交付项目（没有任何产物）时返回 null。
  * @param {string} directory 项目目录
@@ -420,6 +491,8 @@ export function describeWork(directory, name) {
   // 「做同款」要沿用这份作品的风格与配色：页面自己记着（data-family / data-theme），
   // 从 HTML 头部读，比在作品目录里另存一份元数据更不容易和实际页面不一致。
   const { style, theme } = readPageTheme(directory, entry)
+  // 品牌主题还需要原始品牌色：「做同款」要能写出 --brand，否则只能沿用收敛后的成品色。
+  const brand = theme === 'brand' ? readPageBrand(directory, entry) : null
 
   return {
     id: name,
@@ -428,10 +501,12 @@ export function describeWork(directory, name) {
     kind,
     style,
     theme,
+    brand,
     entry,
     cover: cover ?? null,
     files,
     counts: { pages, cards: cards.length, covers: covers.length, videos: video === null ? 0 : 1 },
+    history: listWorkSnapshots(directory),
     updatedAt: new Date(newest || statOrNull(directory)?.mtimeMs || Date.now()).toISOString(),
   }
 }
@@ -466,12 +541,18 @@ export function isWorkLike(directory) {
 }
 
 /**
- * 扫描存放位置，返回 { items, total, truncated }。
+ * 扫描存放位置，返回 { items, total, truncated, allTotal }。
  * 只看一层子目录：一个子目录就是一份作品，根目录下散落的文件不算。
+ *
+ * `query` 按标题 / 目录名做大小写不敏感的包含匹配；`offset` 从匹配结果里跳过前几条，
+ * 一页仍是 MAX_WORKS 条（「加载更多」把 offset 往后推）。`total` 是匹配总数，
+ * `allTotal` 是不带搜索时的全部作品数——界面上的「共 N 份 / 找到 N 份」靠它分开说。
+ * 不传选项时行为与旧版一致：全部作品按更新时间倒序，取前 MAX_WORKS 条。
  * @param {string} root 存放位置
+ * @param {{ query?: string, offset?: number }} [options]
  */
-export function scanWorks(root) {
-  if (!existsSync(root)) return { items: [], total: 0, truncated: false }
+export function scanWorks(root, options = {}) {
+  if (!existsSync(root)) return { items: [], total: 0, truncated: false, allTotal: 0 }
   const children = listDir(root)
     .filter((entry) => entry.isDirectory() && !entry.name.startsWith('.') && entry.name !== 'node_modules')
     .map((entry) => entry.name)
@@ -484,9 +565,18 @@ export function scanWorks(root) {
   // 先按更新时间倒序，再只取前 MAX_WORKS 条：不能按目录名顺序边扫边截断，
   // 否则名字靠前的旧作品会把名字靠后的新作品挤掉。
   works.sort((left, right) => right.updatedAt.localeCompare(left.updatedAt))
-  const total = works.length
-  const items = works.slice(0, MAX_WORKS)
-  return { items, total, truncated: total > items.length }
+  const allTotal = works.length
+  const query = typeof options.query === 'string' ? options.query.trim().toLowerCase() : ''
+  const matched = query === ''
+    ? works
+    : works.filter((work) => `${work.title}\n${work.name}`.toLowerCase().includes(query))
+  const offset = Number.isInteger(options.offset) && options.offset > 0 ? options.offset : 0
+  const total = matched.length
+  const limit = Number.isInteger(options.limit) && options.limit > 0
+    ? Math.min(options.limit, MAX_WORKS_LIMIT)
+    : MAX_WORKS
+  const items = matched.slice(offset, offset + limit)
+  return { items, total, truncated: offset + items.length < total, allTotal }
 }
 
 // ---------------------------------------------------------------- 文件服务
@@ -601,4 +691,265 @@ export function trashWork(root, id, now = new Date()) {
     return { error: 'rename-failed' }
   }
   return { trashed: target.slice(realRoot.length + 1).split(sep).join('/') }
+}
+
+// ---------------------------------------------------------------- 历史快照
+
+/** 快照目录名：UTC 的 YYYYMMDD-HHmmss，同一秒内再建时加 -2 … -999。 */
+const SNAPSHOT_ID = /^(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2})(?:-(\d{1,3}))?$/u
+
+function parseSnapshotId(id) {
+  if (typeof id !== 'string') return null
+  const match = SNAPSHOT_ID.exec(id)
+  if (match === null) return null
+  const [, year, month, day, hour, minute, second, suffix] = match
+  const time = Date.UTC(Number(year), Number(month) - 1, Number(day), Number(hour), Number(minute), Number(second))
+  if (!Number.isFinite(time)) return null
+  // 回读一遍：20261399-250000 这种不存在的日期不认。
+  const date = new Date(time)
+  if (date.getUTCFullYear() !== Number(year) || date.getUTCMonth() !== Number(month) - 1
+    || date.getUTCDate() !== Number(day) || date.getUTCHours() !== Number(hour)
+    || date.getUTCMinutes() !== Number(minute) || date.getUTCSeconds() !== Number(second)) return null
+  return { createdAt: date.toISOString(), time, order: suffix === undefined ? 1 : Number(suffix) }
+}
+
+function snapshotBaseName(now) {
+  const iso = now.toISOString()
+  return `${iso.slice(0, 4)}${iso.slice(5, 7)}${iso.slice(8, 10)}-${iso.slice(11, 13)}${iso.slice(14, 16)}${iso.slice(17, 19)}`
+}
+
+/** 作品自己的快照：只要 { id, createdAt }，按新到旧。读不到 / 被换成了链接都当没有。 */
+export function listWorkSnapshots(directory) {
+  const history = join(directory, HISTORY_DIR_NAME)
+  try {
+    if (!lstatSync(history).isDirectory()) return []
+  } catch {
+    return []
+  }
+  let entries
+  try {
+    entries = readdirSync(history, { withFileTypes: true })
+  } catch {
+    return []
+  }
+  const items = []
+  for (const entry of entries) {
+    if (!entry.isDirectory()) continue
+    const parsed = parseSnapshotId(entry.name)
+    if (parsed === null) continue
+    items.push({ id: entry.name, createdAt: parsed.createdAt, time: parsed.time, order: parsed.order })
+  }
+  items.sort((left, right) => right.time - left.time || right.order - left.order)
+  return items.map(({ id, createdAt }) => ({ id, createdAt }))
+}
+
+/**
+ * 给一份作品建快照并（按上限）清掉更早的。
+ * 只认存放位置里的真实作品目录；`filter` 会排掉 `.history` 自己与所有符号链接，
+ * 免得把链接目标复制进来或在删除当前内容时跟着链接跑到外面。
+ * @returns {{ snapshot: { id: string, createdAt: string }, history: { id: string, createdAt: string }[] } | { error: string }}
+ */
+export async function createWorkSnapshot(root, id, now = new Date(), keep = MAX_SNAPSHOTS) {
+  const resolved = await realWorkDirectory(root, id)
+  if (resolved.error !== undefined) return resolved
+  return withWorkLock(resolved.directory, async () => {
+    const made = await takeSnapshot(resolved.directory, now)
+    if (made.error !== undefined) return made
+    await pruneSnapshots(resolved.directory, keep)
+    return { snapshot: { id: made.snapshot.id, createdAt: made.snapshot.createdAt }, history: listWorkSnapshots(resolved.directory) }
+  })
+}
+
+/**
+ * 恢复到某个快照。恢复前先把当前状态也存一份（「恢复前」这份以后也能再回去），
+ * 因此恢复本身也是可逆的。快照或恢复失败时尽量回滚到恢复前的状态。
+ * @returns {{ restored: string, snapshot: object, history: object[] } | { error: string }}
+ */
+export async function restoreWorkSnapshot(root, id, snapshotId, now = new Date(), keep = MAX_SNAPSHOTS) {
+  const resolved = await realWorkDirectory(root, id)
+  if (resolved.error !== undefined) return resolved
+  if (parseSnapshotId(snapshotId) === null) return { error: 'bad-snapshot' }
+  const directory = resolved.directory
+  return withWorkLock(directory, async () => {
+    const history = join(directory, HISTORY_DIR_NAME)
+    let source
+    try {
+      if (!(await lstatAsync(history)).isDirectory()) return { error: 'not-found' }
+      const candidate = join(history, snapshotId)
+      if (!(await lstatAsync(candidate)).isDirectory()) return { error: 'not-found' }
+      source = await realpathAsync(candidate)
+      const realHistory = await realpathAsync(history)
+      if (source === realHistory || !source.startsWith(realHistory + sep)) return { error: 'not-found' }
+    } catch {
+      return { error: 'not-found' }
+    }
+
+    const before = await takeSnapshot(directory, now)
+    if (before.error !== undefined) return before
+    try {
+      await clearWorkExceptHistory(directory)
+      await copySnapshotInto(source, directory)
+    } catch {
+      try {
+        await clearWorkExceptHistory(directory)
+        await copySnapshotInto(join(history, before.snapshot.id), directory)
+      } catch {
+        // 回滚也失败时至少快照都还在 .history 里；调用方会收到 restore-failed。
+      }
+      return { error: 'restore-failed' }
+    }
+    await pruneSnapshots(directory, keep)
+    return {
+      restored: snapshotId,
+      snapshot: { id: before.snapshot.id, createdAt: before.snapshot.createdAt },
+      history: listWorkSnapshots(directory),
+    }
+  })
+}
+
+async function realWorkDirectory(root, id) {
+  if (!isSafeSegment(id)) return { error: 'bad-id' }
+  let realRoot
+  let realWork
+  try {
+    realRoot = await realpathAsync(root)
+    if (!(await lstatAsync(join(root, id))).isDirectory()) return { error: 'not-found' }
+    realWork = await realpathAsync(join(root, id))
+  } catch {
+    return { error: 'not-found' }
+  }
+  if (realWork === realRoot || !realWork.startsWith(realRoot + sep)) return { error: 'not-found' }
+  if (!isWorkLike(realWork)) return { error: 'not-found' }
+  return { directory: realWork }
+}
+
+async function historyDirectory(directory, create) {
+  const history = join(directory, HISTORY_DIR_NAME)
+  let stats = null
+  try {
+    stats = await lstatAsync(history)
+  } catch {
+    stats = null
+  }
+  if (stats !== null) {
+    if (!stats.isDirectory()) return null
+  } else {
+    if (!create) return null
+    try {
+      await mkdirAsync(history)
+    } catch (error) {
+      // 另一个进程可能刚建好（进程内已由 withWorkLock 串行）：EEXIST 时再确认它确实是目录。
+      if (error?.code !== 'EEXIST') return null
+      try {
+        if (!(await lstatAsync(history)).isDirectory()) return null
+      } catch {
+        return null
+      }
+    }
+  }
+  try {
+    const realWork = await realpathAsync(directory)
+    const realHistory = await realpathAsync(history)
+    return realHistory.startsWith(realWork + sep) ? history : null
+  } catch {
+    return null
+  }
+}
+
+async function takeSnapshot(directory, now) {
+  const history = await historyDirectory(directory, true)
+  if (history === null) return { error: 'snapshot-failed' }
+  const base = snapshotBaseName(now)
+  let target = null
+  let id = null
+  for (let suffix = 1; suffix <= 999; suffix += 1) {
+    id = suffix === 1 ? base : `${base}-${suffix}`
+    const candidate = join(history, id)
+    try {
+      await mkdirAsync(candidate)
+      target = candidate
+      break
+    } catch (error) {
+      if (error?.code !== 'EEXIST') return { error: 'snapshot-failed' }
+      target = null
+    }
+  }
+  if (target === null) return { error: 'snapshot-failed' }
+  try {
+    await copySnapshotEntries(directory, target, { allowHistory: false })
+  } catch {
+    try {
+      await rmAsync(target, { recursive: true, force: true })
+    } catch {
+      // 清不掉残留快照不影响返回值
+    }
+    return { error: 'snapshot-failed' }
+  }
+  const parsed = parseSnapshotId(id)
+  return { snapshot: { id, createdAt: parsed.createdAt, time: parsed.time, order: parsed.order } }
+}
+
+async function pruneSnapshots(directory, keep) {
+  if (!Number.isInteger(keep) || keep < 1) return
+  const history = join(directory, HISTORY_DIR_NAME)
+  let entries
+  try {
+    entries = await readdirAsync(history, { withFileTypes: true })
+  } catch {
+    return
+  }
+  const snapshots = []
+  for (const entry of entries) {
+    if (!entry.isDirectory()) continue
+    const parsed = parseSnapshotId(entry.name)
+    if (parsed !== null) snapshots.push({ id: entry.name, ...parsed })
+  }
+  snapshots.sort((left, right) => right.time - left.time || right.order - left.order)
+  for (const snapshot of snapshots.slice(keep)) {
+    try {
+      await rmAsync(join(history, snapshot.id), { recursive: true, force: true })
+    } catch {
+      // 清不掉的旧快照留到下次，不打断本次操作
+    }
+  }
+}
+
+async function clearWorkExceptHistory(directory) {
+  for (const entry of await readdirAsync(directory, { withFileTypes: true })) {
+    if (entry.name === HISTORY_DIR_NAME) continue
+    await rmAsync(join(directory, entry.name), { recursive: true, force: true })
+  }
+}
+
+async function copySnapshotInto(source, directory) {
+  await copySnapshotEntries(source, directory, { allowHistory: false })
+}
+
+/**
+ * 把 from 里的内容拷贝进已存在的 to。不用 `cpSync(from, to)` 整体复制：
+ * 快照的 to 就在 from/.history 里面，Node 的 cpSync 会以「目标在源目录内」拒绝。
+ * 只复制允许的普通条目，跳过符号链接与 `.history`（除非显式允许）。
+ */
+async function copyEntry(source, target) {
+  // 每一条都用异步 lstat 确认类型：符号链接跳过；读取失败直接抛错，不悄悄少复制文件。
+  const stats = await lstatAsync(source)
+  if (stats.isSymbolicLink()) return
+  if (stats.isFile()) {
+    await cpAsync(source, target, { preserveTimestamps: true })
+    return
+  }
+  if (!stats.isDirectory()) return
+  await mkdirAsync(target, { recursive: true })
+  for (const entry of await readdirAsync(source, { withFileTypes: true })) {
+    await copyEntry(join(source, entry.name), join(target, entry.name))
+  }
+}
+
+async function copySnapshotEntries(from, to, { allowHistory }) {
+  for (const entry of await readdirAsync(from, { withFileTypes: true })) {
+    if (!allowHistory && entry.name === HISTORY_DIR_NAME) continue
+    const source = join(from, entry.name)
+    const target = join(to, entry.name)
+    await copyEntry(source, target)
+  }
 }

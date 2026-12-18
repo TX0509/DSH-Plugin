@@ -1,6 +1,6 @@
 {
   "name": "dsh-stock-images",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Search free stock-photo libraries (Pexels, Pixabay, Unsplash, Openverse, Wikimedia Commons) and save licensed images into the workspace, with API keys managed on the plugin's settings page.",
   "type": "module",
   "main": "index.js",
@@ -38,7 +38,7 @@
   ],
   "engines": {
     "node": ">=20",
-    "dsh": ">=0.2.2-rc.5"
+    "dsh": "0.2.2-rc.5 || ^0.3.0-rc.4"
   },
   "scripts": {
     "test": "node --test",

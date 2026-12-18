@@ -28,7 +28,7 @@
 import { promises as fs } from 'node:fs'
 import { isIP } from 'node:net'
 import { lookup as dnsLookup } from 'node:dns/promises'
-import { isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 
 /** Plugin identity for the Loader row and diagnostics. */
 export const name = 'dsh-stock-images'
@@ -47,7 +47,7 @@ export const KEY_REFS = Object.freeze({
 })
 
 /** Recipients of every outbound request; Wikimedia in particular requires one. */
-const USER_AGENT = 'dsh-stock-images/0.1.0 (DeepSeek Harness plugin; +https://deepseek.com)'
+const USER_AGENT = 'dsh-stock-images/0.1.1 (DeepSeek Harness plugin; +https://deepseek.com)'
 
 /** Formats DSH's `read_image` can read back, so the model can verify the subject. */
 const SAVEABLE_EXTENSIONS = new Set(['.jpg', '.jpeg', '.png', '.webp', '.gif'])
@@ -200,6 +200,32 @@ async function assertRealDirectoryInsideRoot(root, directory) {
     throw new StockImageError('the target directory resolves outside the Session workspace (symlink refused)', 'PATH_SYMLINK')
   }
   return realDirectory
+}
+
+/**
+ * Check the nearest existing ancestor of a directory before creating it.
+ *
+ * `fs.mkdir(..., { recursive: true })` follows a symlinked ancestor and would
+ * create directories outside the workspace before the post-create realpath
+ * check could refuse. Resolve the existing ancestor first; the post-create
+ * check still runs afterwards for the newly created last segment.
+ */
+async function assertDirectoryAncestorInsideRoot(root, directory) {
+  let probe = directory
+  for (;;) {
+    try {
+      await fs.lstat(probe)
+      break
+    } catch (error) {
+      if (error?.code !== 'ENOENT' && error?.code !== 'ENOTDIR') {
+        throw new StockImageError('cannot inspect the target directory', 'PATH_UNRESOLVED')
+      }
+      const parent = dirname(probe)
+      if (parent === probe) break
+      probe = parent
+    }
+  }
+  await assertRealDirectoryInsideRoot(root, probe)
 }
 
 /** Refuse to write through a symbolic link (used for the attribution file). */
@@ -428,6 +454,13 @@ async function readBoundedBody(response, maxBytes, signal) {
   return Buffer.concat(chunks, total)
 }
 
+/** Headers that must not follow a redirect to a different origin. */
+const CREDENTIAL_HEADER = /^(?:authorization|proxy-authorization|cookie|x-api-key)$/i
+
+function withoutCredentialHeaders(headers) {
+  return Object.fromEntries(Object.entries(headers).filter(([name]) => !CREDENTIAL_HEADER.test(name)))
+}
+
 /**
  * One guarded HTTPS GET.
  * Returns `{ status, headers, bytes, url }`; non-2xx is returned, not thrown,
@@ -444,17 +477,14 @@ async function fetchBuffer(rawUrl, options = {}) {
   let currentUrl = await assertPublicHttpsUrl(rawUrl)
   const timeout = AbortSignal.timeout(timeoutMs)
   const combined = anySignal([signal, timeout]) ?? timeout
+  let requestHeaders = { accept, 'user-agent': USER_AGENT, ...headers }
 
   for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
     let response
     try {
       response = await fetch(currentUrl, {
         method: 'GET',
-        headers: {
-          accept,
-          'user-agent': USER_AGENT,
-          ...headers
-        },
+        headers: requestHeaders,
         redirect: 'manual',
         signal: combined
       })
@@ -478,7 +508,10 @@ async function fetchBuffer(rawUrl, options = {}) {
       if (location === null || location === '') {
         throw new StockImageError(`redirect without Location from ${currentUrl.host}`, 'BAD_REDIRECT')
       }
-      currentUrl = await assertPublicHttpsUrl(new URL(location, currentUrl).href)
+      const nextUrl = await assertPublicHttpsUrl(new URL(location, currentUrl).href)
+      // Never forward API credentials to a different origin after a redirect.
+      if (nextUrl.origin !== currentUrl.origin) requestHeaders = withoutCredentialHeaders(requestHeaders)
+      currentUrl = nextUrl
       continue
     }
 
@@ -546,19 +579,60 @@ function normalizeOrientation(value) {
   return 'any'
 }
 
-/** Drop results below `minWidth` and outside the requested orientation. */
-function filterItems(items, { minWidth, orientation }) {
-  return items.filter((item) => {
-    if (!Number.isFinite(item.width) || !Number.isFinite(item.height)) return true
-    if (item.width < minWidth) return false
-    if (orientation === 'landscape' && item.width <= item.height) return false
-    if (orientation === 'portrait' && item.width >= item.height) return false
+/**
+ * Split candidates into those that pass the width/orientation filters and
+ * counts for those that did not. Counting lets the model see that e.g.
+ * `min_width` removed everything, instead of a bare "no usable image".
+ */
+function partitionByFilters(items, { minWidth, orientation }) {
+  const kept = []
+  let belowMinWidth = 0
+  let wrongOrientation = 0
+  for (const item of items) {
+    if (!Number.isFinite(item.width) || !Number.isFinite(item.height)) {
+      kept.push(item)
+      continue
+    }
+    if (item.width < minWidth) {
+      belowMinWidth += 1
+      continue
+    }
+    if (orientation === 'landscape' && item.width <= item.height) {
+      wrongOrientation += 1
+      continue
+    }
+    if (orientation === 'portrait' && item.width >= item.height) {
+      wrongOrientation += 1
+      continue
+    }
     if (orientation === 'square') {
       const ratio = item.width / item.height
-      if (ratio < 0.85 || ratio > 1.18) return false
+      if (ratio < 0.85 || ratio > 1.18) {
+        wrongOrientation += 1
+        continue
+      }
     }
-    return true
-  })
+    kept.push(item)
+  }
+  return { items: kept, belowMinWidth, wrongOrientation }
+}
+
+/** Just the surviving items (for callers that only need the list). */
+function filterItems(items, options) {
+  return partitionByFilters(items, options).items
+}
+
+/** One-line description of what the width/orientation filter removed. */
+function describeFilteredOut(filtered) {
+  if (filtered === undefined || filtered === null) return ''
+  const parts = []
+  if (filtered.belowMinWidth > 0) {
+    parts.push(`${filtered.belowMinWidth} narrower than min_width ${filtered.minWidth}px`)
+  }
+  if (filtered.wrongOrientation > 0) {
+    parts.push(`${filtered.wrongOrientation} not ${filtered.orientation}`)
+  }
+  return parts.join(', ')
 }
 
 /* ------------------------------------------------------------------------- *
@@ -801,7 +875,7 @@ const PROVIDERS = [
         url: buildUrl('https://api.pexels.com/v1/search', {
           query: latinQuery(args.query, args.altQuery),
           per_page: args.perSource,
-          page: 1,
+          page: args.page ?? 1,
           orientation: args.orientation === 'square' ? 'square' : args.orientation === 'any' ? '' : args.orientation
         }),
         headers: { authorization: key }
@@ -851,7 +925,7 @@ const PROVIDERS = [
           image_type: 'photo',
           safesearch: 'true',
           per_page: args.perSource,
-          page: 1,
+          page: args.page ?? 1,
           orientation:
             args.orientation === 'landscape' ? 'horizontal' : args.orientation === 'portrait' ? 'vertical' : ''
         }),
@@ -899,7 +973,7 @@ const PROVIDERS = [
         url: buildUrl('https://api.unsplash.com/search/photos', {
           query: latinQuery(args.query, args.altQuery),
           per_page: args.perSource,
-          page: 1,
+          page: args.page ?? 1,
           orientation: args.orientation === 'square' ? 'squarish' : args.orientation === 'any' ? '' : args.orientation
         }),
         headers: { authorization: `Client-ID ${key}` }
@@ -964,7 +1038,7 @@ const PROVIDERS = [
         url: buildUrl('https://api.openverse.org/v1/images/', {
           q: args.query,
           page_size: args.perSource,
-          page: 1,
+          page: args.page ?? 1,
           mature: 'false',
           filter_dead: 'true',
           // Commercial use plus modification: BY, BY-SA, CC0 and public domain.
@@ -1036,6 +1110,7 @@ const PROVIDERS = [
           gsrsearch: `${args.query} filetype:bitmap`,
           gsrnamespace: 6,
           gsrlimit: args.perSource,
+          gsroffset: (args.page ?? 1) > 1 ? ((args.page ?? 1) - 1) * args.perSource : undefined,
           prop: 'imageinfo',
           iiprop: 'url|size|mime|extmetadata',
           iiurlwidth: 640
@@ -1058,10 +1133,20 @@ const PROVIDERS = [
         const usageTerms = stripHtml(meta?.UsageTerms?.value)
         const license = licenseShortName || usageTerms || 'unknown'
         const licenseUrl = cleanText(meta?.LicenseUrl?.value)
+        const pageUrl = cleanText(info?.descriptionurl)
         const restrictions = stripHtml(meta?.Restrictions?.value)
           .toLowerCase()
           .split(/[,;\s]+/)
           .filter((entry) => entry !== '')
+        // A CC attribution needs more than a name: carry the title, the source
+        // page and a link to the license so the recorded credit is usable as-is
+        // (TASL: Title, Author, Source, License).
+        const attributionParts = []
+        if (title !== '') attributionParts.push(`"${title}"`)
+        if (creator !== '') attributionParts.push(`by ${creator}`)
+        attributionParts.push('Wikimedia Commons', license)
+        if (licenseUrl !== '') attributionParts.push(licenseUrl)
+        if (pageUrl !== '') attributionParts.push(pageUrl)
         items.push({
           source: 'wikimedia',
           id: String(page?.pageid ?? ''),
@@ -1072,8 +1157,8 @@ const PROVIDERS = [
           height: Number(info?.height),
           license,
           licenseUrl,
-          attribution: `${creator === '' ? 'Wikimedia Commons' : creator} — Wikimedia Commons — ${license}`,
-          pageUrl: cleanText(info?.descriptionurl),
+          attribution: attributionParts.join(' — '),
+          pageUrl,
           previewUrl: cleanText(info?.thumburl) || cleanText(info?.url),
           downloadUrl: cleanText(info?.url),
           // `AttributionRequired` is a string in extmetadata; empty / "false" means no.
@@ -1100,10 +1185,20 @@ function providerById(id) {
 async function runProviderQueries(provider, args, key, signal) {
   const queries = providerQueries(provider, args)
   const refused = new Map()
+  const filtered = {
+    belowMinWidth: 0,
+    wrongOrientation: 0,
+    minWidth: args.minWidth,
+    orientation: args.orientation
+  }
   const mergeRefused = (excluded) => {
     for (const group of excluded ?? []) {
       refused.set(group.reason, (refused.get(group.reason) ?? 0) + group.count)
     }
+  }
+  const mergeFiltered = (stats) => {
+    filtered.belowMinWidth += stats?.belowMinWidth ?? 0
+    filtered.wrongOrientation += stats?.wrongOrientation ?? 0
   }
   const collect = () => [...refused.entries()].map(([reason, count]) => ({ reason, count }))
   let lastError
@@ -1111,7 +1206,8 @@ async function runProviderQueries(provider, args, key, signal) {
     try {
       const result = await runProvider(provider, { ...args, query, altQuery: '' }, key, signal)
       mergeRefused(result.excluded)
-      if (result.items.length > 0) return { items: result.items, excluded: collect() }
+      mergeFiltered(result.filtered)
+      if (result.items.length > 0) return { items: result.items, excluded: collect(), filtered }
     } catch (error) {
       lastError = error
       const code = typeof error?.code === 'string' ? error.code : ''
@@ -1121,19 +1217,30 @@ async function runProviderQueries(provider, args, key, signal) {
     if (queries.length === 1) break
   }
   if (lastError !== undefined) throw lastError
-  return { items: [], excluded: collect() }
+  return { items: [], excluded: collect(), filtered }
 }
 
 /**
  * Run one provider: build the request, fetch JSON, normalize, drop anything the
  * rights policy refuses, then apply the size/orientation filter.
  *
- * Returns `{ items, excluded }`; `excluded` carries one `{ reason, count }` per
- * rejection class so the tool can tell the model what it filtered out.
+ * Returns `{ items, excluded, filtered }`; `excluded` carries one
+ * `{ reason, count }` per license rejection class, and `filtered` counts the
+ * usable items that the min-width/orientation filter removed.
  */
 async function runProvider(provider, args, key, signal) {
   const request = provider.buildRequest(args, key)
   const payload = await fetchJson(request.url, { headers: request.headers, signal })
+  // Some providers (notably MediaWiki) answer HTTP 200 with an error object
+  // instead of an HTTP error. Treat that as a provider failure, not "no results".
+  if (payload !== null && typeof payload === 'object' && payload.error !== undefined && payload.error !== null) {
+    const detail = payload.error
+    const message =
+      typeof detail === 'string'
+        ? detail
+        : cleanText(String(detail.info ?? detail.message ?? detail.code ?? 'unknown provider error'))
+    throw new StockImageError(`provider returned an error payload: ${message.slice(0, 200)}`, 'PROVIDER_PAYLOAD_ERROR')
+  }
   const rawItems = provider.normalize(payload, args)
   const excludedByReason = new Map()
   const accepted = []
@@ -1149,9 +1256,18 @@ async function runProvider(provider, args, key, signal) {
     }
     accepted.push({ ...item, rights })
   }
-  const inRange = filterItems(accepted, { minWidth: args.minWidth, orientation: args.orientation })
+  const inRange = partitionByFilters(accepted, { minWidth: args.minWidth, orientation: args.orientation })
   const excluded = [...excludedByReason.entries()].map(([reason, count]) => ({ reason, count }))
-  return { items: inRange.slice(0, provider.maxPerRequest), excluded }
+  return {
+    items: inRange.items.slice(0, provider.maxPerRequest),
+    excluded,
+    filtered: {
+      belowMinWidth: inRange.belowMinWidth,
+      wrongOrientation: inRange.wrongOrientation,
+      minWidth: args.minWidth,
+      orientation: args.orientation
+    }
+  }
 }
 
 /* ------------------------------------------------------------------------- *
@@ -1203,7 +1319,10 @@ function validateSearchArgs(raw) {
     sources,
     orientation: normalizeOrientation(args.orientation),
     count: clampInt(args.count, 8, 1, 20),
-    minWidth: clampInt(args.min_width, 800, 0, 20000)
+    minWidth: clampInt(args.min_width, 800, 0, 20000),
+    // Wikimedia's search API stops around a 10,000-result offset; with the
+    // per-provider share capped at 20, page 500 is the last safe page.
+    page: clampInt(args.page, 1, 1, 500)
   }
 }
 
@@ -1324,9 +1443,52 @@ function cachedSearchItem(url) {
   return hit.item
 }
 
+const SEARCH_RESULT_TTL_MS = 60 * 1000
+const SEARCH_RESULT_LIMIT = 50
+const searchResultCache = new Map()
+
+/**
+ * Key for the short-lived identical-query cache. `readiness` is a non-secret
+ * fingerprint of the currently usable providers, so configuring a key makes
+ * the next identical search bypass a cached "unconfigured" answer.
+ */
+function searchResultKey(args, readiness = '') {
+  return JSON.stringify({
+    query: args.query,
+    altQuery: args.altQuery,
+    sources: args.sources,
+    orientation: args.orientation,
+    count: args.count,
+    minWidth: args.minWidth,
+    page: args.page,
+    readiness
+  })
+}
+
+function cachedSearchResult(key) {
+  const hit = searchResultCache.get(key)
+  if (hit === undefined) return undefined
+  if (Date.now() - hit.at > SEARCH_RESULT_TTL_MS) {
+    searchResultCache.delete(key)
+    return undefined
+  }
+  return hit.value
+}
+
+function cacheSearchResult(key, value) {
+  searchResultCache.delete(key)
+  searchResultCache.set(key, { value, at: Date.now() })
+  while (searchResultCache.size > SEARCH_RESULT_LIMIT) {
+    const oldest = searchResultCache.keys().next()
+    if (oldest.done === true) break
+    searchResultCache.delete(oldest.value)
+  }
+}
+
 /** Drop the in-process search cache (plugin disable/unload and tests). */
 function clearSearchCache() {
   searchCache.clear()
+  searchResultCache.clear()
 }
 
 /* ------------------------------------------------------------------------- *
@@ -1368,24 +1530,51 @@ async function performSearch({ readKey, args, signal, logger }) {
       'NO_PROVIDER'
     )
   }
+  const readiness = selected
+    .map((provider) => `${provider.id}:${ready.some((entry) => entry.provider === provider) ? 'ready' : 'missing'}`)
+    .join(',')
+  const memoKey = searchResultKey(args, readiness)
+  const memoized = cachedSearchResult(memoKey)
+  if (memoized !== undefined) return memoized
 
-  // Ask for more than `count / providers` so a strict orientation filter still
-  // leaves enough candidates to fill the requested total.
-  const perSource = Math.min(20, Math.max(4, Math.ceil(args.count / ready.length) + 3))
+  // Give each ready provider an exact share of the requested total. The old
+  // "+3 buffer" asked every provider for more than it would show, then page 2
+  // advanced by the full buffer and silently skipped the unused tail. Exact
+  // quotas make page N+1 continue after everything page N returned.
+  const baseShare = Math.floor(args.count / ready.length)
+  const remainder = args.count % ready.length
+  const quotaByProvider = new Map(
+    ready.map(({ provider }, index) => [provider.id, baseShare + (index < remainder ? 1 : 0)])
+  )
+  for (const { provider } of ready) {
+    if (quotaByProvider.get(provider.id) === 0) {
+      statuses.set(provider.id, {
+        status: 'skipped',
+        note: 'not queried because the requested count is allocated to the other ready providers; raise count to include it'
+      })
+    }
+  }
   const settled = await Promise.all(
-    ready.map(async ({ provider, key }) => {
-      try {
-        const result = await runProviderQueries(provider, { ...args, perSource }, key, signal)
-        return { provider, items: result.items, excluded: result.excluded }
-      } catch (error) {
-        if (typeof logger?.warn === 'function') {
-          logger.warn(
-            `dsh-stock-images: ${provider.id} search failed: ${error instanceof Error ? error.message : String(error)}`
+    ready
+      .filter(({ provider }) => quotaByProvider.get(provider.id) > 0)
+      .map(async ({ provider, key }) => {
+        try {
+          const result = await runProviderQueries(
+            provider,
+            { ...args, perSource: quotaByProvider.get(provider.id) },
+            key,
+            signal
           )
+          return { provider, items: result.items, excluded: result.excluded, filtered: result.filtered }
+        } catch (error) {
+          if (typeof logger?.warn === 'function') {
+            logger.warn(
+              `dsh-stock-images: ${provider.id} search failed: ${error instanceof Error ? error.message : String(error)}`
+            )
+          }
+          return { provider, error }
         }
-        return { provider, error }
-      }
-    })
+      })
   )
 
   const buckets = []
@@ -1398,22 +1587,25 @@ async function performSearch({ readKey, args, signal, logger }) {
       statuses.set(entry.provider.id, { status: 'error', note: describeProviderFailure(entry.provider, entry.error) })
       continue
     }
+    const exclusionText =
+      entry.excluded === undefined || entry.excluded.length === 0
+        ? ''
+        : entry.excluded.map((group) => `${group.count} refused: ${group.reason}`).join('; ')
+    const filterText = describeFilteredOut(entry.filtered)
+    const details = [exclusionText, filterText === '' ? '' : `filtered out: ${filterText}`]
+      .filter((part) => part !== '')
+      .join('; ')
     if (entry.items.length === 0) {
-      const filtered =
-        entry.excluded === undefined || entry.excluded.length === 0
-          ? ''
-          : ` (${entry.excluded.map((group) => `${group.count} refused: ${group.reason}`).join('; ')})`
-      statuses.set(entry.provider.id, { status: 'empty', note: `no usable image${filtered}` })
+      statuses.set(entry.provider.id, {
+        status: 'empty',
+        note: details === '' ? 'no usable image' : `no usable image (${details})`
+      })
       continue
     }
     buckets.push(entry)
-    const filtered =
-      entry.excluded === undefined || entry.excluded.length === 0
-        ? ''
-        : `; ${entry.excluded.map((group) => `${group.count} refused: ${group.reason}`).join('; ')}`
     statuses.set(entry.provider.id, {
       status: 'ok',
-      note: `${entry.items.length} match${entry.items.length === 1 ? '' : 'es'}${filtered}`
+      note: `${entry.items.length} match${entry.items.length === 1 ? '' : 'es'}${details === '' ? '' : `; ${details}`}`
     })
   }
 
@@ -1423,6 +1615,7 @@ async function performSearch({ readKey, args, signal, logger }) {
   for (let index = 0; merged.length < args.count; index += 1) {
     let available = 0
     for (const bucket of buckets) {
+      if (index >= quotaByProvider.get(bucket.provider.id)) continue
       const item = bucket.items[index]
       if (item === undefined) continue
       available += 1
@@ -1475,9 +1668,23 @@ async function performSearch({ readKey, args, signal, logger }) {
   })
 
   const notes = []
+  if (results.length < args.count) {
+    notes.push(
+      `Only ${results.length} of the ${args.count} requested candidates were available; add sources, lower min_width, or request another page.`
+    )
+  }
+  const filteredOut = settled.reduce(
+    (total, entry) => total + (entry.filtered?.belowMinWidth ?? 0) + (entry.filtered?.wrongOrientation ?? 0),
+    0
+  )
+  if (filteredOut > 0) {
+    notes.push(
+      `${filteredOut} usable candidate(s) were filtered out by min_width/orientation; lower min_width, set orientation to "any", or request another page to see more.`
+    )
+  }
   if (excluded.length > 0) {
     notes.push(
-      `Refused ${excluded.reduce((total, group) => total + group.count, 0)} result(s) on license grounds: ${excluded
+      `Refused ${excluded.reduce((total, group) => total + group.count, 0)} result(s) on license or URL grounds: ${excluded
         .map((group) => `${group.count} ${group.reason}`)
         .join(', ')}. Only commercial-use, modification-allowed licenses are returned.`
     )
@@ -1504,15 +1711,20 @@ async function performSearch({ readKey, args, signal, logger }) {
     )
   }
 
-  return {
+  const value = {
     query: args.query,
     alt_query: args.altQuery,
+    page: args.page,
     count: results.length,
     policy: 'commercial use and modification allowed; NC, ND, all-rights-reserved and unknown licenses are refused',
     results,
     providers,
     notes
   }
+  // Do not memoize a query that had a provider failure (rate limit, timeout):
+  // a retry should reach the provider again instead of replaying the error.
+  if (!providers.some((provider) => provider.status === 'error')) cacheSearchResult(memoKey, value)
+  return value
 }
 
 /** Parse the pixel dimensions of a JPEG/PNG/GIF/WebP buffer when possible. */
@@ -1654,6 +1866,16 @@ function isUnsplashPlusHost(host) {
   return host === 'plus.unsplash.com' || host.endsWith('.plus.unsplash.com')
 }
 
+/** Only Unsplash's official API host may receive the Client-ID download call. */
+function isAllowedUnsplashTrackingUrl(rawUrl) {
+  try {
+    const url = new URL(rawUrl)
+    return url.protocol === 'https:' && url.hostname.toLowerCase() === 'api.unsplash.com'
+  } catch {
+    return false
+  }
+}
+
 export function resolveDownloadPolicy({ url, source, cached }) {
   if (cached === undefined) {
     const looksLike = inferSourceFromUrl(url)
@@ -1698,7 +1920,7 @@ export function resolveDownloadPolicy({ url, source, cached }) {
 }
 
 /** Download one image into the Session workspace and record its credit. */
-async function performDownload({ ctx, args, exec, logger }) {
+async function performDownload({ ctx, args, exec, logger, readKey }) {
   if (exec?.signal?.aborted === true) throw new StockImageError('download aborted', 'ABORTED')
   const cached = cachedSearchItem(args.url)
   const policy = resolveDownloadPolicy({ url: args.url, source: args.source, cached })
@@ -1710,23 +1932,37 @@ async function performDownload({ ctx, args, exec, logger }) {
   const rights = policy.rights
 
   let targetUrl = args.url
+  let unsplashTrackingError = null
   // Unsplash requires calling download_location when an image is used.
-  if (sourceId === 'unsplash' && typeof policy.trackUrl === 'string' && policy.trackUrl.startsWith('https://')) {
-    try {
-      const tracking = await fetchJson(policy.trackUrl, { signal: exec?.signal })
-      if (typeof tracking?.url === 'string' && tracking.url.startsWith('https://')) {
-        try {
-          const host = new URL(tracking.url).hostname.toLowerCase()
-          if (host === 'images.unsplash.com' || host.endsWith('.unsplash.com')) targetUrl = tracking.url
-        } catch {
-          /* keep the original URL */
+  if (sourceId === 'unsplash') {
+    if (typeof policy.trackUrl !== 'string' || !policy.trackUrl.startsWith('https://')) {
+      unsplashTrackingError = 'the search result has no Unsplash download_location URL'
+    } else if (!isAllowedUnsplashTrackingUrl(policy.trackUrl)) {
+      unsplashTrackingError =
+        'the Unsplash download_location URL is not on api.unsplash.com; refusing to send the API key there'
+    } else {
+      try {
+        const key = typeof readKey === 'function' ? await readKey(KEY_REFS.unsplash) : undefined
+        if (key === undefined) throw new Error(`${KEY_REFS.unsplash} is not configured`)
+        // download_location is an authenticated endpoint: calling it anonymously
+        // answers 401 and the required download record is never created.
+        const tracking = await fetchJson(policy.trackUrl, {
+          signal: exec?.signal,
+          headers: { authorization: `Client-ID ${key.value}` }
+        })
+        if (typeof tracking?.url === 'string' && tracking.url.startsWith('https://')) {
+          try {
+            const host = new URL(tracking.url).hostname.toLowerCase()
+            if (host === 'images.unsplash.com' || host.endsWith('.unsplash.com')) targetUrl = tracking.url
+          } catch {
+            /* keep the original URL */
+          }
         }
-      }
-    } catch (error) {
-      if (typeof logger?.warn === 'function') {
-        logger.warn(
-          `dsh-stock-images: unsplash download callback failed: ${error instanceof Error ? error.message : String(error)}`
-        )
+      } catch (error) {
+        unsplashTrackingError = describeProviderFailure(provider, error)
+        if (typeof logger?.warn === 'function') {
+          logger.warn(`dsh-stock-images: unsplash download callback failed: ${unsplashTrackingError}`)
+        }
       }
     }
   }
@@ -1758,9 +1994,18 @@ async function performDownload({ ctx, args, exec, logger }) {
 
   const workspaceRoot = await workspaceRootFromExec(ctx, exec)
   const directory = resolveInsideRoot(workspaceRoot, args.directory)
-  await fs.mkdir(directory, { recursive: true })
   // Lexical containment is not enough: a symlinked directory must not redirect
-  // the write outside the Session workspace.
+  // the write outside the Session workspace (check the ancestor before mkdir
+  // so a symlinked ancestor cannot create folders outside first).
+  await assertDirectoryAncestorInsideRoot(workspaceRoot, directory)
+  try {
+    await fs.mkdir(directory, { recursive: true })
+  } catch (error) {
+    throw new StockImageError(
+      `cannot create the target directory${error?.code ? ` (${error.code})` : ''}`,
+      'PATH_UNRESOLVED'
+    )
+  }
   await assertRealDirectoryInsideRoot(workspaceRoot, directory)
 
   const stemSource =
@@ -1839,7 +2084,8 @@ async function performDownload({ ctx, args, exec, logger }) {
     attribution_forced: attributionForced,
     attribution_file:
       attributionPath === undefined ? null : relative(workspaceRoot, attributionPath).split(sep).join('/'),
-    attribution_error: attributionError ?? null
+    attribution_error: attributionError ?? null,
+    unsplash_tracking_error: unsplashTrackingError
   }
 }
 
@@ -1918,7 +2164,9 @@ async function performSources({ readKey, check, signal }) {
 function renderSearchItem(item) {
   const size = item.width === null || item.height === null ? 'size unknown' : `${item.width}×${item.height}`
   return [
-    `${item.n}. [${item.source}] ${size} · ${item.creator === '' ? 'creator unknown' : item.creator} · ${item.license}`,
+    `${item.n}. [${item.source}] ${size} · ${item.creator === '' ? 'creator unknown' : item.creator} · ${item.license}${
+      item.license_url === '' || item.license_url === undefined ? '' : ` (${item.license_url})`
+    }`,
     `   title: ${item.title === '' ? '(none)' : item.title}`,
     `   download_url: ${item.download_url}`,
     `   preview_url: ${item.preview_url === '' ? '(none)' : item.preview_url}`,
@@ -1934,7 +2182,7 @@ function renderSearchItem(item) {
 function renderSearchText(value) {
   const header = `Found ${value.count} image${value.count === 1 ? '' : 's'} for "${value.query}"${
     value.alt_query === '' ? '' : ` (also searched "${value.alt_query}")`
-  }.`
+  }${Number.isInteger(value.page) && value.page > 1 ? ` · page ${value.page}` : ''}.`
   const providerLines = value.providers.map((provider) => {
     const key = provider.requires_key ? `, key ${provider.key_ref}` : ', no key'
     return `- ${provider.label} [${provider.id}${key}]: ${provider.status}${provider.note === null ? '' : ` — ${provider.note}`}`
@@ -1960,6 +2208,9 @@ function renderDownloadText(value) {
     `rights: ${value.rights}`,
     `credit: ${value.attribution}`
   ]
+  if (typeof value.license_url === 'string' && value.license_url !== '') {
+    lines.splice(2, 0, `license_url: ${value.license_url}`)
+  }
   if (Array.isArray(value.rights_notes) && value.rights_notes.length > 0) {
     lines.push(`rights notes: ${value.rights_notes.join(' / ')}`)
   }
@@ -1969,6 +2220,11 @@ function renderDownloadText(value) {
   if (value.attribution_file !== null) lines.push(`credit recorded in: ${value.attribution_file}`)
   if (value.attribution_error) {
     lines.push(`WARNING: the credit file could not be written (${value.attribution_error}) — save this credit line with the image manually: ${value.attribution}`)
+  }
+  if (value.unsplash_tracking_error) {
+    lines.push(
+      `WARNING: the Unsplash download callback failed (${value.unsplash_tracking_error}) — the download was not recorded with Unsplash.`
+    )
   }
   lines.push('', `Next: read_image({ file_path: "${value.relative_path}" }) to check the subject before using it.`)
   return lines.join('\n')
@@ -2018,7 +2274,7 @@ function createToolDefinitions({ ctx, logger }) {
   const searchTool = {
     name: TOOL_SEARCH,
     description:
-      'Search free, licensed stock-image libraries for a picture to use in an article, Xiaohongshu/WeChat post, or video. Only images whose license allows commercial use and modification are returned: non-commercial, no-derivatives, all-rights-reserved and unrecognized licenses are refused and counted in the provider status. Each result carries a rights line (commercial/modification/attribution) and a risk flag with notes; save a chosen image with stock_image_download. Pexels, Pixabay and Unsplash are best for generic scenes, objects and places; Openverse and Wikimedia Commons index real people, so a public figure name usually only matches there. When the name is written differently across languages, pass both forms.',
+      'Search free, licensed stock-image libraries for a picture to use in an article, Xiaohongshu/WeChat post, or video. Only images whose license allows commercial use and modification are returned: non-commercial, no-derivatives, all-rights-reserved and unrecognized licenses are refused and counted in the provider status. Each result carries a rights line (commercial/modification/attribution) and a risk flag with notes; save a chosen image with stock_image_download. Pexels, Pixabay and Unsplash are best for generic scenes, objects and places; Openverse and Wikimedia Commons index real people, so a public figure name usually only matches there. When the name is written differently across languages, pass both forms. Pass page=2, 3… (1-based, default 1) to fetch further candidates when the first results do not fit.',
     parameters: {
       type: 'object',
       properties: {
@@ -2054,6 +2310,12 @@ function createToolDefinitions({ ctx, logger }) {
           minimum: 0,
           maximum: 20000,
           description: 'Minimum pixel width; default 800. Raise it for print or 4K video.'
+        },
+        page: {
+          type: 'integer',
+          minimum: 1,
+          maximum: 500,
+          description: '1-based result page; default 1. Ask for the next page when the first candidates do not fit.'
         }
       },
       required: ['query'],
@@ -2108,7 +2370,7 @@ function createToolDefinitions({ ctx, logger }) {
     },
     async execute(rawArgs, exec) {
       const args = validateDownloadArgs(rawArgs)
-      return performDownload({ ctx, args, exec, logger })
+      return performDownload({ ctx, args, exec, logger, readKey })
     }
   }
 
@@ -2194,6 +2456,8 @@ export const __internals = {
   sanitizeFilename,
   normalizeOrientation,
   filterItems,
+  partitionByFilters,
+  describeFilteredOut,
   hasCjk,
   latinQuery,
   providerQueries,
@@ -2205,20 +2469,25 @@ export const __internals = {
   describeRights,
   resolveDownloadPolicy,
   isUnsplashPlusHost,
+  isAllowedUnsplashTrackingUrl,
   SAVEABLE_EXTENSIONS,
   assertRealDirectoryInsideRoot,
+  assertDirectoryAncestorInsideRoot,
   assertNotSymlink,
   workspaceRootFromExec,
   expandIpv6,
   validateSearchArgs,
   validateDownloadArgs,
   describeProviderFailure,
+  withoutCredentialHeaders,
   clearSearchCache,
   cacheSearchItems,
   cachedSearchItem,
+  searchResultKey,
+  cachedSearchResult,
+  cacheSearchResult,
   recordAttribution,
   renderSearchText,
   renderDownloadText,
   renderSourcesText
 }
-

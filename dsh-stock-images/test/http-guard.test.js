@@ -209,3 +209,41 @@ test('every stubbed request carries the guard headers and manual redirects', asy
     stub.restore()
   }
 })
+
+test('cross-origin redirects drop credential headers', async () => {
+  const stub = stubFetch((url) => {
+    if (url === PUBLIC) return fakeResponse({ status: 302, location: 'https://8.8.4.4/other' })
+    return fakeResponse({ status: 200, body: byteStream(Buffer.from('ok')) })
+  })
+  try {
+    const response = await fetchBuffer(PUBLIC, {
+      headers: { authorization: 'Client-ID secret', 'x-other': 'keep' },
+      maxBytes: 1024
+    })
+    assert.equal(response.status, 200)
+    assert.equal(stub.calls.length, 2)
+    assert.equal(stub.calls[0].init.headers.authorization, 'Client-ID secret')
+    assert.equal(stub.calls[1].init.headers.authorization, undefined)
+    assert.equal(stub.calls[1].init.headers['x-other'], 'keep')
+  } finally {
+    stub.restore()
+  }
+})
+
+test('same-origin redirects keep the authorization header', async () => {
+  const stub = stubFetch((url) => {
+    if (url === PUBLIC) return fakeResponse({ status: 302, location: 'https://8.8.8.8/other' })
+    return fakeResponse({ status: 200, body: byteStream(Buffer.from('ok')) })
+  })
+  try {
+    const response = await fetchBuffer(PUBLIC, {
+      headers: { authorization: 'Client-ID secret' },
+      maxBytes: 1024
+    })
+    assert.equal(response.status, 200)
+    assert.equal(stub.calls.length, 2)
+    assert.equal(stub.calls[1].init.headers.authorization, 'Client-ID secret')
+  } finally {
+    stub.restore()
+  }
+})

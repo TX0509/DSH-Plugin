@@ -58,7 +58,7 @@ node scripts/install.mjs --uninstall  # 卸载
 ## 兼容性
 
 - 本轮环境：DSH `0.3.0-rc.4`（macOS）；`dsh-multichannel-story` 的 `engines.dsh` 已改成 `0.2.2-rc.5 || ^0.3.0-rc.2`（覆盖整个 0.3.x，0.4 起需重新验证）。完全退出重开 Desktop 后 `main`、`sidebar.panellist`、`plugins.bundle.config` 三个槽位均 active，技能目录出现 `multichannel-story`，全新临时 `dsh web` 实例也验证了 Host 路由与客户端模块清单。Web 与 Desktop 仍是两个独立 profile；窗口目视验收未做。
-- 各插件的 `engines.dsh` 按 semver 兼容范围声明：`dsh-stock-images` 要求 `0.2.2-rc.5` 起；`dsh-multichannel-story` 用 `0.2.2-rc.5 || ^0.3.0-rc.2`（`0.2.2-rc.5` 为既有源码/界面核对；0.3.0-rc.2 起在 macOS / Windows 上做过自动化测试、包检查、路由探测与 Desktop 重启验证；在 DSH 的 `includePrerelease: true` 语义下 `^0.3.0-rc.2` 覆盖整个 0.3.x，含 0.3.0 正式版，放行到 0.4.0 之前；0.2.2-rc.6、0.2.3-*、0.3.0-rc.0/1 与 0.4.x 不在内）。0.x 的 minor 可能破坏兼容，0.4 起升级前要重新验证。
+- 各插件的 `engines.dsh` 按 semver 兼容范围声明：`dsh-stock-images` 用 `0.2.2-rc.5 || ^0.3.0-rc.4`（本轮在 macOS 的 `0.3.0-rc.4` 上复核了三个工具注册、配置 slot active、85 项测试、真实搜索与下载）；`dsh-multichannel-story` 用 `0.2.2-rc.5 || ^0.3.0-rc.2`（`0.2.2-rc.5` 为既有源码/界面核对；0.3.0-rc.2 起在 macOS / Windows 上做过自动化测试、包检查、路由探测与 Desktop 重启验证；在 DSH 的 `includePrerelease: true` 语义下 `^0.3.0-rc.2` 覆盖整个 0.3.x，含 0.3.0 正式版，放行到 0.4.0 之前；0.2.2-rc.6、0.2.3-*、0.3.0-rc.0/1 与 0.4.x 不在内）。0.x 的 minor 可能破坏兼容，0.4 起升级前要重新验证。
 - Node.js：`>=20`（安装脚本与测试需要；插件运行时不引入第三方依赖）。
 - 主题：跟随 DSH 的 `--dsw-*` / `--dsw-alias-*` token，支持亮色、暗色和第三方主题。
 - 平台：Web 与 Desktop 共用同一份客户端代码；Desktop 的顶部安全区、窄窗口和侧栏收起状态均已纳入布局处理。

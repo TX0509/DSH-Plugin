@@ -12,9 +12,11 @@
 
 | 工具 | 作用 | 关键参数 |
 | --- | --- | --- |
-| `stock_image_search` | 跨图库搜索，返回候选图（许可、**权利评估**、署名、页面链接、预览图、下载直链、各图库状态，以及被许可策略拒绝了几张、为什么） | `query`、`alt_query`、`sources`、`orientation`、`count`、`min_width` |
+| `stock_image_search` | 跨图库搜索，返回候选图（许可、**权利评估**、署名、页面链接、预览图、下载直链、各图库状态，以及被许可策略拒绝了几张、为什么、被宽度/方向筛掉几张） | `query`、`alt_query`、`sources`、`orientation`、`count`、`min_width`、`page` |
 | `stock_image_download` | 把选中图片下载到工作区并记录署名；**只接受本次搜索返回的 URL**，拒绝 Unsplash+ 与 AVIF/HEIC；许可要求署名时强制记录，署名写失败会在结果里报警 | `url`、`source`、`filename`、`directory`、`attribution` |
 | `stock_image_sources` | 查看各图库是否需要 Key、当前是否配置、各自的额度与许可以及署名规则；`check: true` 会真实请求验证 Key | `check` |
+
+`page` 是 1 起始的页码（默认 1，最大 500），用来在首屏候选不合适时继续翻；`count` 会按就绪图库均分，page 1 → 2 沿用同一配额，不再因为本地多要的 buffer 而跳过未展示的候选。上游图库自己的排序变化时仍可能跨页重复。`min_width` 或方向筛掉的结果会在 provider 状态行里写明数量。相同参数且图库就绪状态相同的搜索在 60 秒内会复用进程内结果，避免重复消耗图库额度。
 
 一次典型流程：
 
@@ -73,7 +75,12 @@ rights notes: attribution is a license condition: keep the credit line with the 
 
 打开左侧栏 **Plugins** → **Installed plugins** → **配图素材库**，页面中间就是本插件的配置卡片：
 
-- 每一行是一个需要 Key 的图库：显示当前状态（已配置 / 未配置）、是否来自环境变量、密钥文件里的掩码预览、申请 Key 的官方入口。
+![配图素材源设置页：API Key 状态与输入（掩码已遮挡）](docs/settings-api-keys.png)
+![免 Key 图库与「怎么用」](docs/settings-keyless.png)
+
+> 截图来自 DSH Desktop `0.3.0-rc.4`（macOS、暗色主题，2026-12-18）；图中已抹掉 API Key 的掩码预览。
+
+- 每一行是一个需要 Key 的图库：显示当前状态（已配置 / 未配置 / 状态未知）、是否来自环境变量、密钥文件里的掩码预览、申请 Key 的官方入口。
 - 粘贴 Key → **保存**：写入 DSH 凭据库（`~/.dsh/.credentials.yaml` 的 `refs` 段），立刻生效，不需要重启。
 - **清除**：删除凭据库里的值；如果同时存在环境变量，会回落到环境变量。
 - 免 Key 的两个图库固定显示「无需 Key」，装好即可用。
@@ -136,7 +143,7 @@ node scripts/install.mjs --uninstall  # 卸载
 
 | 项目 | 说明 |
 | --- | --- |
-| DSH | 实测 `0.2.2-rc.5`（Desktop 内置 Web GUI）。`engines.dsh: >=0.2.2-rc.5` |
+| DSH | 实测 `0.2.2-rc.5` 与 `0.3.0-rc.4`（Desktop）。`engines.dsh: 0.2.2-rc.5 \|\| ^0.3.0-rc.4` |
 | Node.js | `>=20`（插件运行时不引入任何第三方依赖） |
 | 平台 | Web 与 Desktop 共用同一份客户端代码；`dsh.client.platform` 固定为 `web` |
 | 主题 | 只使用 `--dsw-*` / `--dsw-alias-*` token，跟随亮色 / 暗色 / 第三方主题 |
@@ -150,20 +157,22 @@ node --check client.js
 node scripts/smoke.mjs       # 真实网络冒烟：免 Key 图库搜索 + 下载 + 图片签名/尺寸校验
 ```
 
-`scripts/smoke.mjs` 会实际请求 Openverse 与 Wikimedia Commons，并把下载文件写到临时目录后删除；设置了几何 Key 的环境变量时也会一并验证。
+`scripts/smoke.mjs` 会实际请求 Openverse 与 Wikimedia Commons，并把下载文件写到临时目录后删除；设置了 Key 的环境变量时也会一并验证。
 
 ## 已知限制
 
-- **设置页卡片尚未做视觉验收**：DSH Web GUI 只接受带认证信息的 URL，外部自动化浏览器无法打开，因此没有提供截图。卡片已通过单测（slot 注册、凭据 Remote 转发、中英文案一致）；请在 **Plugins → 配图素材库** 里确认实际观感。
-- **三个需要 Key 的图库未做真机调用**：本机没有 Pexels / Pixabay / Unsplash 的 Key，只按官方文档做了请求构造与字段归一化的单测。填上 Key 后可用 `stock_image_sources({ check: true })` 自检。
+- **设置页卡片只做了部分视觉验收**：2026-12-18 在 DSH `0.3.0-rc.4` Desktop（macOS、暗色主题）里确认了卡片渲染并有截图（见上）；亮色主题、窄窗口、侧栏收起几项还没有逐一目视验收。此前「没有截图」的状态已补齐。
+- **Pixabay 尚未用真实 Key 实测**：Pexels 与 Unsplash 已在 DSH `0.3.0-rc.4` 用本机配置的 Key 真机搜索并下载；Pixabay 仍未配置 Key，只有请求构造与字段归一化的单测。填上 Key 后可用 `stock_image_sources({ check: true })` 自检。
 - **搜索不是万能的**：Pexels / Pixabay / Unsplash 是通用素材库，搜人名通常只能得到「相似氛围」的图；要找特定人物（例如黄仁勋），请依赖 Openverse 与 Wikimedia Commons，或用 `alt_query` 同时给出英文名。
 - **代理网络需要显式配置**：插件走 Node `fetch` 直连图库，不读 Windows 系统代理。仅代理出口的网络（公司网/区域网络）需以 `NODE_USE_ENV_PROXY=1` + `HTTPS_PROXY` 启动 DSH（Node ≥ 24），详见 INSTALL.md「代理网络」。
 - **Pixabay 大图上限 1280px**：默认 Key 只返回 `largeImageURL`；更高分辨率需要向 Pixabay 申请 full API access。
 - **Unsplash Demo Key 只有 50 次/小时**：频繁搜索容易打满，Production 需要走审核。
 - **Openverse 匿名额度 20 次/分钟 / 200 次/天**：大量搜索建议申请 OAuth 应用提额。
-- **结果缓存只在进程内**：搜索与下载之间的权利/署名/回调信息通过内存缓存关联（1 小时、1000 条上限）。重启后下载同一个 URL 会被拒绝，需要重新搜索——这是为了确保每次都带着可核验的许可信息。
+- **结果缓存只在进程内**：搜索与下载之间的权利/署名/回调信息通过内存缓存关联（1 小时、1000 条上限）；同参数的搜索结果另有 60 秒、50 条的短期缓存。重启后下载同一个 URL 会被拒绝，需要重新搜索——这是为了确保每次都带着可核验的许可信息。
+- **翻页的上游排序可能不稳定**：本地配额衔接保证不跳过未展示的候选，但 Openverse 的排序会随调用变化（实测见过相邻页重复一条）；跨页去重需按 `download_url` 自己做。
 - **不做图片压缩、裁剪、去水印**：本插件只负责「找到并保存合法来源的图片」；AVIF/HEIC 不保存（`read_image` 无法回读）。
 - **不下载到符号链接目录**：目标目录解析出的真实路径必须仍在会话工作区内，否则拒绝写入。
+- **DNS rebinding 窗口未完全封死**：DNS 校验与 `fetch` 自己的解析之间仍有 TOCTOU 窗口（详见 docs/VERIFICATION.md），当前依靠 TLS 校验兜底。
 - **许可需要人判断**：CC 图逐条不同，工具会给出许可与署名，但发布前是否可用（尤其是人物肖像权）仍需你自己确认。
 
 ## 卸载

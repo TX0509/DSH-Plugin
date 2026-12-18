@@ -2,7 +2,42 @@
 
 本文件记录本插件在不同环境下的**实际验证**结果（不是设计意图）。后续改动请更新这里。
 
-## 环境
+## 最近复核：DSH 0.3.0-rc.4（2026-12-18，macOS）
+
+| 项目 | 值 |
+| --- | --- |
+| DSH | `0.3.0-rc.4`（Desktop） |
+| Node.js | v26.13.0 |
+| 安装 | desktop / web profile 均为 link 安装；`node scripts/install.mjs --check` 全部通过 |
+| 测试 | `node --test` 85 个用例全部通过；`node --check index.js` / `client.js` 通过 |
+
+- 运行时 `Tool.listTools` 能看到三个 `stock_image_*` 工具；`plugins.bundle.config` 槽位的 `dsh-stock-images` occupant 为 active。
+- 在 DSH Desktop `0.3.0-rc.4`（macOS、暗色主题）的 **Plugins → Installed plugins → 配图素材库** 里目视看到了设置卡：Pexels / Unsplash 已配置、Pixabay 未配置、两个免 Key 图库、怎么用；截图保存在 `docs/settings-api-keys.png` 与 `docs/settings-keyless.png`（API Key 掩码已抹掉）。亮色主题、窄窗口、侧栏收起仍未逐一验收。
+- `stock_image_sources({ check: true })`：Pexels、Unsplash、Openverse、Wikimedia Commons 都是 ok；Pixabay 未配置 Key。
+- 用本机配置的 Pexels / Unsplash Key 与免 Key 的 Openverse / Wikimedia Commons 做了真实搜索，并实际下载了 Unsplash 与 Wikimedia 各一张：尺寸、签名、`ATTRIBUTION.md` 与署名行均符合预期。
+- `node scripts/smoke.mjs --query "water lily" --count 2`：Openverse 与 Wikimedia Commons 各 2 条，下载 2 张，`All live checks passed`。
+
+### 本轮修复
+
+| 问题 | 状态 |
+| --- | --- |
+| `download_location` 没带 `Client-ID` → Unsplash 回调 401，且失败只写日志 | 已修：回调带 `authorization: Client-ID <key>`；失败写入 `unsplash_tracking_error`，返回文本里带 `WARNING` |
+| Wikimedia 署名缺标题 / 来源页 / license 链接；搜索文本不显示 `license_url` | 已修：按 TASL 拼接 attribution，搜索与下载文本都输出 license URL |
+| 宽度 / 方向过滤没有计数，`no usable image` 会误导 | 已修：`filtered` 计数进 provider note 与 notes（如「1 narrower than min_width 1200px」） |
+| Wikimedia 返回 HTTP 200 的 JSON 错误（本轮遇到 `cirrussearch-too-busy-error`）被当成空结果 | 已修：`runProvider` 检查 `payload.error` 并以 `PROVIDER_PAYLOAD_ERROR` 报出 |
+| 不能翻页 | 已修：`stock_image_search` 增加 `page`（1 起，默认 1；Wikimedia 用 `gsroffset`） |
+| 同一查询反复打图库 | 已修：相同参数且相同图库就绪状态的搜索结果 60 秒内复用（50 条上限，有 provider error 时不缓存；补 Key 后不会命中旧的「未配置」缓存） |
+| 凭据 `describe` 失败仍显示「未配置」 | 已修：单独进入 error 状态，显示「状态未知」 |
+| 跨域重定向会带 `Authorization` | 已修：origin 变化时剥掉 authorization / proxy-authorization / cookie / x-api-key |
+| `mkdir` 先于符号链接检查，会先在 workspace 外建目录再拒绝 | 已修：先校验最近的已存在祖先的真实路径，再 mkdir，并保留创建后的复查 |
+| `engines.dsh` 写开放范围、验证文档落后 / 自相矛盾 | 已修：改为 `0.2.2-rc.5 \|\| ^0.3.0-rc.4`；版本 0.1.1 |
+| `download_location` 来自任意 HTTPS 主机也会先收到 `Client-ID` | 已修：只允许 `api.unsplash.com`，否则写 `unsplash_tracking_error` 并跳过调用 |
+| 翻页按每源多要的 `perSource` 前进会跳过未展示的候选 | 已修：`count` 按就绪图库精确配额均分，page N 以同一配额前进；补 page 1→2 无缺口测试 |
+| `page` 允许到 1000 会触发 Wikimedia `cirrussearch-offset-too-large` | 已修：上限降为 500（最大 offset 9980） |
+
+新增单测：Unsplash 回调带认证与失败提示、off-host `download_location` 拒绝、filtered 计数、page 透传与 gsroffset、跨源重定向剥认证头、符号链接前置检查、查询缓存、provider JSON 错误、缓存就绪指纹、单源 / 多源翻页连续性。测试 70 → 85。
+
+## 初次验证环境（2026-11-24）
 
 | 项目 | 值 |
 | --- | --- |
@@ -117,16 +152,16 @@ Openverse 与 Wikimedia Commons 搜索「Jensen Huang」并下载图片到临时
 
 ## 未验证 / 需要用户确认
 
-- **设置页卡片的视觉效果未验证**：DSH Web GUI 只接受 `dsh web` 打印的带认证信息的 URL，外部自动化浏览器拿到的是 `dsh web authentication required; reopen the URL printed by dsh web.`。因此没有截图，也没有做亮/暗主题、窄窗口、侧栏收起的视觉验收。代码层面已静态检查 + 单测覆盖注册与凭据转发。
+- **设置页卡片的视觉验收只做了一部分**：本轮已在 DSH `0.3.0-rc.4` Desktop（macOS、暗色主题）里截图并确认卡片渲染；亮色主题、窄窗口、侧栏收起仍需逐项目视验收。此前外部自动化浏览器只能拿到 `dsh web authentication required`，现已用桌面 UI 观察补上了暗色截图。
   - 请打开 **Plugins → Installed plugins → 配图素材库** 确认卡片出现；若要补截图，放到 `docs/` 并在 README 引用。
 - **上游许标注可能不准**：分类基于 Openverse 的 `license` 字段与 Commons 的 extmetadata，上游标错无法自动发现；商业投放前仍应回原页面核对。
-- **API Key 的三个 provider 未做真机验证**：本机没有 Pexels / Pixabay / Unsplash 的 Key，未实际调用它们的接口。请求构造、鉴权头、字段归一化有单测（基于官方文档字段），并整理了各家的额度与署名规则；用真实 Key 调用后请补充结论。
-- **Windows / Linux 未验证**：安装脚本有 junction 与跨平台路径处理，但没有在 Windows 上实跑。
+- **Pixabay 尚未用真实 Key 实测**：Pexels 与 Unsplash 已在 `0.3.0-rc.4` 用本机配置的 Key 真机搜索并下载；Pixabay 仍未配置 Key，只有请求构造、鉴权头与字段归一化的单测。
+- **Linux 未验证**：Windows 曾在第三轮实跑（见上），本轮只在 macOS 复核；Linux 没有实跑。
 
 ## 已知的验证边界
 
 - 当前进程已通过停用/启用重新加载最终版代码，并用新 Agent 确认了最终版特征文案（`this looks like a pexels image URL ...`）；日常使用按常规重启即可。
 - 结果缓存是进程内的（1 小时、1000 条）：**重启后再下载同一个 URL 会被拒绝**（`RIGHTS_UNVERIFIED`），需要重新 `stock_image_search`——这是有意的严格化，确保每次下载都带可核验的许可与署名。
 - **DNS rebinding 窗口未封死**：`assertPublicHttpsUrl` 校验 DNS 后，`fetch` 会再次自行解析；一个第一次解析为公网、第二次为内网的域名存在 TOCTOU 窗口（剩余屏障：TLS 证书校验）。封死需要把校验过的 IP 固定注入连接层，属后续加固项。
-- **搜索没有短期缓存**：同一 query 连续搜索会真实打到各图库（Openverse 匿名 20 次/分钟）；如需省配额请合并请求。
+- 搜索结果另外有 60 秒、50 条的短期缓存（query/sources/orientation/count/min_width/page 与图库就绪状态完全一致才复用；有 provider error 时不缓存），用于避免重复消耗图库额度。
 - **`fetchBuffer` 的 DNS 解析路径无离线单测**：`assertPublicHttpsUrl` 对「域名解析到私网地址」的分支依赖真实 DNS；测试覆盖了 IP 字面量（跳过 DNS）与私网地址分类表两段，中间的 lookup 过程只在真机冒烟中走过。

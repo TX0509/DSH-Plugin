@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { tmpdir } from 'node:os'
-import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 
 import {
@@ -17,6 +17,8 @@ const {
   sanitizeFilename,
   clampInt,
   filterItems,
+  partitionByFilters,
+  describeFilteredOut,
   normalizeOrientation,
   resolveInsideRoot,
   validateSearchArgs,
@@ -26,6 +28,7 @@ const {
   describeRights,
   resolveDownloadPolicy,
   assertRealDirectoryInsideRoot,
+  assertDirectoryAncestorInsideRoot,
   assertNotSymlink,
   workspaceRootFromExec,
   SAVEABLE_EXTENSIONS,
@@ -36,7 +39,11 @@ const {
   providerQueries,
   withUnsplashUtm,
   stripHtml,
-  recordAttribution
+  recordAttribution,
+  searchResultKey,
+  cachedSearchResult,
+  cacheSearchResult,
+  clearSearchCache
 } = internals
 
 /** Build a PNG header with the given dimensions. */
@@ -106,6 +113,36 @@ test('filterItems drops small and wrongly oriented photos', () => {
   assert.deepEqual(portrait, [{ width: 900, height: 1600 }, { width: undefined, height: undefined }])
   const square = filterItems(items, { minWidth: 800, orientation: 'square' })
   assert.deepEqual(square, [{ width: 1000, height: 1000 }, { width: undefined, height: undefined }])
+})
+
+test('partitionByFilters reports why size/orientation removed candidates', () => {
+  const items = [
+    { width: 1600, height: 900 },
+    { width: 600, height: 900 },
+    { width: 900, height: 1600 },
+    { width: 1000, height: 1000 },
+    { width: undefined, height: undefined }
+  ]
+  const report = partitionByFilters(items, { minWidth: 800, orientation: 'landscape' })
+  assert.deepEqual(report.items, [{ width: 1600, height: 900 }, { width: undefined, height: undefined }])
+  assert.equal(report.belowMinWidth, 1)
+  assert.equal(report.wrongOrientation, 2)
+  assert.equal(
+    describeFilteredOut({ belowMinWidth: 2, wrongOrientation: 1, minWidth: 1200, orientation: 'landscape' }),
+    '2 narrower than min_width 1200px, 1 not landscape'
+  )
+})
+
+test('the short-lived query cache keys on every search argument and clears as one', () => {
+  const args = validateSearchArgs({ query: 'cache subject', sources: ['openverse'], count: 3, page: 2 })
+  const key = searchResultKey(args)
+  assert.notEqual(searchResultKey({ ...args, page: 3 }), key)
+  assert.notEqual(searchResultKey({ ...args, query: 'other subject' }), key)
+  assert.equal(cachedSearchResult(key), undefined)
+  cacheSearchResult(key, { count: 3 })
+  assert.deepEqual(cachedSearchResult(key), { count: 3 })
+  clearSearchCache()
+  assert.equal(cachedSearchResult(key), undefined)
 })
 
 test('isPrivateAddress rejects private, loopback and mapped ranges', () => {
@@ -183,6 +220,11 @@ test('validateSearchArgs normalizes defaults and rejects bad input', () => {
   assert.equal(args.count, 8)
   assert.equal(args.minWidth, 800)
   assert.equal(args.orientation, 'any')
+  assert.equal(args.page, 1)
+
+  assert.equal(validateSearchArgs({ query: 'x', page: 7 }).page, 7)
+  assert.equal(validateSearchArgs({ query: 'x', page: 99999 }).page, 500)
+  assert.equal(validateSearchArgs({ query: 'x', page: -2 }).page, 1)
 
   const restricted = validateSearchArgs({ query: 'x', sources: ['Pexels', 'openverse'], count: 99 })
   assert.deepEqual(restricted.sources, ['pexels', 'openverse'])
@@ -273,6 +315,7 @@ test('renderSearchText lists candidates, provider status and the next step', () 
   const text = renderSearchText({
     query: 'Jensen Huang',
     alt_query: '',
+    page: 2,
     count: 1,
     policy: 'commercial use and modification allowed; NC, ND, all-rights-reserved and unknown licenses are refused',
     results: [sampleItem()],
@@ -283,8 +326,10 @@ test('renderSearchText lists candidates, provider status and the next step', () 
     notes: ['Pexels API terms: show a link to Pexels and credit the photographer when you publish.']
   })
   assert.match(text, /Found 1 image for "Jensen Huang"/)
+  assert.match(text, /page 2/)
   assert.match(text, /License policy: commercial use and modification allowed/)
   assert.match(text, /download_url: https:\/\/images\.pexels\.com\/original\.jpg/)
+  assert.match(text, /Pexels License \(https:\/\/www\.pexels\.com\/license\/\)/)
   assert.match(text, /1920×1080/)
   assert.match(text, /Pixabay \[pixabay, key PIXABAY_API_KEY\]: unconfigured/)
   assert.match(text, /Next: call stock_image_download/)
@@ -299,6 +344,7 @@ test('renderDownloadText reports path, size, credit and the verification step', 
     mime: 'image/jpeg',
     source: 'pexels',
     license: 'Pexels License',
+    license_url: 'https://www.pexels.com/license/',
     rights: 'commercial use OK · modification OK · attribution required · risk: medium',
     risk: 'medium',
     rights_notes: [],
@@ -308,7 +354,30 @@ test('renderDownloadText reports path, size, credit and the verification step', 
   })
   assert.match(text, /Saved stock-images\/hopper\.jpg · 800×600/)
   assert.match(text, /credit recorded in: stock-images\/ATTRIBUTION\.md/)
+  assert.match(text, /license_url: https:\/\/www\.pexels\.com\/license\//)
   assert.match(text, /read_image/)
+})
+
+test('renderDownloadText surfaces an Unsplash download callback failure', () => {
+  const text = renderDownloadText({
+    relative_path: 'stock-images/unsplash.jpg',
+    bytes: 1,
+    width: 1600,
+    height: 900,
+    mime: 'image/jpeg',
+    source: 'unsplash',
+    license: 'Unsplash License',
+    license_url: 'https://unsplash.com/license',
+    rights: 'commercial use OK · modification OK · attribution required · risk: medium',
+    rights_notes: [],
+    attribution: 'Photo by Jane Doe on Unsplash',
+    attribution_forced: false,
+    attribution_file: null,
+    attribution_error: null,
+    unsplash_tracking_error: 'Unsplash rejected the API key (HTTP 401)'
+  })
+  assert.match(text, /WARNING: the Unsplash download callback failed/)
+  assert.match(text, /HTTP 401/)
 })
 
 test('renderSourcesText reports key state per provider', () => {
@@ -582,6 +651,32 @@ test('path guards refuse symlinked directories and links used as files', async (
       throw error
     }
     await assert.doesNotReject(assertNotSymlink(join(workspace, 'missing.md')))
+  } finally {
+    await rm(base, { recursive: true, force: true })
+  }
+})
+
+test('the pre-create ancestor check refuses a symlink before mkdir', async (t) => {
+  const base = await mkdtemp(join(tmpdir(), 'dsh-stock-images-ancestor-'))
+  try {
+    const workspace = join(base, 'workspace')
+    const outside = join(base, 'outside')
+    await mkdir(workspace)
+    await mkdir(outside)
+    await assert.doesNotReject(assertDirectoryAncestorInsideRoot(workspace, join(workspace, 'new', 'deep')))
+
+    const linked = join(workspace, 'linked')
+    try {
+      await symlink(outside, linked)
+    } catch (error) {
+      if (error?.code === 'EPERM' || error?.code === 'EACCES') {
+        t.skip(`symlinks unavailable on this account (${error.code}); the guard logic is platform-independent`)
+        return
+      }
+      throw error
+    }
+    await assert.rejects(assertDirectoryAncestorInsideRoot(workspace, join(linked, 'new', 'deep')), /symlink/)
+    await assert.rejects(stat(join(outside, 'new')))
   } finally {
     await rm(base, { recursive: true, force: true })
   }

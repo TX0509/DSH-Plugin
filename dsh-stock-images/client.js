@@ -353,7 +353,11 @@ window.__ModuleLoader__.load({
 
       const refresh = useCallback(async () => {
         const response = await access.describe([row.ref])
-        const info = response.ok ? response.value?.[row.ref] : undefined
+        if (!response.ok) {
+          setState({ phase: 'error', configured: false, masked: '', source: '', writable: true })
+          return
+        }
+        const info = response.value?.[row.ref]
         setState({
           phase: 'ready',
           configured: info?.configured === true,
@@ -410,9 +414,11 @@ window.__ModuleLoader__.load({
       const status =
         state.phase === 'loading'
           ? { tone: '', label: t('statusLoading') }
-          : state.configured
-            ? { tone: 'dsi-pill-ok', label: t('statusConfigured') }
-            : { tone: 'dsi-pill-warn', label: t('statusMissing') }
+          : state.phase === 'error'
+            ? { tone: 'dsi-pill-warn', label: t('statusUnknown') }
+            : state.configured
+              ? { tone: 'dsi-pill-ok', label: t('statusConfigured') }
+              : { tone: 'dsi-pill-warn', label: t('statusMissing') }
 
       // The credential provider reports where the value comes from with ids such
       // as `file` (stored), `env` / `project-env` / `user-env` (environment).

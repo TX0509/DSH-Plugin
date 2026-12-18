@@ -250,6 +250,20 @@ test('wikimedia builds a Commons file search and skips non-bitmap files', () => 
   assert.equal(items[0].license, 'GODL-India')
   assert.equal(items[0].downloadUrl, 'https://upload.wikimedia.org/wikipedia/commons/a/b/Jensen_Huang.jpg')
   assert.match(items[0].attribution, /Wikimedia Commons — GODL-India/)
+  assert.ok(items[0].attribution.includes('Jensen Huang (cropped)'))
+  assert.ok(items[0].attribution.includes('https://example.org/license'))
+  assert.ok(items[0].attribution.includes('https://commons.wikimedia.org/wiki/File:Jensen_Huang.jpg'))
   assert.equal(items[0].attributionRequired, true)
   assert.deepEqual(items[0].restrictions, ['personality', 'trademark'])
+})
+
+test('page is forwarded to every provider search (Wikimedia uses gsroffset)', () => {
+  for (const id of ['pexels', 'pixabay', 'unsplash', 'openverse']) {
+    const built = provider(id).buildRequest({ ...baseArgs, page: 3 }, 'KEY')
+    assert.equal(new URL(built.url).searchParams.get('page'), '3', id)
+  }
+  const wikimedia = new URL(provider('wikimedia').buildRequest({ ...baseArgs, page: 3 }, undefined).url)
+  assert.equal(wikimedia.searchParams.get('gsroffset'), String(2 * baseArgs.perSource))
+  const firstPage = new URL(provider('wikimedia').buildRequest(baseArgs, undefined).url)
+  assert.equal(firstPage.searchParams.get('gsroffset'), null)
 })

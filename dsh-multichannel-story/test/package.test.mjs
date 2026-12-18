@@ -344,9 +344,9 @@ test('files[] glob 按路径段匹配：* 不跨 /，支持 ** 与 ?', (t) => {
   assert.match(globstarResult.output, /all checks passed/u)
 })
 
-test('engines.dsh 只声明三个实测版本', () => {
+test('engines.dsh 用范围覆盖 0.3.x，保留 0.2.2-rc.5', () => {
   const manifest = JSON.parse(readFileSync(join(PLUGIN_DIR, 'package.json'), 'utf8'))
-  assert.equal(manifest.engines?.dsh, '0.2.2-rc.5 || 0.3.0-rc.2 || 0.3.0-rc.3')
+  assert.equal(manifest.engines?.dsh, '0.2.2-rc.5 || ^0.3.0-rc.2')
 })
 
 // ---------------------------------------------------------------- files[] 与 patch 解析

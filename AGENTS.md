@@ -11,6 +11,7 @@ UI/UX 的视觉与交互决策见 [DESIGN.md](DESIGN.md)：本文负责工程约
 - 现有插件是 `dsh-peak-hours/`，可作为纯 JavaScript、无构建插件的参考实现。
 - 注意：现有 `dsh-peak-hours` 尚未补齐本文要求的 `icon`、`engines.dsh` 等元数据；新插件按本文标准执行，不要把它当成完整合规模板。补齐现有插件也属于允许的改进范围。
 - 新增插件使用 `<plugin-name>/` 作为包根；本仓库现有插件也已统一使用该结构。
+- 仓库根级结构：`dsh-*/` 插件包 + `artifacts/<插件名>/` 本地产物 + 根级自检脚本 `scripts/check-layout.mjs` + 根文档（`README.md` / `AGENTS.md` / `DESIGN.md`）。本地产物按插件分子目录，由 `.gitignore` 忽略；仓库只跟踪 `artifacts/README.md`、各产物目录的 `.gitkeep` 与 `scripts/check-layout.mjs`，不要散落在仓库根目录或插件包内。
 - 不提交 `node_modules`、构建缓存、`.DS_Store`、profile 备份（如 `package.json.bak-*`）、个人绝对路径、密钥或 token。
 
 ## 2. 最高优先级：同时适配 DSH Web 与 DSH Desktop
@@ -187,6 +188,7 @@ UI/UX 的视觉与交互决策见 [DESIGN.md](DESIGN.md)：本文负责工程约
 - 用户配置优先放在 profile 的 patch 层或 DSH settings 命名空间，不要写到插件包目录（升级/替换包会丢）。
 - 不要用 `localStorage` 保存敏感信息或长期配置；优先使用 DSH 的 settings / credentials 服务。
 - 插件产生的缓存、日志、临时文件要放在 DSH 提供的目录或系统临时目录，并在卸载时清理；不要污染用户 workspace。
+- 开发/试用插件时在工作区落盘的产物（配图、内容作品、预览渲染等）通过工具参数或插件设置写到仓库根 `artifacts/<插件名>/`（默认值与配置方式见 `artifacts/README.md`）；新增会落盘的插件时在 `artifacts/README.md` 登记。不要写进插件包目录或仓库根目录；`multichannel-story` 技能若因沙箱回退到工作区，也必须建在 `artifacts/dsh-multichannel-story/<标题>-<日期>/` 下（优先把内容工作台「存放位置」设为仓库内 `artifacts/dsh-multichannel-story` 的绝对路径）。需要入库的截图与验收记录仍放插件自己的 `docs/`。
 - 时间、时区、locale 相关逻辑要显式处理，不要依赖运行机器的本地时区（现有 `dsh-peak-hours` 固定使用 `Asia/Shanghai`，可作为参考）。
 
 ## 7. 安全与隐私
@@ -212,6 +214,7 @@ node --check client.js
 - 测试要覆盖边界条件、时区换算、日期/节假日数据、格式化、空数据、异常输入。
 - 测试必须确定性：不要依赖当前真实时间、网络、用户目录或机器时区；需要“现在”时注入固定时间。
 - 如果插件有安装脚本，至少测试 `--check` 和 `--dry-run`（不写真实 profile）。
+- 改动仓库级 `.gitignore`、`artifacts/` 结构或根级脚本后，运行 `node scripts/check-layout.mjs`：确认说明与 `.gitkeep` 可入库、实际产物与兜底目录被忽略、没有已跟踪文件被规则命中。
 - 如果引入构建（TypeScript/JSX/打包），必须提供可复现的 `build`，并提交/产出 DSH 实际加载的构建后 `client.js`；DSH 运行时不会替你编译 TSX。
 
 ### 8.2 手工验收矩阵
@@ -285,6 +288,7 @@ node --check client.js
 - ❌ `require('@deepseek-ai/dsh-client-ui-primitives')` 或重复打包 React。
 - ❌ 为了插件方便，在 Host 侧开放任意路径读写或 shell 执行。
 - ❌ 把个人 profile 路径、`package.json.bak-*`、密钥提交进仓库。
+- ❌ 把抓取素材、生成作品、预览渲染等本地产物散落在仓库根目录或插件包目录（应放 `artifacts/<插件名>/` 并忽略）。
 
 ## 13. 内容创作工作流：先去 AI 味，再排版
 

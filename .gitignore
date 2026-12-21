@@ -1,25 +1,45 @@
-# 仓库约定：git 只跟踪各插件目录（dsh-*）、根目录文档和本文件，
-# 其余抓取素材、本地实验、生成产物一律忽略。
+# 仓库约定：git 只跟踪各插件目录（dsh-*）、根目录文档、根级自检脚本 scripts/check-layout.mjs、artifacts/README.md 与各产物目录的 .gitkeep；
+# 抓取素材、本地实验、生成产物一律忽略，统一放到 artifacts/<插件名>/（见 artifacts/README.md）。
 # 注意：本文件不支持行尾注释，注释单独成行。
 
 # 依赖与构建缓存
 node_modules/
 *.tsbuildinfo
-# Python 字节码：本地按模块加载 assets 里的脚本会留下 __pycache__
 __pycache__/
 *.pyc
+coverage/
+.cache/
 
-# 非插件的本地实验与临时产物
-captures/
-pages/
-local-tests/
-stock-images/
-dsh-image-gen/
+# 本地产物：按插件分目录；只保留说明文件与目录骨架，实际产物一律忽略
+/artifacts/*
+!/artifacts/README.md
+!/artifacts/*/
+/artifacts/*/*
+!/artifacts/*/.gitkeep
+
+# 工具默认落盘位置（兜底）：在仓库里使用时推荐通过目录参数 / 插件设置写到 artifacts/<插件名>/ 下
+/assets/
+/stock-images/
+/dsh-image-gen/
+# 会话工作区直接开在插件子目录里时，默认目录可能落进插件包：同样兜底忽略
+dsh-*/stock-images/
+dsh-*/dsh-image-gen/
+
+# dsh-multichannel-story 资源同步的中转目录（中断时可能残留）
+dsh-multichannel-story/assets/.multichannel-story.sync-tmp/
+dsh-multichannel-story/assets/.multichannel-story.previous/
+
+# npm pack 等打包产物
+*.tgz
+*.tmp
 
 # 系统与编辑器杂项
 .DS_Store
+._*
 *.log
 *.bak-*
 
-# 根目录的抓取配图（stock-images 的落盘位置）；锚定根目录，别误伤各插件自带的 assets/
-/assets/
+# 环境变量：.env* 忽略，仅根目录的 .env.example 可入库（artifacts/ 内仍全部忽略）
+.env
+.env.*
+!/.env.example

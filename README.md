@@ -2,6 +2,28 @@
 
 本仓库用于开发和维护 **DeepSeek Harness（DSH）插件 / bundle**。每个插件都是独立、可单独安装和卸载的 npm 包，同时面向 DSH Web 与 DSH Desktop。
 
+## 仓库结构
+
+```text
+DSH-Plugin/
+├── dsh-dev-commands/        # 插件包：源码、测试、文档、安装脚本
+├── dsh-multichannel-story/
+├── dsh-peak-hours/
+├── dsh-selection-actions/
+├── dsh-stock-images/
+├── artifacts/               # 本地产物（实际产物不入库，仅说明与 .gitkeep 入库），按插件分子目录，见 artifacts/README.md
+├── scripts/                 # check-layout.mjs：仓库布局与 .gitignore 约定自检（根级，不是插件包）
+├── AGENTS.md                # 工程约束与双端适配
+├── DESIGN.md                # UI/UX 设计契约
+├── README.md
+└── .gitignore
+```
+
+- 每个 `dsh-*` 目录就是一个可独立安装的 npm 包，包根在仓库根级（`package.json`、`index.js`、`client.js` 等）。
+- 运行插件产生的配图、内容作品、预览渲染等**本地产物**约定按插件放到 `artifacts/<插件名>/`；仓库只跟踪 `artifacts/README.md` 与各产物目录的 `.gitkeep`，实际产物由 `.gitignore` 忽略。默认落盘位置、重定向方式与清理办法见 [artifacts/README.md](artifacts/README.md)。
+- 改动 `.gitignore`、`artifacts/` 结构或根级脚本后，运行 `node scripts/check-layout.mjs` 复核约定（只读、零依赖）。
+- 需要入库的文档截图与验收记录不属于本地产物，仍放在各插件自己的 `docs/` 下。
+
 ## 插件列表
 
 | 插件 | 目录 | 简单介绍 |

@@ -13,14 +13,20 @@ import test from 'node:test'
 
 import {
   ASSET_DIR,
+  GUIZANG_PROVIDER_NAME,
+  GUIZANG_BUNDLED_RANK,
   withPoolNotes,
   BUNDLED_RANK,
   SKILL_NAME,
+  VENDORED_GUIZANG_SKILLS_DIR,
+  VENDORED_GUIZANG_SKILL_NAMES,
   WORKS_BASE,
   __internals,
   apply,
   createWorksRouter,
   loadBundledSkill,
+  loadVendoredSkills,
+  resolveGuizangSkillsDir,
   originAllowed,
   parseRange,
   readJson,
@@ -175,7 +181,7 @@ test('loadBundledSkill 在资源缺失时给出可读错误', (t) => {
   assert.throws(() => loadBundledSkill(empty), /missing .*SKILL\.md/u)
 })
 
-test('apply 注册两个 skill provider：随包技能 + 自持技能池', async (t) => {
+test('apply 注册三个 skill provider：主技能 + 随包 guizang 技能 + 自持技能池', async (t) => {
   // 池子按 DSH_HOME 定位：指到临时目录，测试不依赖这台机器池子里真的有什么。
   const dshHome = tempDir(t, 'mcs-dsh-')
   const previous = process.env.DSH_HOME
@@ -186,13 +192,14 @@ test('apply 注册两个 skill provider：随包技能 + 自持技能池', async
   })
   const { ctx, providers, effects } = fakeContext()
   apply(ctx)
-  assert.equal(providers.length, 2, '随包技能一个，自持技能池一个')
+  assert.equal(providers.length, 3, '主技能、随包 guizang 技能、自持技能池各一个')
   assert.deepEqual(effects, [
     'dsh-multichannel-story: skill provider',
+    'dsh-multichannel-story: guizang skill provider',
     'dsh-multichannel-story: pool skill provider',
   ])
-  assert.equal(providers[1].name, POOL_PROVIDER_NAME)
-  assert.deepEqual(await providers[1].list(), [], '空池子不交出任何候选')
+  assert.equal(providers[2].name, POOL_PROVIDER_NAME)
+  assert.deepEqual(await providers[2].list(), [], '空池子不交出任何候选')
   const provider = providers[0]
   assert.equal(provider.name, SKILL_NAME)
   const candidates = await provider.list()
@@ -200,6 +207,74 @@ test('apply 注册两个 skill provider：随包技能 + 自持技能池', async
   const loaded = await provider.get(candidates[0])
   assert.equal(loaded.name, SKILL_NAME)
   assert.match(loaded.content, /多平台内容流水线/u)
+
+  // 随包 guizang 技能：四个都在，且读得到正文 / 资源根。
+  const guizang = providers[1]
+  assert.equal(guizang.name, GUIZANG_PROVIDER_NAME)
+  const guizangCandidates = await guizang.list()
+  assert.deepEqual(guizangCandidates.map((item) => item.name).sort(), [...VENDORED_GUIZANG_SKILL_NAMES].sort())
+  const page = guizangCandidates.find((item) => item.name === 'guizang-page-skill')
+  assert.equal(page.provider, GUIZANG_PROVIDER_NAME)
+  assert.equal(page.source, 'bundled')
+  assert.equal(page.rank, GUIZANG_BUNDLED_RANK)
+  assert.ok(GUIZANG_BUNDLED_RANK < BUNDLED_RANK, '随包 guizang 技能应优先于旧插件的 600')
+  assert.ok(GUIZANG_BUNDLED_RANK > 550, '用户技能与自持技能池仍优先于随包副本')
+  const pageDef = await guizang.get(page)
+  assert.match(pageDef.content, /归藏 Page|歸藏 Page|guizang-page-skill/u)
+  assert.equal(pageDef.resourceBase.path, join(VENDORED_GUIZANG_SKILLS_DIR, 'guizang-page-skill'))
+  assert.ok(pageDef.content.includes('随包运行环境'), '要让模型知道依赖已随包装好')
+  const card = guizangCandidates.find((item) => item.name === 'guizang-social-card-skill')
+  const cardDef = await guizang.get(card)
+  assert.ok(cardDef.content.includes(cardDef.resourceBase.path), '正文里的 <SKILL_ROOT> 要换成真实路径')
+  const ppt = guizangCandidates.find((item) => item.name === 'guizang-ppt-skill')
+  const pptDef = await guizang.get(ppt)
+  assert.ok(!/git -C .* fetch/u.test(pptDef.content), 'PPT skill 不应在随包里跑 git fetch')
+  assert.ok(pageDef.content.includes('references/'), '随包技能应提示 references 里的占位符路径')
+})
+
+test('随包 guizang 技能目录可用 GZ_ROOT 覆盖，也能用 MCS_NO_VENDOR 关闭', (t) => {
+  const external = tempDir(t, 'mcs-gz-')
+  mkdirSync(join(external, 'skills'), { recursive: true })
+  assert.equal(resolveGuizangSkillsDir({ GZ_ROOT: external }), join(external, 'skills'))
+  assert.equal(resolveGuizangSkillsDir({}), VENDORED_GUIZANG_SKILLS_DIR)
+  assert.equal(resolveGuizangSkillsDir({ MCS_NO_VENDOR: '1' }), undefined)
+  assert.equal(resolveGuizangSkillsDir({ GZ_ROOT: external, MCS_NO_VENDOR: '1' }), join(external, 'skills'))
+})
+
+test('apply 在 GZ_ROOT 外部副本下只用该副本的技能，缺失项会告警', async (t) => {
+  const external = tempDir(t, 'mcs-gz-apply-')
+  const skills = join(external, 'skills')
+  mkdirSync(join(skills, 'guizang-page-skill'), { recursive: true })
+  writeFileSync(
+    join(skills, 'guizang-page-skill', 'SKILL.md'),
+    '---\nname: guizang-page-skill\ndescription: 外部副本\n---\n\n# Page\n',
+    'utf8',
+  )
+  const previousGz = process.env.GZ_ROOT
+  const previousHome = process.env.DSH_HOME
+  process.env.GZ_ROOT = external
+  process.env.DSH_HOME = tempDir(t, 'mcs-gz-home-')
+  t.after(() => {
+    if (previousGz === undefined) delete process.env.GZ_ROOT
+    else process.env.GZ_ROOT = previousGz
+    if (previousHome === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = previousHome
+  })
+  const { ctx, providers } = fakeContext()
+  const warned = []
+  ctx.logger = { warn: (message) => warned.push(message) }
+  apply(ctx)
+  const guizang = providers.find((item) => item.name === GUIZANG_PROVIDER_NAME)
+  assert.ok(guizang, '应注册 guizang provider')
+  const candidates = await guizang.list()
+  assert.deepEqual(candidates.map((item) => item.name), ['guizang-page-skill'])
+  assert.ok(warned.some((message) => /guizang skills unavailable/u.test(message) && /guizang-ppt-skill/u.test(message)))
+})
+
+test('随包 guizang 技能目录缺失时 loader 返回空表，不抛错', (t) => {
+  const empty = tempDir(t, 'mcs-no-vendor-')
+  assert.deepEqual(loadVendoredSkills(empty), [])
+  assert.deepEqual(loadVendoredSkills(join(empty, 'nope')), [])
 })
 
 test('apply 不改动任何其它注册面', () => {
@@ -292,20 +367,22 @@ test('webServer 可用时注册作品前缀路由；不可用时只提供技能'
   assert.equal(typeof withServer.routes[0].handler, 'function')
   assert.deepEqual(withServer.effects, [
     'dsh-multichannel-story: skill provider',
+    'dsh-multichannel-story: guizang skill provider',
     'dsh-multichannel-story: pool skill provider',
     'dsh-multichannel-story: works routes',
     'dsh-multichannel-story: host services',
   ], '路由与试听清理都注册在子作用域里（随 webServer 一起回收）')
-  assert.equal(withServer.providers.length, 2, '两个 provider 照旧注册')
+  assert.equal(withServer.providers.length, 3, '三个 provider 照旧注册')
 
   const without = fakeContext()
   apply(without.ctx)
   assert.deepEqual(without.effects, [
     'dsh-multichannel-story: skill provider',
+    'dsh-multichannel-story: guizang skill provider',
     'dsh-multichannel-story: pool skill provider',
   ], '没有 webServer 时不注册路由')
   assert.deepEqual(without.injected, ['webServer'])
-  assert.equal(without.providers.length, 2)
+  assert.equal(without.providers.length, 3)
 })
 
 test('技能正文带上当前存放位置：手动 /multichannel-story 也知道产物放哪', async (t) => {

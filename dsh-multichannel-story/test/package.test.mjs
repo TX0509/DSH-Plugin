@@ -6,7 +6,7 @@ import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 
@@ -15,7 +15,8 @@ const PLUGIN_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 function copyPackage(t) {
   const dir = mkdtempSync(join(tmpdir(), 'mcs-check-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
-  cpSync(PLUGIN_DIR, dir, { recursive: true })
+  // node_modules（随包运行时安装的 playwright 等）很大且不参与包检查，复制时跳过。
+  cpSync(PLUGIN_DIR, dir, { recursive: true, filter: (source) => basename(source) !== 'node_modules' })
   return dir
 }
 
@@ -142,9 +143,15 @@ test('npm pack 产物包含自检要求的文件（防 files 漏项）', (t) => 
     'scripts/sync-themes.mjs',
     'scripts/theme-block.cjs',
     'assets/multichannel-story/SKILL.md',
+    'vendor/guizang-design/package.json',
+    'vendor/guizang-design/skills/guizang-page-skill/scripts/render.mjs',
+    'vendor/guizang-design/skills/guizang-page-skill/assets/themes.json',
+    'vendor/guizang-design/skills/guizang-social-card-skill/scripts/render.mjs',
+    'vendor/guizang-design/skills/guizang-social-card-skill/validate-social-deck.mjs',
   ]) {
     assert.ok(packed.includes(required), `打包产物缺少 ${required}：检查 package.json 的 files`)
   }
+  assert.ok(!packed.some((file) => file.includes('node_modules/')), 'node_modules 不应被打进 npm 包')
 })
 
 test('缺 SKILL.md 时给一条 FAIL 而不是抛栈', (t) => {
@@ -344,9 +351,16 @@ test('files[] glob 按路径段匹配：* 不跨 /，支持 ** 与 ?', (t) => {
   assert.match(globstarResult.output, /all checks passed/u)
 })
 
-test('engines.dsh 用范围覆盖 0.3.x，保留 0.2.2-rc.5', () => {
+test('engines.dsh 用范围覆盖 0.3.x、0.4.x，保留 0.2.2-rc.5', () => {
   const manifest = JSON.parse(readFileSync(join(PLUGIN_DIR, 'package.json'), 'utf8'))
-  assert.equal(manifest.engines?.dsh, '0.2.2-rc.5 || ^0.3.0-rc.2')
+  assert.equal(manifest.engines?.dsh, '0.2.2-rc.5 || ^0.3.0-rc.2 || ^0.4.0-alpha.1')
+})
+
+test('engines.node 与随包 guizang 运行时一致（防 Node 版本声明漂移）', () => {
+  const manifest = JSON.parse(readFileSync(join(PLUGIN_DIR, 'package.json'), 'utf8'))
+  const runtime = JSON.parse(readFileSync(join(PLUGIN_DIR, 'vendor', 'guizang-design', 'package.json'), 'utf8'))
+  assert.equal(runtime.engines?.node, '^22.19.0 || >=24.0.0')
+  assert.equal(manifest.engines?.node, runtime.engines.node)
 })
 
 // ---------------------------------------------------------------- files[] 与 patch 解析

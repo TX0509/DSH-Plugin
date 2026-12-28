@@ -81,6 +81,7 @@ node --check client.js
 
 ## 兼容性
 
+- 实测 DSH `0.4.0-rc.1`（macOS Desktop：`include:peak-hours` active，`sidebar.footer.action` occupant active）；`engines.dsh: ^0.2.1-rc.5 || ^0.3.0-rc.2 || ^0.4.0-rc.1`（保留 0.2.1-rc.5 起的整个 0.2.x，覆盖 0.3.x 与 0.4.x；0.5 起升级前需重新验证）。
 - 依赖 DSH 的 `sidebar.footer.action` 槽（0.2.x 已有）。更老的版本若没有该槽，徽章不会出现，但不会报错。
 - 主题跟随 DSH 的 `--dsw-alias-*` 变量，亮色 / 暗色皮肤都能自动适配。
 

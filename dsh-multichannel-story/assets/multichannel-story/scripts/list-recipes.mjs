@@ -1,15 +1,19 @@
 #!/usr/bin/env node
-// 列出已安装的「歸藏设计」插件当前定义的 skill 与内容工作流（recipes）。
+// 列出当前使用的「歸藏设计」运行时定义的 skill 与内容工作流（recipes）。
 // 用法：node scripts/list-recipes.mjs [--lang zh|en] [--json]
 //
 // 为什么运行时读取：工作流是插件里演进的提示词模板（lib/recipes.js），
 // 版本升级后条目可能增减或改文案，硬编码会过期。
 import { existsSync, readdirSync } from "node:fs";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import os from "node:os";
 import path from "node:path";
 
 const args = process.argv.slice(2);
+
+/** 随包内置的「歸藏设计」运行时目录。 */
+const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
+const VENDORED_GUIZANG_DIR = path.resolve(SCRIPT_DIR, "..", "..", "..", "vendor", "guizang-design");
 
 function usage() {
   console.log([
@@ -17,7 +21,7 @@ function usage() {
     "  --lang  选择文案语言（默认 zh）",
     "  --json  输出机器可读的 JSON",
     "",
-    "插件查找顺序：GZ_ROOT（直接指向插件目录）→ $DSH_HOME/profiles/*/node_modules/dsh-guizang-design",
+    "查找顺序：GZ_ROOT（直接指向运行时目录）→ 随包内置 vendor/guizang-design → $DSH_HOME/profiles/*/node_modules/dsh-guizang-design",
     "  DSH_HOME 默认 ~/.dsh。",
   ].join("\n"));
 }
@@ -41,14 +45,14 @@ function dshHome() {
 }
 
 function findPlugin() {
-  const roots = [
-    process.env.GZ_ROOT,
-    path.join(dshHome(), "profiles"),
-  ].filter(Boolean);
+  const explicit = process.env.GZ_ROOT;
+  if (explicit && existsSync(path.join(explicit, "lib", "recipes.js"))) return explicit;
+  if (process.env.MCS_NO_VENDOR !== "1" && existsSync(path.join(VENDORED_GUIZANG_DIR, "lib", "recipes.js"))) {
+    return VENDORED_GUIZANG_DIR;
+  }
+  const roots = [path.join(dshHome(), "profiles")];
   for (const root of roots) {
     if (!existsSync(root)) continue;
-    // GZ_ROOT 直接指向插件目录
-    if (existsSync(path.join(root, "lib", "recipes.js"))) return root;
     let profiles = [];
     try {
       profiles = readdirSync(root);
@@ -66,7 +70,7 @@ function findPlugin() {
 const plugin = findPlugin();
 if (!plugin) {
   console.error(
-    `找不到 dsh-guizang-design 插件。先安装/启用，或设置 GZ_ROOT 指向插件目录（DSH_HOME=${dshHome()}）。`,
+    `找不到 guizang 运行时（随包 vendor/guizang-design 缺失，也没有已安装的 dsh-guizang-design）。重装 dsh-multichannel-story，或设置 GZ_ROOT 指向运行时目录（DSH_HOME=${dshHome()}）。`,
   );
   process.exit(1);
 }
@@ -84,7 +88,7 @@ const recipes = (typeof recipesFor === "function" ? recipesFor(lang) : sourceRec
 // 两个列表都空只可能是版本不匹配（或 lang 传错）：直接报错，别输出一份“空结果”当成功。
 if (skills.length === 0 && recipes.length === 0) {
   console.error(
-    `dsh-guizang-design 里没有可用的 skill / recipe（lang=${lang}，插件：${plugin}）：插件版本可能不匹配，升级插件或换 --lang。`,
+    `guizang 运行时里没有可用的 skill / recipe（lang=${lang}，运行时：${plugin}）：版本可能不匹配，重装 dsh-multichannel-story 或换 --lang。`,
   );
   process.exit(1);
 }

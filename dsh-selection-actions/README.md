@@ -62,9 +62,9 @@ node scripts/install.mjs --uninstall
 
 | 项目 | 实测 / 说明 |
 | --- | --- |
-| DSH | `0.2.1-rc.5`（Desktop 内置运行时） |
+| DSH | 实测 `0.2.1-rc.5`、`0.4.0-rc.1`（Desktop）；`engines.dsh: ^0.2.1-rc.5 \|\| ^0.3.0-rc.2 \|\| ^0.4.0-rc.1`（保留 0.2.1-rc.5 起的 0.2.x，覆盖 0.3.x 与 0.4.x） |
 | Node | `>=20`（仅安装脚本与测试需要；插件运行时零依赖） |
-| 平台 | macOS Desktop 此前已安装并确认两个 slot 注册为 active；本次重命名与复制功能尚未在真实页面做交互验收，见下方「验证状态」 |
+| 平台 | macOS Desktop 此前已安装并确认两个 slot 注册为 active；本轮 DSH `0.4.0-rc.1` 下 `shell.overlay` 与 `conversation.input.overlay` 两个 occupant 仍为 active，插件用到的 `data-conversation-*` / `data-composer-seat` DOM 标记在 0.4 源码中仍存在；真实页面拖选/复制交互本轮未复验 |
 | 主题 | 亮色 / 暗色 / 跟随系统（token 跟随） |
 | 依赖 | 无运行时第三方依赖，不重复打包 React |
 
@@ -78,6 +78,8 @@ node scripts/install.mjs --uninstall
 - 旧包 `dsh-selection-to-composer` 已从两个 profile 卸载，不会重复挂载。
 
 **未完成**：当前会话没有浏览器 / 页面控制能力，无法实际拖选文字并点击两个按钮做端到端视觉与剪贴板验收，也没有生成真实运行截图。因此不能把“slot 已注册 / 单元测试通过”等同于“视觉与交互已验收”。请在重启 DSH 后按「手动验收清单」确认。
+
+> 本轮（DSH `0.4.0-rc.1`）复核：`node --test` 26 项通过；运行中 Desktop 的 `shell.overlay` / `conversation.input.overlay` 仍列出本插件 occupant（active）；`ctx.locale.register`、`inputActions.captureInsertion/insertText` 与上述 DOM 标记均对照 0.4 安装包源码确认存在。未做真实页面交互与截图。
 
 ### 手动验收清单
 

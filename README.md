@@ -79,9 +79,12 @@ node scripts/install.mjs --uninstall  # 卸载
 
 ## 兼容性
 
-- 本轮环境：DSH `0.3.0-rc.4`（macOS）；`dsh-multichannel-story` 的 `engines.dsh` 已改成 `0.2.2-rc.5 || ^0.3.0-rc.2`（覆盖整个 0.3.x，0.4 起需重新验证）。完全退出重开 Desktop 后 `main`、`sidebar.panellist`、`plugins.bundle.config` 三个槽位均 active，技能目录出现 `multichannel-story`，全新临时 `dsh web` 实例也验证了 Host 路由与客户端模块清单。Web 与 Desktop 仍是两个独立 profile；窗口目视验收未做。
-- 各插件的 `engines.dsh` 按 semver 兼容范围声明：`dsh-stock-images` 用 `0.2.2-rc.5 || ^0.3.0-rc.4`（本轮在 macOS 的 `0.3.0-rc.4` 上复核了三个工具注册、配置 slot active、85 项测试、真实搜索与下载）；`dsh-multichannel-story` 用 `0.2.2-rc.5 || ^0.3.0-rc.2`（`0.2.2-rc.5` 为既有源码/界面核对；0.3.0-rc.2 起在 macOS / Windows 上做过自动化测试、包检查、路由探测与 Desktop 重启验证；在 DSH 的 `includePrerelease: true` 语义下 `^0.3.0-rc.2` 覆盖整个 0.3.x，含 0.3.0 正式版，放行到 0.4.0 之前；0.2.2-rc.6、0.2.3-*、0.3.0-rc.0/1 与 0.4.x 不在内）。0.x 的 minor 可能破坏兼容，0.4 起升级前要重新验证。
-- Node.js：`>=20`（安装脚本与测试需要；插件运行时不引入第三方依赖）。
+- 本轮环境：DSH `0.4.0-rc.1`（macOS Desktop）。运行中 Desktop 上 5 个插件的 Host 行均为 active：`dsh-multichannel-story`、`dsh-dev-commands`、`dsh-selection-actions`、`dsh-peak-hours`、`dsh-stock-images`；`dsh-stock-images` 的 3 个 `stock_image_*` 工具与 `plugins.bundle.config` 设置卡已注册，其余客户端 occupant（`main` / `sidebar.panellist` / `plugins.bundle.config`、`sidebar.footer.action`、`shell.overlay`、`conversation.input.overlay`）均 active。**仅做了运行中热重载**；Desktop 完全重启、全新 Web 实例与窗口目视本轮未验证。
+- 本轮在运行中 Desktop 修掉了 `dsh-stock-images` 的 `incompatible-version`：`engines.dsh` 从 `0.2.2-rc.5 || ^0.3.0-rc.4` 扩到 `0.2.2-rc.5 || ^0.3.0-rc.4 || ^0.4.0-rc.1`，客户端凭据读取改为优先 `remote:credentials`、保留旧 `remote.credentials` 回退。`dsh-dev-commands`、`dsh-selection-actions`、`dsh-peak-hours` 统一声明 `^0.2.1-rc.5 || ^0.3.0-rc.2 || ^0.4.0-rc.1`；`dsh-multichannel-story` 保持 `0.2.2-rc.5 || ^0.3.0-rc.2 || ^0.4.0-alpha.1`。0.x 的 minor 可能破坏兼容，`0.5` 起升级前要重新验证（上述范围都不含 `0.5.x`）。
+- 注意：当前 Desktop / Web profile 的 `dsh-peak-hours` `link:` 指向仓库外的另一份开发副本，本轮 active 状态验证的是该副本；本仓库副本已补 `engines.dsh` 与 `manifestVersion` 并通过单测，但没有替换 profile 链接。
+- `dsh-multichannel-story` 本轮把外部 `dsh-guizang-design` 依赖换成了随包 `vendor/guizang-design`（冻结 0.1.4 + 6 套配色 + 固定依赖版本），并随插件注册 4 个 guizang skill；`plugin_manager` 列出 `dsh-multichannel-story@1.23.0`（enabled / installed），热重载后技能目录出现 `multichannel-story`、`guizang-page-skill`、`guizang-social-card-skill`、`guizang-ppt-skill`、`humanizer-zh`；`npm test` 949 项中 948 通过、1 跳过，包检查通过；无 `GZ_ROOT` 的页面渲染/导出、卡片出图与校验、第 6 步前的工作流列表都已用随包运行时真实冒烟。
+- `dsh-dev-commands` 的客户端菜单标题/图标仍通过包装内部方法 `commandUi.candidates` 实现（第三方 Host 命令没有公开的 row-face 注册口）；`0.4.0-rc.1` 上该方法仍存在，但属于内部接口，后续 DSH 改动时可能退化为只有命令名与说明。
+- Node.js：`dsh-multichannel-story` 为 `^22.19.0 || >=24.0.0`（随包 guizang 运行时要求；Host 运行时不引入第三方依赖，运行时需要的 `playwright` / `puppeteer-core` / `subset-font` 在 `dsh-multichannel-story/package.json` 的 `dependencies`）；其余四个插件为 `>=20`。
 - 主题：跟随 DSH 的 `--dsw-*` / `--dsw-alias-*` token，支持亮色、暗色和第三方主题。
 - 平台：Web 与 Desktop 共用同一份客户端代码；Desktop 的顶部安全区、窄窗口和侧栏收起状态均已纳入布局处理。
 

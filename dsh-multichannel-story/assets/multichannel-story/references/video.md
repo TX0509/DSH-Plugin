@@ -57,7 +57,7 @@
 
 - 只用 **Noto Serif SC**（标题、数字）与 **Noto Sans SC**（正文、标签）。两款都是 SIL OFL-1.1：免费商用、允许子集化与嵌入，可以随工程分发。
 - **不要用 `Songti SC` / `Heiti SC` / `PingFang SC`**：那是 Apple 的系统字体，不能随工程分发，换到 Windows 渲染直接掉字，成片也会和设计稿不一样。
-- `scaffold-video.py` 生成骨架后会自动跑 `mcs video-fonts`：按**每场实际用字**子集化，把 `@font-face`（`data:font/woff2`）内联进 `compositions/sN.html` 的标记块。字体文件复用「歸藏设计」的缓存（`~/.cache/guizang-design/fonts`），首次需要联网，之后离线可跑。
+- `scaffold-video.py` 生成骨架后会自动跑 `mcs video-fonts`：按**每场实际用字**子集化，把 `@font-face`（`data:font/woff2`）内联进 `compositions/sN.html` 的标记块。字体文件复用随包 guizang 运行时的缓存（`~/.cache/guizang-design/fonts`），首次需要联网，之后离线可跑。
 - **逐场改完文案必须重跑**（只改了字也要跑）：
 
   ```bash
@@ -66,7 +66,7 @@
   ```
 
   标记块里的 `sha` 是这场用字的摘要，改了文案不重跑就等于用旧子集渲染，缺的字会掉回通用字体；`mcs check` 和 `--check` 都会提前指出来。
-- 子集体积按场算，通常每场 100–150KB。**换字体要改三处**：`scaffold-video.py` 的 `FONT_BLOCK_OPEN`（标记块里的字体 id）、`FONT_FALLBACK`（本地兜底）与 `SERIF_STACK` / `SANS_STACK`（渲染用的家族），再把新 id 加进 `video-fonts.mjs` 的 `VIDEO_FONT_IDS`（内联时会校验，不在列表里的 id 直接报错）。前提是新字体在「歸藏设计」的字体清单里（那里只收 OFL 等允许内置分发的许可证）。
+- 子集体积按场算，通常每场 100–150KB。**换字体要改三处**：`scaffold-video.py` 的 `FONT_BLOCK_OPEN`（标记块里的字体 id）、`FONT_FALLBACK`（本地兜底）与 `SERIF_STACK` / `SANS_STACK`（渲染用的家族），再把新 id 加进 `video-fonts.mjs` 的 `VIDEO_FONT_IDS`（内联时会校验，不在列表里的 id 直接报错）。前提是新字体在随包运行时的字体清单里（那里只收 OFL 等允许内置分发的许可证）。
 
 ## 工程结构（Studio 要求的形状）
 

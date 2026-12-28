@@ -59,10 +59,10 @@ node scripts/install.mjs --uninstall
 
 | 项目 | 说明 |
 | --- | --- |
-| DSH | `0.2.1-rc.5`（Desktop 内置运行时实测） |
+| DSH | 实测 `0.2.1-rc.5`、`0.4.0-rc.1`（Desktop）；`engines.dsh: ^0.2.1-rc.5 \|\| ^0.3.0-rc.2 \|\| ^0.4.0-rc.1`（保留 0.2.1-rc.5 起的 0.2.x，覆盖 0.3.x 与 0.4.x） |
 | Node | `>=20` |
-| 命令接口 | Host `ctx.commands`（DSH 0.2.x 的交互命令平面） |
-| 客户端 | 依赖 Profile 中已启用的 `dsh-client-ui-commands` / 会话斜杠菜单；Client 半区只补菜单行展示（标题/别名/图标），Web 与 Desktop 共用 |
+| 命令接口 | Host `ctx.commands`（0.2.1-rc.5 至 0.4.0-rc.1 核对 `register` / `handler` / `agent.followup` 仍在） |
+| 客户端 | 依赖 Profile 中已启用的 `dsh-client-ui-commands` / 会话斜杠菜单；Client 半区只补菜单行展示（标题/别名/图标），Web 与 Desktop 共用。0.4.0-rc.1 仍保留 `commandUi.candidates`，但它是内部方法，不是公开契约 |
 | 依赖 | 无第三方运行时依赖 |
 
 ## 验证状态
@@ -71,9 +71,9 @@ node scripts/install.mjs --uninstall
 
 - `node --test`：19 个用例全部通过（Host 命令注册、两个提示词、参数透传、忙碌时排队且不 steer、排队顺序、空闲时立即执行、Agent 缺失/异常、重复命令、manifest / patch / locale / icon、安装脚本；Client 行标题/别名/图标补全、已有 face 保留、图标尺寸、清理恢复）。
 - `node --check index.js`、`node --check client.js`、`node --check scripts/install.mjs`。
-- 安装到当前 Desktop profile 后，插件行已激活。
+- 安装到当前 Desktop profile 后，插件行已激活；本轮在 DSH `0.4.0-rc.1` 复核：`include:dev-commands` 为 active，Host `ctx.commands` 的注册/调用签名与安装包源码一致，Client 包装的 `commandUi.candidates` 方法在 0.4 的 `CommandUiRuntime` 上仍存在。
 
-**未完成**：当前会话没有浏览器/页面控制能力，无法实际在输入框输入 `/`、从菜单选择并观察 Agent 执行，因此斜杠菜单的标题/图标视觉和端到端行为未验收；「忙碌时排队」也只在单元测试和 DSH 运行时代码路径（`followup()` 写入 `next-turn`，当前 turn 结束后再领取）中核对，未在真实 GUI 里制造忙碌任务复验。Client 菜单行补全是单元测试覆盖的；请在刷新或重启 DSH 后按上方「使用」表格手动确认。如果菜单里没有命令或图标，检查 DevTools 控制台是否有插件加载错误，并确认 `dsh-client-ui-commands` 已启用。
+**未完成**：本轮没有在真实 DSH 窗口里输入 `/` 并从菜单选择执行，因此斜杠菜单的标题/图标视觉和端到端行为未验收；「忙碌时排队」也只在单元测试和 DSH 运行时代码路径（`followup()` 写入 `next-turn`，当前 turn 结束后再领取）中核对，未在真实 GUI 里制造忙碌任务复验。Client 菜单行补全是单元测试覆盖的；请在刷新或重启 DSH 后按上方「使用」表格手动确认。如果菜单里没有命令或图标，检查 DevTools 控制台是否有插件加载错误，并确认 `dsh-client-ui-commands` 已启用。
 
 ## 开发
 

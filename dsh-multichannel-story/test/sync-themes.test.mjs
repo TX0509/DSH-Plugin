@@ -192,11 +192,11 @@ test('没装上游：--check 默认跳过（0），加 --require-source 才算�
   const skipped = run(['--package', pkg, '--check'], env)
   assert.equal(skipped.code, 0, skipped.output)
   assert.match(skipped.output, /跳过/u)
-  assert.match(skipped.output, /没有找到已安装的 dsh-guizang-design/u)
+  assert.match(skipped.output, /没有找到 guizang 运行时/u)
 
   const required = run(['--package', pkg, '--check', '--require-source'], env)
   assert.equal(required.code, 2, required.output)
-  assert.match(required.output, /没有找到已安装的/u)
+  assert.match(required.output, /没有找到 guizang 运行时/u)
 })
 
 /** 给假上游补一份页面 CSS：只写指定主题块，用来模拟「元数据有、样式没生成」。 */
@@ -304,6 +304,8 @@ test('仓库内的生成块与「歸藏设计」一致（需 MCS_REQUIRE_UPSTREA
 
 /** 与脚本同样的发现顺序：DSH_HOME（或 homedir）下按 desktop → web → 其余 的顺序找。 */
 function findInstalledGuizang() {
+  const vendored = join(PLUGIN_DIR, 'vendor', 'guizang-design')
+  if (existsSync(join(vendored, 'skills', 'guizang-page-skill', 'assets', 'themes.json'))) return vendored
   const home = process.env.DSH_HOME ?? join(homedir(), '.dsh')
   const profiles = join(home, 'profiles')
   if (!existsSync(profiles)) return undefined

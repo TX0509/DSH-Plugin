@@ -2,7 +2,7 @@
  * dsh-multichannel-story — 网页作品缩略图的落盘缓存（Host 半区，零依赖）。
  *
  * 没有封面图的网页作品原先在作品页里挂一个整页 iframe，作品一多内存就跟着涨。
- * 这里改成：用本机已有的 Playwright（可选依赖，只有生成缩略图时才加载）给入口 HTML
+ * 这里改成：用随插件安装的 Playwright（只有生成缩略图时才加载；解析不到仍回退实时）给入口 HTML
  * 截一张 1440×1080 首屏图，落盘到 `$DSH_HOME/multichannel-story/thumbs/`，作品页直接
  * 展示这张 JPEG。Playwright 不可用、浏览器起不来或截图失败时，接口返回 ok:false，
  * 客户端退回原来的实时 iframe——能力缺失不会白屏或留死卡片。
@@ -29,17 +29,13 @@ export function defaultThumbDir(dshHome = defaultDshHome()) {
 }
 
 /**
- * 从运行中的 profile 里加载可选的 Playwright（本插件不把它列为依赖）。
- * 顺序：正常模块解析 → `$DSH_HOME/profiles/<name>/node_modules`（含 guizang-design 自带的）
- * → 显式环境变量 `DSH_PLAYWRIGHT_MODULE`。都没有就返回 null，由调用方退回实时预览。
+ * 加载 Playwright：本插件已把它列在根 package.json 的 dependencies（随包 guizang 运行时共用）。
+ * 顺序：显式环境变量 `DSH_PLAYWRIGHT_MODULE` → 正常模块解析 → 随包 guizang 运行时
+ * （经 vendor package.json 解析到插件根的 Playwright，截图与卡片共用）
+ * → `$DSH_HOME/profiles/<name>/node_modules`。
+ * 都没有就返回 null，由调用方退回实时预览。
  */
 export async function loadPlaywright() {
-  try {
-    const module = await import('playwright')
-    if (typeof module?.chromium?.launch === 'function') return module
-  } catch {
-    // 继续找本机 profile 里已装的
-  }
   const explicit = process.env.DSH_PLAYWRIGHT_MODULE
   if (typeof explicit === 'string' && explicit !== '') {
     try {
@@ -50,6 +46,20 @@ export async function loadPlaywright() {
     } catch {
       // 环境变量指错了就忽略，不挡住其它候选
     }
+  }
+  try {
+    const module = await import('playwright')
+    if (typeof module?.chromium?.launch === 'function') return module
+  } catch {
+    // 继续找本机 profile 里已装的
+  }
+  try {
+    // 随包运行时自带的 Playwright：截图不必依赖外部 guizang 插件。
+    const loader = createRequire(new URL('./vendor/guizang-design/package.json', import.meta.url))
+    const module = loader('playwright')
+    if (typeof module?.chromium?.launch === 'function') return module
+  } catch {
+    // 没装随包依赖（或 package.json 缺失）就继续找其它来源
   }
   const profiles = join(defaultDshHome(), 'profiles')
   let names = []

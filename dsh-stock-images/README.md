@@ -143,7 +143,7 @@ node scripts/install.mjs --uninstall  # 卸载
 
 | 项目 | 说明 |
 | --- | --- |
-| DSH | 实测 `0.2.2-rc.5` 与 `0.3.0-rc.4`（Desktop）。`engines.dsh: 0.2.2-rc.5 \|\| ^0.3.0-rc.4` |
+| DSH | 实测 `0.2.2-rc.5`、`0.3.0-rc.4`（Desktop），以及 `0.4.0-rc.1`（macOS Desktop，插件加载与工具/设置页注册）。`engines.dsh: 0.2.2-rc.5 \|\| ^0.3.0-rc.4 \|\| ^0.4.0-rc.1` |
 | Node.js | `>=20`（插件运行时不引入任何第三方依赖） |
 | 平台 | Web 与 Desktop 共用同一份客户端代码；`dsh.client.platform` 固定为 `web` |
 | 主题 | 只使用 `--dsw-*` / `--dsw-alias-*` token，跟随亮色 / 暗色 / 第三方主题 |
@@ -173,6 +173,7 @@ node scripts/smoke.mjs       # 真实网络冒烟：免 Key 图库搜索 + 下�
 - **不做图片压缩、裁剪、去水印**：本插件只负责「找到并保存合法来源的图片」；AVIF/HEIC 不保存（`read_image` 无法回读）。
 - **不下载到符号链接目录**：目标目录解析出的真实路径必须仍在会话工作区内，否则拒绝写入。
 - **DNS rebinding 窗口未完全封死**：DNS 校验与 `fetch` 自己的解析之间仍有 TOCTOU 窗口（详见 docs/VERIFICATION.md），当前依靠 TLS 校验兜底。
+- **只支持本地执行主机**：三个工具没有声明远程 `host` 能力，在 DSH 0.4 选择远程执行主机的会话里会以 `HOST_UNSUPPORTED` 被拒绝；图片读写、工作目录解析都在本机。
 - **许可需要人判断**：CC 图逐条不同，工具会给出许可与署名，但发布前是否可用（尤其是人物肖像权）仍需你自己确认。
 
 ## 卸载

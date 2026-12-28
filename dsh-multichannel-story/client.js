@@ -1027,8 +1027,8 @@ window.__ModuleLoader__.load({
 
     // <mcs:themes:begin>
     /**
-     * 风格与配色：由 scripts/sync-themes.mjs 从「歸藏设计」插件的 themes.json 生成，不要手改。
-     * 这里只放选择器要显示的东西（名称 + 纸色 + 强调色），真正渲染仍由那个插件的
+     * 风格与配色：由 scripts/sync-themes.mjs 从随包 vendor/guizang-design 的 themes.json 生成，不要手改。
+     * 这里只放选择器要显示的东西（名称 + 纸色 + 强调色），真正渲染仍由随包运行时的
      * render.mjs 按 `--style / --theme` 决定；纸色与强调色只用来画色卡，不写进任何样式规则。
      */
     const STYLES = [

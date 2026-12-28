@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * 把「歸藏设计」插件的 themes.json 同步进本插件。
+ * 把随包内置 guizang 运行时的 themes.json 同步进本插件。
  *
  * 生成三处（都在 `mcs:themes` 标记之间，标记外的内容一个字都不动）：
  *   1. client.js 的 STYLES 表（风格名、配色名、纸色 / 强调色、该风格的默认主题）
@@ -9,9 +9,9 @@
  * 写完再跑一次 `sync-assets.mjs --manifest-only`，让 MANIFEST 跟上。
  *
  * 用法：
- *   node scripts/sync-themes.mjs                 自动找已安装的 dsh-guizang-design 并写入
+ *   node scripts/sync-themes.mjs                 自动找随包 vendor/guizang-design（或已装插件）并写入
  *   node scripts/sync-themes.mjs --check         只比对，有漂移就以 1 退出（可挂 CI / 发版前）
- *   node scripts/sync-themes.mjs --source <dir>  指定 dsh-guizang-design 目录（GZ_ROOT 亦可）
+ *   node scripts/sync-themes.mjs --source <dir>  指定 guizang 运行时目录（GZ_ROOT 亦可）
  *   node scripts/sync-themes.mjs --package <dir> 指定本插件目录（默认脚本所在包）
  *
  * 为什么不运行期自动跟随：主题只影响选择器显示的名字与色卡，真正渲染永远读上游
@@ -98,11 +98,11 @@ for (let i = 0; i < argv.length; i += 1) {
   }
 }
 if (flags.has('--help')) {
-  process.stdout.write('用法：node scripts/sync-themes.mjs [--check] [--require-source] [--allow-missing-blocks] [--source <dsh-guizang-design 目录>] [--package <本插件目录>]\n'
+  process.stdout.write('用法：node scripts/sync-themes.mjs [--check] [--require-source] [--allow-missing-blocks] [--source <guizang 运行时目录>] [--package <本插件目录>]\n'
     + '  --check           只比对，不写文件；有漂移或主题缺 CSS 块以 1 退出\n'
     + '  --require-source  没找到已安装的上游时按失败退出（默认在 --check 下只提示并跳过）\n'
     + '  --allow-missing-blocks  上游生成物缺主题块时仍然继续（默认拒绝：那会让选择器显示一套渲染不出来的配色）\n'
-    + '  --source          默认取 $GZ_ROOT 或 $DSH_HOME/profiles/{desktop,web,...}/node_modules/dsh-guizang-design\n'
+    + '  --source          默认取 $GZ_ROOT → 随包 <本插件>/vendor/guizang-design → $DSH_HOME/profiles/{desktop,web,...}/node_modules/dsh-guizang-design\n'
     + '  --package         默认是脚本所在的插件包\n')
   process.exit(0)
 }
@@ -135,16 +135,21 @@ function profileOrder(name) {
 /** 列出探测过的位置，报错时能直接看出该往哪指（不要伪造一个 cwd 路径）。 */
 function describeSearched() {
   const lines = [`  $GZ_ROOT：${process.env.GZ_ROOT ?? '(未设置)'}`]
+  lines.push(`  随包内置：${join(packageDir, 'vendor', 'guizang-design')}`)
   const profiles = join(dshHome(), 'profiles')
   lines.push(`  ${profiles}/<profile>/node_modules/dsh-guizang-design（顺序：${PROFILE_PRIORITY.join(' → ')}）`)
   return `${lines.join('\n')}\n`
 }
 
-/** 找到就返回 { dir, label }：label 用来说明是 GZ_ROOT、某个 profile 还是 --source。 */
+/** 找到就返回 { dir, label }：label 用来说明是 GZ_ROOT、随包内置、某个 profile 还是 --source。 */
 function findInstalledGuizang() {
   const explicit = process.env.GZ_ROOT
   if (explicit !== undefined && explicit !== '' && existsSync(join(explicit, THEMES_REL))) {
     return { dir: resolve(explicit), label: 'GZ_ROOT' }
+  }
+  const vendored = join(packageDir, 'vendor', 'guizang-design')
+  if (process.env.MCS_NO_VENDOR !== '1' && existsSync(join(vendored, THEMES_REL))) {
+    return { dir: resolve(vendored), label: '随包内置' }
   }
   const profiles = join(dshHome(), 'profiles')
   if (!existsSync(profiles)) return undefined
@@ -174,7 +179,7 @@ const source = explicitSource === undefined
   : { dir: resolve(explicitSource), label: '--source' }
 
 if (source === undefined) {
-  const detail = `没有找到已安装的 dsh-guizang-design。\n${describeSearched()}  用 --source / GZ_ROOT 指一下插件目录。\n`
+  const detail = `没有找到 guizang 运行时（随包 vendor/guizang-design 缺失，也没有已安装的 dsh-guizang-design）。\n${describeSearched()}  用 --source / GZ_ROOT 指一下运行时目录。\n`
   // --check 的常见用法是挂在 CI / 发版前：没装上游不算漂移，默认放行并说清楚；
   // 想强制要求装好再检查就加 --require-source。
   if (flags.has('--check') && !flags.has('--require-source')) {
@@ -197,7 +202,7 @@ function sourceVersion(dir) {
   }
 }
 if (!existsSync(themesFile)) {
-  fatal(`找不到 ${themesFile}（来源：${source.label}）\n  确认 ${sourceDir} 是 dsh-guizang-design 的插件目录`)
+  fatal(`找不到 ${themesFile}（来源：${source.label}）\n  确认 ${sourceDir} 是完整的 guizang 运行时目录`)
 }
 
 let themes
@@ -308,8 +313,8 @@ function renderClientBlock() {
   const lines = [
     `    // <${BEGIN}>`,
     '    /**',
-    '     * 风格与配色：由 scripts/sync-themes.mjs 从「歸藏设计」插件的 themes.json 生成，不要手改。',
-    '     * 这里只放选择器要显示的东西（名称 + 纸色 + 强调色），真正渲染仍由那个插件的',
+    '     * 风格与配色：由 scripts/sync-themes.mjs 从随包 vendor/guizang-design 的 themes.json 生成，不要手改。',
+    '     * 这里只放选择器要显示的东西（名称 + 纸色 + 强调色），真正渲染仍由随包运行时的',
     '     * render.mjs 按 `--style / --theme` 决定；纸色与强调色只用来画色卡，不写进任何样式规则。',
     '     */',
     '    const STYLES = [',

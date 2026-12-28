@@ -8,17 +8,18 @@ import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { delimiter, dirname, join, resolve } from 'node:path'
+import { basename, delimiter, dirname, join, resolve } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 
 const PLUGIN_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const MCS = join(PLUGIN_DIR, 'assets', 'multichannel-story', 'scripts', 'mcs.mjs')
 
-function run(args, env) {
+function run(args, env, options = {}) {
   const result = spawnSync(process.execPath, [MCS, ...args], {
     encoding: 'utf8',
     windowsHide: true,
+    cwd: options.cwd,
     env: env === undefined ? process.env : { ...process.env, ...env },
   })
   return { code: result.status, output: `${result.stdout ?? ''}${result.stderr ?? ''}` }
@@ -652,9 +653,11 @@ test('verify：--expect-cues 对不上时判失败；没给就明确说“未校
 
 test('参数解析：`--` 之后的位置参数不会被当成旗标', (t) => {
   const dir = makeProject(t)
-  const { code } = run(['page', '--', dir])
-  // 位置参数只有项目目录，--out 走默认名；没有 guizang 插件时失败点是找不到插件（退出 1），不是参数错误（2）。
-  assert.notEqual(code, 2)
+  // 关掉随包运行时并清空环境：位置参数只有项目目录，--out 走默认名；失败点应是找不到运行时（1），不是参数错误（2）。
+  // 不能让它意外走到真实 render.mjs（那会依赖字体/浏览器，还会把参数解析测试变成渲染集成测试）。
+  const { code, output } = run(['page', '--', dir], cleanEnv(t))
+  assert.equal(code, 1, output)
+  assert.match(output, /找不到歸藏设计运行时/u)
 })
 
 /**
@@ -666,8 +669,184 @@ test('参数解析：`--` 之后的位置参数不会被当成旗标', (t) => {
 function cleanEnv(t) {
   const emptyBin = makeTempDir(t, 'mcs-nobin-')
   const fakeHome = makeTempDir(t, 'mcs-nohome-')
-  return { PATH: emptyBin, HOME: fakeHome, USERPROFILE: fakeHome, DSH_HOME: join(fakeHome, '.dsh'), GZ_ROOT: '' }
+  // MCS_NO_VENDOR 让内置的 vendor/guizang-design 不被算进去，模拟一台什么都没装的机器。
+  return { PATH: emptyBin, HOME: fakeHome, USERPROFILE: fakeHome, DSH_HOME: join(fakeHome, '.dsh'), GZ_ROOT: '', MCS_NO_VENDOR: '1' }
 }
+
+/**
+ * 给 preflight 造一份假 guizang 运行时：
+ * - deps: 'none' 不装依赖；'owned' 装在运行时自己的 node_modules；'hoisted' 装在父目录的 node_modules；
+ *         'skill-local' 分别装在 page / social-card skill 的 node_modules（模拟按 skill 目录安装）。
+ * - full: 假 playwright 的完整浏览器路径是否存在；shell: headless shell 的安装标记是否存在。
+ */
+function makeFakePreflightRuntime(t, { deps = 'none', full = true, shell = true } = {}) {
+  const base = makeTempDir(t, 'mcs-preflight-gz-')
+  const root = deps === 'hoisted' ? join(base, 'gz') : join(base, 'runtime')
+  for (const rel of [
+    'skills/guizang-page-skill/scripts/render.mjs',
+    'skills/guizang-page-skill/scripts/export.mjs',
+    'skills/guizang-social-card-skill/scripts/render.mjs',
+    'skills/guizang-social-card-skill/validate-social-deck.mjs',
+    'skills/guizang-social-card-skill/assets/template-editorial-card.html',
+    'skills/guizang-social-card-skill/assets/template-swiss-card.html',
+    'skills/humanizer-zh/SKILL.md',
+  ]) {
+    const file = join(root, rel)
+    mkdirSync(dirname(file), { recursive: true })
+    writeFileSync(file, '', 'utf8')
+  }
+  writeFileSync(join(root, 'package.json'), JSON.stringify({ name: 'fake-guizang', version: '0.1.4' }), 'utf8')
+  const browsersPath = join(base, 'browsers')
+  if (deps !== 'none') {
+    const modules = deps === 'hoisted'
+      ? [join(base, 'node_modules')]
+      : deps === 'skill-local'
+        ? [
+            join(root, 'skills', 'guizang-page-skill', 'node_modules'),
+            join(root, 'skills', 'guizang-social-card-skill', 'node_modules'),
+          ]
+        : [join(root, 'node_modules')]
+    const writePackage = (modulesDir, name, files) => {
+      const dir = join(modulesDir, name)
+      mkdirSync(dir, { recursive: true })
+      writeFileSync(join(dir, 'package.json'), JSON.stringify({ name, version: '0.0.0', main: 'index.js' }), 'utf8')
+      for (const [file, content] of Object.entries(files)) writeFileSync(join(dir, file), content, 'utf8')
+    }
+    for (const modulesDir of modules) {
+      for (const name of ['playwright', 'puppeteer-core', 'subset-font']) {
+        const executable = full ? 'process.execPath' : JSON.stringify(join(base, 'missing-chromium'))
+        writePackage(modulesDir, name, {
+          'index.js': name === 'playwright'
+            ? `module.exports = { chromium: { executablePath: () => ${executable} } }\n`
+            : 'module.exports = {}\n',
+        })
+      }
+      writePackage(modulesDir, 'playwright-core', {
+        'index.js': 'module.exports = {}\n',
+        'browsers.json': JSON.stringify({
+          browsers: [
+            { name: 'chromium', revision: '9999' },
+            { name: 'chromium-headless-shell', revision: '9999' },
+          ],
+        }),
+      })
+    }
+    if (shell) {
+      mkdirSync(join(browsersPath, 'chromium_headless_shell-9999'), { recursive: true })
+      writeFileSync(join(browsersPath, 'chromium_headless_shell-9999', 'INSTALLATION_COMPLETE'), '', 'utf8')
+    }
+  }
+  // 下载/安装路径只做 existsSync 判断：给一个存在的假 Chrome，让测试不依赖本机是否装了 Chrome。
+  const chrome = join(base, 'fake-chrome')
+  writeFileSync(chrome, '', 'utf8')
+  return { root, browsersPath, chrome }
+}
+
+test('preflight：外部 GZ_ROOT 自己没装依赖时，不会借插件根的依赖假绿', (t) => {
+  const { root, chrome } = makeFakePreflightRuntime(t, { deps: 'none' })
+  const { code, output } = run(['preflight', '--page', '--cards', '--json'], {
+    GZ_ROOT: root,
+    DSH_HOME: join(root, '.dsh'),
+    MCS_NO_VENDOR: '1',
+    CHROME_PATH: chrome,
+  })
+  assert.equal(code, 1, output)
+  const items = JSON.parse(output).items
+  for (const name of ['playwright', 'puppeteer-core', 'subset-font']) {
+    const item = items.find((entry) => entry.label === `运行依赖 ${name}`)
+    assert.ok(item, `应输出 运行依赖 ${name}`)
+    assert.equal(item.status, 'missing', `${name} 必须按外部 GZ_ROOT 的解析结果判断，不能因为插件根有依赖而报就绪`)
+  }
+})
+
+test('preflight：依赖装在 GZ_ROOT 上层 node_modules 时能解析通过，headless shell 也校验', (t) => {
+  const { root, browsersPath, chrome } = makeFakePreflightRuntime(t, { deps: 'hoisted' })
+  const { code, output } = run(['preflight', '--page', '--cards', '--json'], {
+    GZ_ROOT: root,
+    DSH_HOME: join(root, '.dsh'),
+    MCS_NO_VENDOR: '1',
+    PLAYWRIGHT_BROWSERS_PATH: browsersPath,
+    CHROME_PATH: chrome,
+  })
+  assert.equal(code, 0, output)
+  const items = JSON.parse(output).items
+  for (const name of ['playwright', 'puppeteer-core', 'subset-font']) {
+    const item = items.find((entry) => entry.label === `运行依赖 ${name}`)
+    assert.equal(item?.status, 'ok', `${name} 应能从上层 node_modules 解析`)
+  }
+  const chromium = items.find((entry) => entry.label === 'playwright chromium')
+  assert.equal(chromium?.status, 'ok', 'headless shell 与完整 Chromium 都在时应通过')
+  const chromeItem = items.find((entry) => entry.label === 'Chrome（PDF / 长图导出）')
+  assert.equal(chromeItem?.status, 'ok', '系统 Chrome 可执行文件存在时应通过导出前置检查')
+})
+
+test('preflight：相对 GZ_ROOT 会先转成绝对路径，依赖按实际目录解析', (t) => {
+  const { root, browsersPath, chrome } = makeFakePreflightRuntime(t, { deps: 'owned' })
+  const base = dirname(root)
+  const { code, output } = run(['preflight', '--page', '--cards', '--json'], {
+    GZ_ROOT: basename(root),
+    DSH_HOME: join(base, '.dsh'),
+    MCS_NO_VENDOR: '1',
+    PLAYWRIGHT_BROWSERS_PATH: browsersPath,
+    CHROME_PATH: chrome,
+  }, { cwd: base })
+  assert.equal(code, 0, output)
+})
+
+test('preflight：符号链接 GZ_ROOT 会按真实路径解析上层依赖', (t) => {
+  if (process.platform === 'win32') {
+    t.skip('Windows 创建符号链接需要额外权限')
+    return
+  }
+  const { root, browsersPath, chrome } = makeFakePreflightRuntime(t, { deps: 'hoisted' })
+  const links = makeTempDir(t, 'mcs-gz-links-')
+  const alias = join(links, 'runtime')
+  symlinkSync(root, alias, 'dir')
+  const { code, output } = run(['preflight', '--page', '--cards', '--json'], {
+    GZ_ROOT: alias,
+    DSH_HOME: join(links, '.dsh'),
+    MCS_NO_VENDOR: '1',
+    PLAYWRIGHT_BROWSERS_PATH: browsersPath,
+    CHROME_PATH: chrome,
+  })
+  assert.equal(code, 0, output)
+})
+
+test('preflight：依赖按实际技能脚本目录解析（skill 内局部 node_modules 也算）', (t) => {
+  const { root, browsersPath, chrome } = makeFakePreflightRuntime(t, { deps: 'skill-local' })
+  const { code, output } = run(['preflight', '--page', '--cards', '--json'], {
+    GZ_ROOT: root,
+    DSH_HOME: join(dirname(root), '.dsh'),
+    MCS_NO_VENDOR: '1',
+    PLAYWRIGHT_BROWSERS_PATH: browsersPath,
+    CHROME_PATH: chrome,
+  })
+  assert.equal(code, 0, output)
+})
+
+test('preflight：只有完整 Chromium 缺 headless shell 时报缺；只有 headless shell 时通过', (t) => {
+  const fullOnly = makeFakePreflightRuntime(t, { deps: 'owned', full: true, shell: false })
+  const bad = run(['preflight', '--cards', '--json'], {
+    GZ_ROOT: fullOnly.root,
+    DSH_HOME: join(dirname(fullOnly.root), '.dsh'),
+    MCS_NO_VENDOR: '1',
+    PLAYWRIGHT_BROWSERS_PATH: fullOnly.browsersPath,
+  })
+  assert.equal(bad.code, 1, bad.output)
+  const badItems = JSON.parse(bad.output).items
+  assert.equal(badItems.find((entry) => entry.label === 'playwright chromium')?.status, 'missing')
+
+  const shellOnly = makeFakePreflightRuntime(t, { deps: 'owned', full: false, shell: true })
+  const good = run(['preflight', '--cards', '--json'], {
+    GZ_ROOT: shellOnly.root,
+    DSH_HOME: join(dirname(shellOnly.root), '.dsh'),
+    MCS_NO_VENDOR: '1',
+    PLAYWRIGHT_BROWSERS_PATH: shellOnly.browsersPath,
+  })
+  assert.equal(good.code, 0, good.output)
+  const goodItems = JSON.parse(good.output).items
+  assert.equal(goodItems.find((entry) => entry.label === 'playwright chromium')?.status, 'ok')
+})
 
 test('preflight --images：缺 ego-browser 时两项都报缺，并给 ego lite 修复路径', (t) => {
   const { code, output } = run(['preflight', '--images', '--json'], cleanEnv(t))

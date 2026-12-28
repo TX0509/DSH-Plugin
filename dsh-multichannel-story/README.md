@@ -68,7 +68,7 @@ node scripts/prune-skills.mjs --restore   # 全部搬回来
 
 | 平台 | 状态 | 安装 | 注意 |
 | --- | --- | --- | --- |
-| **macOS**（Desktop / Web） | 本轮：macOS 上（系统 Node v26.13.0）的 DSH `0.3.0-rc.4` 完成 `npm test`、包检查与登记检查；完全退出重开 Desktop 后，`main`、`sidebar.panellist`、`plugins.bundle.config` 三个槽位均有本插件的 active 登记，技能目录出现 `multichannel-story`；用同一份插件链接在**全新**临时 DSH Web `0.3.0-rc.4` 实例也启动成功，客户端模块被宿主列出、Host 路由可访问。**窗口目视验收未做** | 应用内插件管理器，或 `node scripts/install.mjs`（建 symlink） | Desktop 装完要**完全退出**再打开 |
+| **macOS**（Desktop / Web） | 本轮：macOS（系统 Node v26.13.0）的 DSH `0.4.0-rc.1` 完成 `npm test`（949 项：948 通过、1 项按平台/依赖跳过、0 失败）、包检查与登记检查；随包 `vendor/guizang-design` 运行时替换外部插件，无 `GZ_ROOT` 的 preflight、页面渲染/导出、卡片出图与校验冒烟通过；运行中 Desktop 热重载后技能目录出现 `multichannel-story` 与 4 个随包 guizang skill。**窗口目视验收、Desktop 完全重启与 Web 端本轮未复验**；更早版本记录见下方兼容性矩阵 | 应用内插件管理器，或 `node scripts/install.mjs`（建 symlink） | Desktop 装完要**完全退出**再打开 |
 | **Windows**（Desktop / Web） | 既有记录（DSH `0.3.0-rc.3`）：Windows 11（Node v24.19.0）上 `npm test`、包检查与登记检查通过，Desktop 运行中热加载后 Host/Client 均激活；**本轮未在 Windows 复测**，宿主窗口内的目视渲染与 Desktop 完全重启未验证 | 优先应用内插件管理器；`scripts/install.mjs` 用 junction（通常不需要管理员权限；遇到 EPERM 就用应用内插件管理器） | 不要用 `bash` 跑技能脚本，统一 `node <base>/scripts/mcs.mjs`（Node 在 Windows 也认正斜杠）；文本固定 LF |
 | Linux | 未验证 | 同 macOS | 不作为支持承诺 |
 
@@ -83,7 +83,7 @@ node scripts/prune-skills.mjs --restore   # 全部搬回来
 
 ![内容工作台：左侧是品牌与导航（创作组入口 + 底部设置），右侧是开始页内容。（这张图早于「语气」入口与说明段收敛：导航实际已多一项，各选择器下面的解释段也已撤掉，见下方正文）](docs/workbench.png)
 
-![开始页实测：当前档位缺依赖时在主按钮下方提示缺哪一项与「重新检查」（英文界面，临时 profile 的真实 DSH Web 实例；缺的是临时 profile 里没装的 dsh-guizang-design，不是插件报错）](docs/workbench-start-readiness.png)
+![开始页实测：当前档位缺依赖时在主按钮下方提示缺哪一项与「重新检查」（英文界面，临时 profile 的真实 DSH Web 实例；截图摄于运行时尚未随包内置的旧版，缺的是临时 profile 里的依赖，不是插件报错）](docs/workbench-start-readiness.png)
 
 界面走宿主自己的面板语言（语义 token、宿主字体、衬线标题、克制动效），结构上按**行动优先**组织：
 
@@ -93,7 +93,7 @@ node scripts/prune-skills.mjs --restore   # 全部搬回来
   - **热点**：两个来源可切——AIHOT 的「现在最热」Top 10，以及少数派的「最新发布」（见下面「热点从哪来」与「来源与版权」）。页头只有标题 +「来源 · 更新时间」+「刷新 / 去 <来源>」；档位一排胶囊下面只留一行摘要（画幅 · 音色 · 写作 · 语气，全是默认时整行不画）；每条热点右侧是「复制」（只用文字色区分的次要动作）与「做这条」（胶囊主操作）；勾选 2–5 条后工具条亮起，计数自己就是说明；
   - **作品**：我的作品封面卡片网格（点封面开预览、做同款、继续编辑、删除，见下一节「作品放在哪」）；
   - **设置**：按「分组标题 + 卡片」组织，分组标题用 `h2` + 15px（不是开始页那种 30px 页面大标题，后面再加分组时同层级往下排）。四个分组：「入口与偏好」（「在左侧边栏显示入口」开关）、「存放位置」（默认存放目录的输入框 + 「选择目录…」+ 保存 + 恢复默认；默认位置只作为输入框占位符，不再单独占一行）、「配音引擎」（豆包 / MiniMax 的 API Key 输入框：只显示「已配置 ····尾号」、保存即生效、可清除；见下面「[配音引擎](#配音引擎)」）与「技能」（三组技能信息 + 自持技能池的开关，见上面第 4 条；放在最后，因为它不是主操作）。
-- **风格与配色**：两段单选——风格（自动 / 杂志风 / 瑞士风，默认自动）与配色（选定风格后的该风格主题 + 末尾的「自定义」），色卡用主题自己的纸色 + 强调色对角切开预览。选择会以 `--style <id> --theme <id>` 的形式跟在产物指令后面写进草稿，技能照做、不再追问风格；停在「自动」时指令会要求技能先给 2–3 组「风格 + 配色」建议再动手。id 与「歸藏设计」插件的 `themes.json` 同一套（`assets/` 里的技能文档也列了同一张表），选一套就等于同时决定网页、卡片 seed、封面与视频 token。选择是纯 UI 偏好，存在浏览器 `localStorage`（`dsh-multichannel-story:style`），坏值或不兼容组合会回落到「自动」。
+- **风格与配色**：两段单选——风格（自动 / 杂志风 / 瑞士风，默认自动）与配色（选定风格后的该风格主题 + 末尾的「自定义」），色卡用主题自己的纸色 + 强调色对角切开预览。选择会以 `--style <id> --theme <id>` 的形式跟在产物指令后面写进草稿，技能照做、不再追问风格；停在「自动」时指令会要求技能先给 2–3 组「风格 + 配色」建议再动手。id 与随包运行时 `vendor/guizang-design/.../themes.json` 同一套（`assets/` 里的技能文档也列了同一张表），选一套就等于同时决定网页、卡片 seed、封面与视频 token。选择是纯 UI 偏好，存在浏览器 `localStorage`（`dsh-multichannel-story:style`），坏值或不兼容组合会回落到「自动」。
 - **成片规格与音色**（只在「网页 + 卡片 + 封面 + 视频」档位出现）：OpenMotion 的原生合成不限制尺寸（工程里写任意 `data-width` / `data-height`，导出就按这个尺寸渲），所以这里不是「平台允许的列表」，而是「选了不用再想」的常用档——**平台决定像素，也决定要留多少安全区**，这才是真正要一起选的东西：
   | 档位 | 比例 | 像素 | 目标平台 | 安全区 |
   | --- | --- | --- | --- | --- |
@@ -151,7 +151,7 @@ node scripts/prune-skills.mjs --restore   # 全部搬回来
 - **风格与配色**从入口 HTML 的 `<html data-family data-theme>`（旧页面是 `data-hf-style`）读出，卡片上显示成「主题 杂志风·靛蓝瓷」，「做同款」也用它；读不到就只写「沿用这份作品的风格」，不编一个主题 id。用「自定义品牌色」做出来的作品，`data-theme` 是 `brand`：卡片显示「品牌主题」（品牌配色不在 `themes.json` 里，具体色值在页面自己的 `<style data-gz-brand>` 里），Works 扫描会从该样式块开头注释里读回**原始品牌色**（`brand` 字段），「做同款」和「继续编辑」写 `--style … --brand "#rrggbb"`，不编 `--theme brand`；没有记录或值不合法时才退回「沿用这份作品」的通用说法，不拿收敛后的成品色二次收敛。
 - 只有杂文件、没有产物的目录不会出现；点开头的目录、`node_modules` 与 `.trash` 跳过。作品页**支持按标题 / 目录名搜索**（忽略大小写，Host 一侧 `scanWorks(root, { query })` 包含匹配）和**「加载更多」分页**（一页最多 60 份，`offset` 往后翻，`total` 是匹配总数、`allTotal` 是全部作品数）；导航徽章与页头分别显示全部与「找到 N 份（共 M 份）」。`/api/works?q=…&offset=…&limit=…` 透传这些参数（`limit` 上限 600，供客户端一次取回已加载的多页），删除 / 快照 / 恢复的回包保留已加载范围，分页加载后再继续编辑 / 删除 / 恢复不会缩回第一页；客户端一次最多加载 600 份，到上限后隐藏「加载更多」并提示用搜索或到存放位置翻看。**异步竞态**：动作发起后再提交的新搜索优先——删除 / 快照回包若带着发起时的旧 `query` 晚到，不会覆盖新搜索，而是作废在途请求并按最新查询意图重读；刷新 / 搜索（非追加请求）会复位在途「加载更多」的 `loadingMore`；动作成功会推进列表序号，作废动作前发出的旧 GET（如首屏 / 刷新响应不会把刚写入的 `history` 回滚）。搜索失败点「重试」会重发刚才失败的那次查询，不会回退到上一个关键词。
 
-**落盘缩略图**：没有封面图的网页作品不再默认往网格里挂整页 iframe。Host 路由 `POST /api/works/thumbnail {id}` 在缓存不存在时用本机已装的 Playwright（可选依赖，优先从运行中的 profile `node_modules` 解析，不随插件打包）给入口 HTML 截一张 1440×1080 首屏 JPEG，写到 `$DSH_HOME/multichannel-story/thumbs/<作品>-<入口指纹>.jpg`；列表接口给每份作品带 `thumbnail: true|false`（有封面的作品不走缩略图，已扫描出的作品描述直接复用，不再重复扫目录），前端有缓存就直接显示 `<img>`，没有就在进入视野后按需生成，生成期间画占位图标。浏览器 / Playwright 不可用、启动失败、页面导航失败或截图异常时接口回 `{ok:false}`，前端退回原来的实时 iframe；`goto` 失败不再被吞掉后截空白页当成功图缓存。截图任务串行执行、同一作品并发合并；**渲染器不可用**（Playwright 加载 / 浏览器启动失败）时全局冷却 5 分钟不再反复起浏览器，**单页失败**（导航超时 / 页面异常）只冷却该作品自己的缓存键 5 分钟，不阻断其它作品的缩略图生成；作品版本（`updatedAt` / `thumbnail`）变化时卡片会重挂缩略图状态重新探测，恢复历史版本后不会永久卡在实时 iframe。截图页面**禁用 JavaScript**（只做 HTML/CSS/图片的静态首屏渲染），并拦截 http(s) 资源请求。缓存按入口 HTML 的 mtime / 大小 / 作品 updatedAt 失效（旧缓存文件不会自动删），卸载最后一个 profile 时安装脚本清理 `thumbs/`。
+**落盘缩略图**：没有封面图的网页作品不再默认往网格里挂整页 iframe。Host 路由 `POST /api/works/thumbnail {id}` 在缓存不存在时用已随插件安装的 Playwright（插件根 `dependencies`；解析不到再试运行中的 profile `node_modules`）给入口 HTML 截一张 1440×1080 首屏 JPEG，写到 `$DSH_HOME/multichannel-story/thumbs/<作品>-<入口指纹>.jpg`；列表接口给每份作品带 `thumbnail: true|false`（有封面的作品不走缩略图，已扫描出的作品描述直接复用，不再重复扫目录），前端有缓存就直接显示 `<img>`，没有就在进入视野后按需生成，生成期间画占位图标。浏览器 / Playwright 不可用、启动失败、页面导航失败或截图异常时接口回 `{ok:false}`，前端退回原来的实时 iframe；`goto` 失败不再被吞掉后截空白页当成功图缓存。截图任务串行执行、同一作品并发合并；**渲染器不可用**（Playwright 加载 / 浏览器启动失败）时全局冷却 5 分钟不再反复起浏览器，**单页失败**（导航超时 / 页面异常）只冷却该作品自己的缓存键 5 分钟，不阻断其它作品的缩略图生成；作品版本（`updatedAt` / `thumbnail`）变化时卡片会重挂缩略图状态重新探测，恢复历史版本后不会永久卡在实时 iframe。截图页面**禁用 JavaScript**（只做 HTML/CSS/图片的静态首屏渲染），并拦截 http(s) 资源请求。缓存按入口 HTML 的 mtime / 大小 / 作品 updatedAt 失效（旧缓存文件不会自动删），卸载最后一个 profile 时安装脚本清理 `thumbs/`。
 
 **指令 → 目录 → 作品页**是一条链：点「开始」时草稿指令里会多一句「产物目录：本次的项目目录建在 `<存放位置>` 下」；技能按它建 `<存放位置>/<可读目录名>/` 并写入全部产物；作品页读的是同一个目录，所以做完就出现。**没有「登记」这一步**：一个目录就是一份作品；在磁盘上删掉目录，列表里也就没了。
 
@@ -163,10 +163,10 @@ node scripts/prune-skills.mjs --restore   # 全部搬回来
 
 **做同款 / 继续编辑 / 删除**：
 - **做同款**按卡片上读到的风格与配色拼一段草稿（`--style … --theme …`，品牌主题写 `--style … --brand "#…"` + 作品目录 + 产物目录），新开一个会话写进输入框，这次的内容由你补；风格读不到就只说「沿用这份作品」。
-- **继续编辑**紧挨在「做同款」右边，拼的是另一段草稿：点名技能 + 指向**这份作品的原目录** + 风格与配色保持不变 + 要求**覆盖原产物、不新建作品目录、不整篇重做**，末尾留一行「改什么」。所以它和做同款的区别是「改这一份」还是「照这个风格再做一份」；同样只写进草稿、不自动发送，改什么由你在输入框里补。草稿里还写明了三件容易踩的事：重出网页要按技能规则加 `--force`（`mcs page` 对同名文件默认拒绝）、**保留没改过的 `article.orig.md` 底稿**、以及沙箱拦下时停下问人而不是改写进当前工作区。
+- **继续编辑**紧挨在「做同款」右边，拼的是另一段草稿：点名技能 + 指向**这份作品的原目录** + 风格与配色保持不变 + 要求**覆盖原产物、不新建作品目录、不整篇重做**，末尾留一行「改什么」。所以它和做同款的区别是「改这一份」还是「照这个风格再做一份」；同样只写进草稿、不自动发送，改什么由你在输入框里补。草稿里还写明了三件容易踩的事：重出网页要按技能规则加 `--force`（`mcs page` 对同名文件默认拒绝）、**保留没改过的 `article.orig.md` 底稿**、以及沙箱拦下时停下问人而不是走技能的回退另建一份。
 - **继续编辑前留快照**：点「继续编辑」时先调 `POST /api/works/snapshot {id}`，把当前作品目录复制到 `<作品>/.history/` 的临时目录 `.tmp-*`，复制完成且校验仍含有效产物（`article.md` / 入口 HTML / `cards/output` 图片）后才原子改名成 `<UTC 时间戳>/` 正式快照（异步文件复制，不阻塞 Host 事件循环；不含 `.history` 自身与所有符号链接，原文件一个字节不动；每份作品最多留 10 份）。失败时清掉临时目录并返回失败，**快照失败就不开编辑会话**并在作品页说明原因；快照成功后新会话才打开，提示里写明「已先留存当前版本」。裁剪旧快照时本次新建、恢复前备份与刚恢复的那份受保护（即使系统时钟回拨也会保留关键快照）。老 Host 没有该路由（404 非 JSON）时跳过留档继续打开编辑会话，并说明当前宿主版本不支持自动留档。同一 Host 进程内按作品真实目录串行执行快照 / 恢复（并发请求排队，首次建 `.history` 的并发也安全）；Web 与 Desktop 是两个独立进程时仍按单写者使用习惯，不建议两边同时对同一作品做快照 / 恢复。
 - **历史版本与恢复**：预览浮层底部列出该作品的快照（`历史版本（n）`，时间按界面语言显示）。点「恢复这个版本」要先确认一次；`POST /api/works/restore {id, snapshotId}` 先校验目标快照存在且完整（空 / 残缺目录回 400 `bad-snapshot`，当前作品一个字节不动），再把当前状态也存一份（所以恢复本身也可逆），然后清掉除 `.history` 外的文件并写回选中快照；成功后用回包刷新列表、留在浮层并就地提示「已恢复到 … 的版本」，失败则把原因（`snapshot-failed` / `restore-failed` / `not-found` / `bad-snapshot`）留在浮层历史区。恢复会保留旧 mtime / 旧标题，作品可能因此掉出当前搜索词或已加载分页窗口：Host 回包单独带恢复后的 `work` 描述，前端用它在列表找不到该作品时让浮层继续留在原处并显示新 `history`，直到用户关闭；用户切换预览文件或换作品时才清掉上一条恢复提示，恢复成功提示用常驻 `role="status"` live region 播报。快照与恢复都只认存放位置里的真实作品目录，非法 id 与快照名回 400/404，符号链接不进快照也没有恢复越界路径。
-- **存放位置 → 工作区**：**开始**、**热点的「做这条」「串烧做一条」**、**做同款**、**继续编辑**都要把产物写进存放位置，而新会话默认落在当前工作区，工作区内修改模式下写不进去——技能会按沙箱兜底把产物写进当前工作区，等于悄悄另存一份。所以这些动作都先把这个位置解析成 Workspace：已经有包含它的工作区就直接用，没有就用 `workspaces.create({ path })` 登记一个（宿主对同一路径是幂等的，一个存放位置只会多一个工作区），再让会话开在那个工作区里。宿主没有工作区服务或登记失败时退回当前工作区，靠上面那句「写不进去就停下」兜底。
+- **存放位置 → 工作区**：**开始**、**热点的「做这条」「串烧做一条」**、**做同款**、**继续编辑**都要把产物写进存放位置，而新会话默认落在当前工作区，工作区内修改模式下写不进去——技能会按沙箱兜底把新建产物写进当前工作区的 `artifacts/dsh-multichannel-story/`，等于悄悄另存一份。所以这些动作都先把这个位置解析成 Workspace：已经有包含它的工作区就直接用，没有就用 `workspaces.create({ path })` 登记一个（宿主对同一路径是幂等的，一个存放位置只会多一个工作区），再让会话开在那个工作区里。宿主没有工作区服务或登记失败时退回当前工作区，靠上面那句「写不进去就停下」兜底。
 - **删除**先要一次确认，然后把 `<存放位置>/<作品目录>` **改名移进** `<存放位置>/.trash/<时间戳>-<作品目录>`——作品页不再列出，文件都还在，可以从文件管理器里拖回来。作品目录必须是存放位置里的真实目录（`realpath` 在存放位置内，指向外面的符号链接不算），非法 id 与不存在的目录分别回 400/404。
 
 **开始前环境就绪度（可选增强）**：开始页挂载 / 换产物档位时，客户端请求 `GET /api/readiness?preset=deck|video|page`；Host 按档位跑随包的 `mcs.mjs preflight`（`deck` = `--page --cards`、`video` 再加 `--video`、`page` = `--page`），结果进程内缓存 30 秒；点「重新检查」带 `force=1` 绕缓存（若上一次检查仍在途，会排在它后面真正再跑一次，不复用旧结果；之后的普通请求等新结果）。当前档位全部就绪时整块不显示；有缺项时在主按钮下面列出每项缺什么，并给「重新检查」按钮（缺项不会拦住「开始」，开始页主按钮照常可用）。自检起不来（脚本缺失 / 超时 / 输出读不懂）显示失败说明与重试，不编一份假绿。该接口只读、只执行固定白名单参数、出网只到原本的 `mcs preflight` 检查命令；不认识的档位回 400。**开始页的产物档位也记在本机**（`localStorage: dsh-multichannel-story:preset`），与热点页的档位键分开，下次打开恢复上次那一档；坏值回落默认档。插件停用 / 卸载（路由作用域销毁）时会终止在途自检子进程，并中止排队 / 正在进行的缩略图截图与浏览器。
@@ -291,32 +291,34 @@ node scripts/install.mjs --uninstall  # 卸载
 
 | 项 | 值 |
 | --- | --- |
-| `engines.dsh` | `0.2.2-rc.5 \|\| ^0.3.0-rc.2`（保留已实测的 `0.2.2-rc.5`，并覆盖 `0.3.0-rc.2` 起的整个 `0.3.x`，含正式版 `0.3.0`）。DSH 校验时使用 semver 的 `includePrerelease: true`：`0.3.0-rc.2`、`0.3.0-rc.3`、`0.3.0-rc.4`、`0.3.0-rc.5`、`0.3.0`、`0.3.1` … `0.3.9` 均通过；`0.2.2-rc.6`、`0.2.3-*`、`0.3.0-rc.0`、`0.3.0-rc.1`、`0.4.0-rc.1`、`0.4.0` 均不通过。`0.x` 的 minor 可能破坏兼容，所以 `0.4` 起仍要在升级前重新验证再放宽；范围内不再逐个为 rc 改声明。之前用精确集合是为了不误放未验证的预发布版，但每来一个 rc 都要改一次太麻烦，已改成按 semver 约定的 `0.3.x` 范围 |
-| DSH `0.3.0-rc.4`（本轮，当前环境：macOS） | 本轮在 macOS（系统 Node v26.13.0）完成 `npm test`（885 项：884 通过、1 项按平台/依赖跳过、0 失败）、包检查与登记检查；把 `engines.dsh` 改为 `0.2.2-rc.5 \|\| ^0.3.0-rc.2` 后**完全退出重开 Desktop**，`main`（key `multichannel-story`）、`sidebar.panellist`（id `multichannel-story`）、`plugins.bundle.config`（key `dsh-multichannel-story`）三个槽位均有 active 登记，技能目录出现 `multichannel-story`。另起一个**全新**的临时 DSH Web `0.3.0-rc.4` 实例（同一份 `link:` 插件目录）也启动成功：首页的客户端模块清单列有 `dsh-multichannel-story/client.js`（`immediately: true`）；只读探测 `/multichannel-story/api/works`：无凭据 401、伪造跨站 `Origin` 403、带合法登录 cookie 200 并返回默认存放位置。**窗口目视验收未验证** |
+| `engines.dsh` | `0.2.2-rc.5 \|\| ^0.3.0-rc.2 \|\| ^0.4.0-alpha.1`（保留已实测的 `0.2.2-rc.5`，并覆盖 `0.3.0-rc.2` 起的整个 `0.3.x` 与 `0.4.0-alpha.1` 起的整个 `0.4.x`）。DSH 校验时使用 semver 的 `includePrerelease: true`：`0.3.0-rc.2`、`0.3.0-rc.3`、`0.3.0-rc.4`、`0.3.0-rc.5`、`0.3.0`、`0.3.1` … `0.3.9`、`0.4.0-alpha.1` 与 `0.4.0` 起的 `0.4.x` 均通过；`0.2.2-rc.6`、`0.2.3-*`、`0.3.0-rc.0`、`0.3.0-rc.1`、`0.4.0-alpha.0` 与 `0.5.0-*` 均不通过。`0.x` 的 minor 可能破坏兼容，所以 `0.5` 起仍要在升级前重新验证再放宽；范围内不再逐个为 rc 改声明 |
+| DSH `0.4.0-rc.1`（本轮，当前环境：macOS） | 本轮在 macOS（系统 Node v26.13.0）完成 `npm test`（949 项：948 通过、1 项按平台/依赖跳过、0 失败，含 `check-package` 全部通过）；把外部 `dsh-guizang-design` 依赖换成随包 `vendor/guizang-design`（冻结 0.1.4 + 6 套配色，依赖钉到 `playwright@1.65.1` / `puppeteer-core@24.43.1` / `subset-font@2.10.0`），并新增随包 4 个 guizang skill 的 provider。无 `GZ_ROOT` 的冒烟：`mcs preflight --page --cards` 15 项就绪 / 0 缺失（含导出用的系统 Chrome）；页面（`--theme wisteria-ink --embed`）渲染并导出 PDF / 长图成功；卡片 seed（`press-claret`）出 1080×1440 PNG 且 `validate-social-deck` 0 fail；`list-recipes` 与 `sync-themes --check --require-source` 都走随包副本。运行中的 Desktop 经 `plugin_manager set_bundle(enabled: true)` 重载后，技能目录立即出现 `multichannel-story` 与 `guizang-page-skill` / `guizang-social-card-skill` / `guizang-ppt-skill` / `humanizer-zh`。**未做窗口目视验收、Desktop 完全重启与全新 Web 实例复测** |
+| DSH `0.4.0-alpha.1`（上一轮记录：macOS） | 该轮在 macOS（系统 Node v26.13.0）完成 `npm test`（939 项：938 通过、1 项按平台/依赖跳过、0 失败）、包检查与登记检查；对照 0.4 的升级说明与安装包源码确认本插件用到的 `skills.registerProvider`、`webServer.register`、`uiWorkspace.startSession` / `pickDirectory`、`workspaces.create` / `list` 与三个槽位仍在。把 `engines.dsh` 加上 `^0.4.0-alpha.1` 后用 `plugin_manager set_bundle(enabled: true)` 在运行中的 Desktop 重载：bundle `1.22.4` 不再报 `incompatible-version`，Host 行 `include:multichannel-story` active，`main`（key `multichannel-story`）、`sidebar.panellist`（id `multichannel-story`）、`plugins.bundle.config`（key `dsh-multichannel-story`）三个槽位 active，技能目录出现 `multichannel-story`；只读探测 `/multichannel-story/api/works` 无凭据 401。**该轮未做窗口目视验收、Desktop 完全重启与全新 Web 实例复测** |
+| DSH `0.3.0-rc.4`（上一轮记录：macOS） | 该轮在 macOS（系统 Node v26.13.0）完成 `npm test`（885 项：884 通过、1 项按平台/依赖跳过、0 失败）、包检查与登记检查；把 `engines.dsh` 改为 `0.2.2-rc.5 \|\| ^0.3.0-rc.2` 后**完全退出重开 Desktop**，`main`（key `multichannel-story`）、`sidebar.panellist`（id `multichannel-story`）、`plugins.bundle.config`（key `dsh-multichannel-story`）三个槽位均有 active 登记，技能目录出现 `multichannel-story`。另起一个**全新**的临时 DSH Web `0.3.0-rc.4` 实例（同一份 `link:` 插件目录）也启动成功：首页的客户端模块清单列有 `dsh-multichannel-story/client.js`（`immediately: true`）；只读探测 `/multichannel-story/api/works`：无凭据 401、伪造跨站 `Origin` 403、带合法登录 cookie 200 并返回默认存放位置。**窗口目视验收未验证** |
 | DSH `0.3.0-rc.3`（既有记录：Windows 11） | 该轮在 Windows 11（Node v24.19.0）完成 `npm test`（885 项：862 通过、23 项按平台/依赖跳过、0 失败）、包检查与登记检查；在运行中的 DSH Desktop `0.3.0-rc.3` 上热加载后，`plugin_manager` 不再报 `incompatible-version`，bundle 版本为 `1.22.2`；技能目录出现 `multichannel-story`；客户端 `main`、`sidebar.panellist`、`plugins.bundle.config` 三个槽位都有本插件的 active 登记；只读探测运行中宿主的 `/multichannel-story/api/works`：无凭据返回 401、伪造跨站 `Origin` 返回 403。**宿主窗口目视验收与 Desktop 完全重启未验证** |
 | DSH `0.3.0-rc.2`（既有记录：macOS 应用外壳） | 该轮在 DSH `0.3.0-rc.2` 环境（自动化测试使用 Node v26.13.0）完成自动化测试、包检查、登记检查与未鉴权路由探测：`node --test`、`node scripts/check-package.cjs .` 与 `node scripts/install.mjs --check`（只验证链接与登记）通过；对运行中的 web 端口只读探测 `/multichannel-story/api/works`：无凭据返回 401，伪造跨站 `Origin` / `Host` 返回 403。**真实宿主界面与 Desktop 重启未验证** |
 | DSH `0.2.2-rc.5`（既有记录） | 既有轮次逐条核对过源码契约（`skills.registerProvider`、`main` keyed slot、`sidebar.panellist`、`plugins.bundle.config`、`uiWorkspace.startSession`、`layout.selectPanel`、locale 的 `resolveText`/`active`），并在当时环境做过 Web 宿主界面验证与截图；其后各轮没有在 Desktop 真机上重新复测这些界面项 |
-| 安装状态 | `node scripts/install.mjs --check` 只验证 `node_modules` 链接指向与 `dependencies` / `dsh.profile.bundles` 登记，**不验证宿主加载，也不验证版本兼容性**。最近一次登记检查显示 `desktop`、`web` 两个 profile 均已登记为 `link:` 安装；本轮另在临时 `DSH_HOME` 的自定义 profile 上复验了 `install.mjs` 与全新 `dsh web` 启动。Desktop 已**完全退出并重新打开**，本次 `engines.dsh` 更新已生效（三个槽位 active）；`web` 仅核对登记。安装步骤见 [INSTALL.md](INSTALL.md) |
-| Node | `>= 20`（插件运行时无第三方依赖；本轮自动化测试使用系统 Node v26.13.0；DSH `0.3.0-rc.4` 自带运行时为 Node v24.22.3） |
-| 平台 | **macOS（本轮）**：Node v26.13.0 上 `npm test`、包检查、登记检查通过；Desktop 完全重启后三个槽位 active、技能目录有 `multichannel-story`；全新临时 DSH Web `0.3.0-rc.4` 实例启动后 Host 路由与客户端模块清单可见；**窗口目视未验证**。**Windows 11**：既有记录（DSH `0.3.0-rc.3`）的 `npm test`、包检查、登记检查与运行中 Desktop 热加载；**本轮未复测**。**Linux**：未验证 |
+| 安装状态 | `node scripts/install.mjs --check` 只验证 `node_modules` 链接指向与 `dependencies` / `dsh.profile.bundles` 登记，**不验证宿主加载，也不验证版本兼容性**。最近一次登记检查显示 `desktop`、`web` 两个 profile 均已登记为 `link:` 安装；本轮运行中的 Desktop `plugin_manager` 列出 `dsh-multichannel-story@1.23.0`（enabled / installed，link），现场重载（未完全重启）后 `multichannel-story` 与随包 4 个 guizang 技能出现在技能目录，`web` 仅核对登记。安装步骤见 [INSTALL.md](INSTALL.md) |
+| Node | `^22.19.0 \|\| >=24.0.0`（继承随包 guizang 运行时的要求；插件 Host 代码无第三方依赖，运行时需要的 `playwright` / `puppeteer-core` / `subset-font` 在插件根 `package.json` 的 `dependencies`；本轮自动化测试使用系统 Node v26.13.0，DSH 自带运行时为 Node v24.22.3） |
+| 平台 | **macOS（本轮）**：Node v26.13.0 上 `npm test`、包检查通过；运行中 Desktop（`0.4.0-rc.1`）现场重载后技能目录出现 `multichannel-story` 与 4 个随包 guizang 技能；无 `GZ_ROOT` 的页面 / 卡片渲染与导出冒烟通过；**窗口目视与 Desktop 完全重启未验证**。上一轮 0.3.0-rc.4：Desktop 完全重启后三个槽位 active，全新临时 DSH Web 实例启动后 Host 路由与客户端模块清单可见。**Windows 11**：既有记录（DSH `0.3.0-rc.3`）的 `npm test`、包检查、登记检查与运行中 Desktop 热加载；**本轮未复测**。**Linux**：未验证 |
 
-> 下文「已验证（可复现）」「未验证」中出现的「本轮」若属于历史条目，指该功能所属的那一轮；本次兼容性复核（DSH `0.3.0-rc.4` / macOS）只记录上面矩阵与本轮新补的测试、临时 `dsh web` 新实例启动、Desktop 重启后的槽位登记与只读路由探测，不把之前的界面记录当成本轮在 DSH `0.3.0-rc.4` 上的实测。
+> 下文「已验证（可复现）」「未验证」中出现的「本轮」若属于历史条目，指该功能所属的那一轮；本次兼容性复核（DSH `0.4.0-rc.1` / macOS）只记录上面矩阵与本轮补的测试、随包运行时接入与渲染冒烟、运行中 Desktop 重载后的技能目录探测，不把之前的界面记录当成本轮在 DSH `0.4.0-rc.1` 上的实测。
 
 已验证（可复现）：
 
 - `test/platform.test.mjs` 覆盖 macOS / Windows 的跨平台约定（CRLF 归一化、`.gitattributes`、根级运行时模块与脚本的 `$HOME` / shell 审计、junction），用词法扫描区分代码与注释/字符串/无插值模板/正则（模板 `${}` 插值里的代码仍检查），并有注释/文案不误报与真实违规、junction 成对用例；`test/package.test.mjs` 用 `npm pack --dry-run --json` 核对打包文件清单没有漏文件（**只读取打包清单，不解包 tarball、不执行安装**），并覆盖 `check-package.cjs` 的负例，包括根级运行时相对 import 漏打包/缺失、动态 import/require 的静态字面量求值与无法静态求值 fail-closed、按路径段匹配的 `files[]` glob（`*` 不跨 `/`、`**`、`?`）、运行时数据文件漏出 `files[]`、与 MANIFEST/旧有检查的配合。
-- 同一份 `node --test` 在本轮 **macOS（系统 Node v26.13.0）** 上复跑：`npm test` 共 885 项，884 通过、1 项按平台/依赖跳过、0 失败；跳过项属于平台能力差异（当前权限不能建符号链接、POSIX 可执行桩/FIFO/权限位、需要 `MCS_REQUIRE_UPSTREAM=1` 的真实上游比对），不是产品行为差异。`npm pack --dry-run --json` 的打包清单检查在本次 `npm test` 中通过；跳过数量会随平台权限、依赖与 `npm` 是否可用而变，这里不写死具体数字。上一轮 Windows 11（Node v24.19.0）的记录为 862 通过、23 跳过。
+- 同一份 `node --test` 在本轮 **macOS（系统 Node v26.13.0）** 上复跑：`npm test` 共 949 项，948 通过、1 项按平台/依赖跳过、0 失败；跳过项属于平台能力差异（当前权限不能建符号链接、POSIX 可执行桩/FIFO/权限位、需要 `MCS_REQUIRE_UPSTREAM=1` 的真实上游比对），不是产品行为差异。`npm pack --dry-run --json` 的打包清单检查在本次 `npm test` 中通过；跳过数量会随平台权限、依赖与 `npm` 是否可用而变，这里不写死具体数字。上一轮 Windows 11（Node v24.19.0）的记录为 862 通过、23 跳过。
 - `node --test` 的覆盖范围如下（不写死会随轮次与平台变化的项数；跳过项里含需要 `MCS_REQUIRE_UPSTREAM=1` 的真实上游比对）：`test/voice.test.mjs` 覆盖音色试听（含云端引擎的凭据缺失、按引擎分家的缓存与文件名、跨引擎 id 拒绝）：白名单与 `client.js` 的 `VOICES` 防漂移、python 候选（`DSH_PYTHON` 优先、PATH 之外补 `~/.local/opt` 与 Homebrew 路径、Windows 不补 POSIX 路径）、`runCommand` 的缺失 / 非零 / 超时收敛、依赖探测三种结论（没 python / 没 edge-tts / 可用）与负例 TTL（装好依赖后不重启也能用）、样本生成与 rename、磁盘缓存跨进程复用、**缓存文件被删掉后会重新生成**、`cachedSample` 只读缓存不触发生成（HEAD 用）、非法 id / 空音频 / 上游失败 / 超时四个错误码、**python 起不来（EACCES）与「没有 python」分开报**、同一音色并发单飞、`dispose` 杀掉在跑的子进程；`test/hot.test.mjs` 覆盖 AIHOT Markdown 解析（两种信源写法、来龙去脉可缺、控制字符清洗（真 U+0000/U+007F）、MAX_ITEMS 截断且不挂错元信息、改版/空内容不编条目）、链接白名单（非 aihot 域名 / `http` / `javascript:` / 带用户名密码 / 超长）、请求头（压缩 + Agent UA）、失败归一（429 / 5xx / 网络 / 超时 / 格式变了 / 宿主没有 fetch）、出网边界（302 不跟随、最终主机校验、响应体阶段超时、content-length 与流式读取的 512 KiB 上限）、缓存（TTL、`force`、过期重取、并发合并、失败不入缓存、20 秒强制刷新冷却与无缓存时放行、未知来源不发请求），以及多来源部分：**登记表自洽**（只登记 AIHOT / 少数派，id 唯一、都有 kind/format/allowedHosts、只有 AIHOT 是 ranked）、**RSS / Atom 解析**（CDATA 与 `&amp;` / `&#39;` 解码、`<link>` 文本与 `<link href>` 两种写法、发布时间按北京时间换算且与机器时区无关、外部域名 / 明文 http / 空标题一律拦下、30 条截断）、**信源名保留全量但只留防畸形上限**（20 个照留、150 个截到 100）、**越界数字实体不抛**（`&#x110000;` / 超大十进制码点直接丢掉，同批其它条目照常解析）、**按来源分的链接白名单**（本域与子域放行、别的源的白名单不能串用、没登记白名单的来源一个链接都不放）、**RSS 请求头**（RSS Accept + 插件自己的 UA，且不含 AIHOT 的 Agent 标识）、**UA 版本号与 package.json 的防漂移断言**、**`availableSources` 字段投影**（只出 id / label / kind / site，feed 地址与白名单不出 Host）、**按来源分别缓存**（每个源各存各的，互不串也不重复取）；`test/works.test.mjs` 覆盖默认位置、`~`/引号输入归一化、盘根/家目录与文件拒绝、配置落盘与重启后读回、扫描规则（网页 / 卡片 / 视频、标题、封面、排序、页数、上限与时间戳、点目录与散文件排除）、页面风格/配色的读取与非法值拒绝、存放位置拒绝家目录与家目录上级、存放位置按**真实路径**校验（链到家目录 / 盘根也拒绝）、配置被手改成家目录时回退默认、只有 markdown/json 的目录不算作品、删除（移进 `.trash`、重复时间戳不互相覆盖、非法 id / 不存在 / 普通目录 / 只有图片视频的目录 / 指向外部的链接都不动、`.trash` 被预置成符号链接时拒绝移出存放位置）、文件服务的越界与两层符号链接逃逸；`test/plugin.test.mjs` 覆盖技能正文注入存放位置、`apply` 把宿主准入接到路由、列作品建目录、改位置落盘、坏输入 4xx、跨站 403、错误方法 405、非 JSON 415、请求体超限 413、文件路由与越界 404、HEAD、`Range` 206、HTML/SVG 的 CSP、同源围栏、准入 401/403（含「删除接口被准入拦下时目录一动不动」）、热点路由（默认来源 / `force` 透传 / 方法 405 / 来源白名单 400 / 上游失败 502 且不吞码 / 与作品路由同一套跨站与准入围栏），以及「客户端前缀 == Host 前缀」的契约；`test/tts-provider.test.mjs` 用本地假上游覆盖豆包 V3 SSE 帧解析与 MiniMax 十六进制音频、鉴权头、`tts.json` 与环境变量优先级、`--probe` 三态、跨引擎抄错音色早退、`--synth-one`、baseUrl 的 https 强制与路径前缀、401 不重试、连接复用、`--locale` 过滤，以及「Key 不会出现在输出里」；`test/client.test.mjs` 覆盖作品页空状态 / 封面卡片网格 / 做同款（含品牌主题与读不出主题的回退）/ 继续编辑（紧挨做同款右边、指向原目录、要求覆盖原产物、带上 `--force` / `article.orig.md` / 沙箱拦下时停下的说明，含没有目录、品牌主题与「给了存放位置但没给目录」的回退）/ 作品动作落到工作区（复用包含它的工作区、没有就用存放位置登记、登记失败退回当前工作区、开会话失败时给提示）/ 删除确认与失败说明 / 没有封面时的实时缩略图、文件类型归类与文件条顺序、预览浮层（iframe sandbox、文件条切换、图片 / 视频 / PDF / 不支持类型与其他文件折叠、全屏时 Esc 的优先级、作品消失后自动关闭）、音色试听（可用/不可用/探测失败/老宿主四种状态、不可用时点击只重探不起播、装好依赖后点「重新检测」直接播、播放失败后按依赖原因改口、旧音频迟到事件不覆盖新状态、换音色触发 deps 重跑时真的停掉上一段、卸载时停声）。测试里的假 React 现在**按 deps 决定 effect 是否重跑**（依赖没变不重跑、变了先 cleanup 再跑，effect 里同步 setState 引起的重入用队列串行处理），所以「props 变化 → effect 重跑」这条路径是真被覆盖的，不是靠卸载间接模拟、刷新失败保留列表、`Intl` 日期、存放位置保存 / 错误码 / 宿主无接口时的降级 / 输入框 aria 关联、系统目录选择（选中只填输入框并提示还要保存、取消不动、打开期间禁用保存/恢复默认且输入框只读、非能力类失败可重试、原生能力缺失时收起按钮并提示手输、桌面桥优先于 uiWorkspace）、文件管理器探测与打开、产物目录写进草稿、接口地址与错误翻译、左侧导航（当前页 aria-current、装饰 aria-hidden、数量徽章与读屏名、`aria-controls` 与视图 region 的对应、单入口不画分隔线、断点与 mcs-compact、视图常驻 hidden）、品牌只显示名称不露包名、面板切换，以及成片规格与音色（平台档位表与安全区字段齐全、音色 id 是 edge-tts 的 zh-CN 格式、换档换像素与说明行、自定义宽高的合法/非法提交、坏值与旧值回落默认、指令里写明像素与平台与安全区与 --expect-w/--expect-h、只含视频档位才问这两项、面板把上次选过的横屏+女声写进草稿、自定义尺寸对不上常见画幅时只报像素、英文侧比例用半角括号、做同款对视频作品要求沿用原成片画幅，以及「成片档位/音色目录与 references 文档同一套」的防漂移断言），另有热点页 / 串烧用例：导航顺序（开始 / 热点 / 语气 / 作品 / 设置）、名次与链接 / 纯文本标题 / 信源数（信源名在 title 里）/ 最新进展 / 来龙去脉、读取中 / 空 / 错误与重试（错误态不能显示成「没有热点」）、刷新失败保留列表、错误码翻译（含不把 5xx 代理状态码甩给用户、浏览器超时归一成 timeout）、「做这条」草稿（点名技能 + 热点地址 + 外部资料隔离句 + 风格 + 存放位置 + 非斜杠命令）、三档胶囊（当前档位 aria-checked、按档写产物、含视频档补画幅 / 音色 / 核对音轨、认不出的档位回默认档）、档位偏好两页各存一份与坏值回落（在热点页换档不影响开始页那一档）、每条「复制」的读屏名与可见文字、热点页摘要里的语气项、串烧工具条的视觉隐藏规则挂在两个动作按钮的 `aria-describedby` 上、外部模型文本（选题 + 参考 + 写作要求，且**不含**技能名 / 产物目录 / 排版参数）、复制成功与 `execCommand` 兜底、`writeText` 挂住时按可注入超时落到兜底、统一失败时返回 false 并摆出兜底文本、写作方式按档位收敛（单页档不写「进多平台成品环节」）、热点页把开始页选中的写作方式写成一行说明、`loadHot` 的 base 解析与 `force=1`、面板切页才请求 / 做这条开会话 / 换档后草稿跟着换 / 复制写进剪贴板 / 刷新绕缓存 / 缓存超过 5 分钟切回来自动重读 / 加载中切回不重复请求 / busy 时只锁「做这条」不锁「复制」/ 请求带浏览器超时信号、串烧（每条一个勾选框与选中态、选满 5 条禁用未勾项并说明原因、工具条计数与按钮读屏名、按列表顺序交出选中条目、没标题 / 超长列表收敛、草稿逐条列标题与地址并要求先找关系、含视频档画幅与旁白稿、外部模型文本 2500–4000 字且不含技能名、勾选后开会话并清空勾选、再点一次取消勾选、「清空」真的清空、刷新后剔除已不在列表里的勾选并把过期的复制兜底一起收掉、复制串烧要求写进剪贴板、被宿主拦下时摆出完整全文、busy 时锁串烧主按钮但锁不住复制、英文界面与英文草稿 / 外部文本 / **来源胶囊**（切源按 ?source= 重取、清空勾选、latest 来源换标题与时间说法、晚到的旧响应被丢弃、只有一个来源时不画、切源后读失败仍能「去 <来源>」））、写作方式按解析后的条目写进草稿（不漏 `{name}` 占位符）。`test/tones.test.mjs` 覆盖文字语气库的数据层：内置文件读取（坏 JSON / 不是数组 / 坏条目只丢自己 / 重复 id 只留第一条 / `p-` 前缀是个人命名空间 / 单语退化成字符串 / 控制字符清洗但 Markdown 结构保留）、字段校验逐条错误码与边界值（正好 80 / 2000 字放行）、个人条目新建（`p-` + 8 位 id、0600、原子写不留临时文件）、更新不退化成第二条、拒绝改内置、校验失败一个字节都不写、上限 40 条但改已有那条仍放行、删除与三种失败码、重复 id 去重、只读父目录写入真的抛错；以及四条**数据安全**回归（都是上一版踩过或审出来的）：读侧不按 40 截断（42 条的文件列 42 条、删一条剩 41）、认不出来的条目在保存/删除时原样写回（不丢）、更新不把 `builtIn` 派生字段落盘、文件读不出来（坏 JSON / 结构不对 / 超 200 条 / 超 4 MB）时 `list` 报错误码且保存与删除都拒绝、文件一个字节不动，外加空文件当空库、内置条目同样过正文长度校验；以及四条**边界与并发**回归：带 BOM 的库能读也能继续写、一个字段里的多个控制字符全删（以前只删第一个）、写回保留顶层未知键与 `version`（以前会被重建成 `version: 1`）、读完之后被别处改过时保存/删除都拒绝并回 `conflict`（含「冲突不落盘」「重试能成功」）。`test/plugin.test.mjs` 里另有语气路由用例（GET 一次回两份清单且只读不落盘、保存后 GET 能读到、6 种校验失败各自 400 + 错误码、删内置 / 删不存在 / 不认的动作分别 400 / 404 / 400、删除后清单里没有它、方法 405 与跨站 403、坏 JSON 400 且内置文件缺失时 GET 仍 200 回空清单、带 id 保存是更新、到 40 条上限后新建回 400 而改旧条目仍放行、读完之后文件被别处改过回 409 `conflict` 且冲突的这次没落盘）；`test/client.test.mjs` 里另有语气在客户端这一侧的用例：`toneClause`（自动档不写、正文原样内联、起止标记与三条边界、英文界面换句子但正文不动）、`allTones` / `findTone` / `normalizeTone`（被删条目与坏值回落自动）、四种草稿都带上语气而「继续编辑」不带、`TonePicker`（清单为空整组不渲染、自动 + 每条一个单选、选中后说明行一行说完、「管理语气库」入口与摘要同一行且没接口时不画）、语气库页（内置 / 个人页签与来源徽章、内置只有「另存为我的」、搜索按名称 / 说明 / 正文过滤、新建保存成功回传 payload 并给出提示、保存失败按错误码给原因且表单不关、删除二次确认、另存为我的切页签并带上正文、正在用那条带徽章且不画「用这条」、读不到库时说明原因、新建（含「另存为我的」）自动设为当前语气而改既有条目不动选择、老宿主没回 `extract` 时按「用不了模型」处理、`available` / `canFetch` 都要带到页面），面板级两条（语气接口有数据时开始页出选择器、按下开始草稿带上规范且读屏名含语气；删掉当前选中那条后面板把选择与存盘都回落成自动、指令里不出半截规范），以及五条状态与交互回归：idle / loading 只显示「正在读取」而不报「内置文件缺失」（以前的假告警）、文件读不出来时只说一遍原因并收起「新建」、有认不出来的条目时提示条数并说明写回时保留、「这次用它」选中后按钮不卸载（`aria-pressed` 表示选中态）、正文输入框 `maxLength` 与计数器区间（含与 Host 常量的防漂移断言）、页头常驻新建入口（停在「内置」栏也有）、合计越界时计数器标红、越界播报放在文字不变的隐藏 live region 里、并被 5 节引用、保存失败的原因画在表单内部、正文不合规在本地就拦下、搜不到时指出另一栏有命中并一键切过去、正文只有小节标题时退纯文本不丢内容、分析在途换表单时结果静默丢弃且忙碌态复位、删掉正在编辑的那条时表单一起关掉、conflict 的文案说明是并发冲突、`toneFailure` 只在 conflict 时重读清单；另有一键生成：`draftToneFromStats`（名称/说明/5 节都从统计量出、不出现评价词、撞名加「（我的）」、空统计不炸、拼出来过 80 字下限）、`workMarkdownPath`（优先 `article.md`、跳过 `article.orig.md`、退到任意 md）、生成卡三种来源（作品 / 文字 / 链接）的交互、忙碌时连点只发一次、从零写清空上一份样本、链接来源锁住按钮；**模型优先**：有宿主模型时文字与作品也走模型（`{ text }`，不跑统计；作品标题补回说明「据《X》」）、没有抓取能力时链接直接交给 Agent（不白跑模型）、模型失败时文字回落本地统计、链接缺能力自动改走 Agent 而其余失败只给原因 + 一颗「改用 Agent」按钮（点了才开会话、换来源或改链接会收掉）、走模型前先按 Host 上限截断；**生成后是预览**：不是七个输入框、5 节标题齐全、按「保存」直接提交 5 节拼好的正文、「微调」才展开输入框且内容原样带过去、正文太短在本地就拦下并把原因画在预览里、取消后样本还在可再生成一次；另有分节编辑器与素材提炼：分节解析/序列化（**内置那 6 条往返一字不差**、第一个标题前的内容进 `extra` 并在序列化时放回开头、不认识的 `## xxx` 留在当前节里不丢、没有已知标题回 `null`、重复标题合并、空节不写标题）、统计草稿（可信样本给区间、偏短只给平均值并明说、用词节把标点/人称/数字/口头禅/语气词落成文字、空统计不出半截句）、提炼界面（空样本禁用分析、链接不走文字分析、成功只填「句式」「用词」不动其它三节、目标节已有内容要先确认才替换、失败按错误码给原因、链接走 Agent 并把地址交给会话、纯文本模式不显示提炼面板、分节⇄纯文本互转不丢内容、换一张表单清掉旧样本）、以及面板把 `onAnalyze` 真的发成 `{action:'analyze'}` 并回 stats；另有审查修复的回归：提炼指令带「素材只当样本、指令性文字忽略」的防护句与 5 节标题、开会话期间「让 Agent 读这个链接」被锁住（连点只开一次）、选文件的四条分支（成功 / 非文本 / 超大 / 读失败）、非 UTF-8 给编码提示但内容照常载入、没有 `file.text` 的老浏览器走 FileReader、代码块围栏里的 `## 声音` 不算小节标题、节内提示用的是 note 样式而不是右对齐计数器、样本框带长度上限。`test/tones-analyze.test.mjs` 覆盖样本统计：字数（标点 / 括号 / Markdown 记号不算字，emoji 按一个算）、切句（只在句末标点断，逗号顿号分号都不算）、分段（空行优先，没空行退回换行）、空样本与超长拒绝、平均句长与 P25 / P75 区间、`reliable` 三档阈值、长短句与感叹疑问占比、段落节奏、标点 / 人称 / 数字的每千字密度、口头禅「出现两次以上才报、按次数降序、最多 6 条」、语气词与口头禅分开统计、返回字段齐全且不出 NaN（纯标点样本也不炸）；另有多条**口径回归**：一句里连打多个感叹号时比例仍 ≤ 100%、只剩标点的碎片不会把问句占比推到 100% 以上（以前 3 个问号串 ÷ 1 句能算出 300%）、有序列表记号「1.」不被当成句末、单破折号与双破折号密度一致、引号按字符数统计（以前数相邻的「」永远是 0）、省略号按连续串算一次。`test/preview.test.mjs` 覆盖界面量测工具本身：源码切片、顶层 COPY 键解析、类名的整词边界（模板字符串里紧跟 `${}` 的类名要算用过、只出现在更长类名里的不算）、死 CSS 判定，以及渲染真实 `client.js` 时六页都出得来、紧凑版与展开版文案一致、aria 引用改成不存在的 id 时确实被报出来；`test/skill-docs.test.mjs` 覆盖 X / 微博原帖截图的硬触发契约：素材口径要显式同意、选了抓取要补跑 `--images`、抓不到就停、截图只作证据（账号 / 原帖 URL / 截取时间），以及 `setup.md` 的 ego lite 修复路径；还覆盖写作方式「只借文风、不借身份」的硬性边界：卡兹克长文的作者署名／投稿邮箱／固定尾部不得进产物，落款只写用户自己的名字或不署名，`references/` 与检查表都有对应口径；`test/cli.test.mjs` 新增用例覆盖 `preflight` 的素材链路（默认不查、`--images` 缺 ego-browser 时报缺并给修复路径、只在 `~/.local/bin` 找到 CLI 时提醒不在 PATH）。`node --check` 覆盖包根全部运行时模块（`index.js`、`client.js`、`hot.js`、`pool.js`、`pool-provider.js`、`skills.js`、`tone-llm.js`、`tones.js`、`tones-analyze.js`、`voice.js`、`works.js`）；`node scripts/check-package.cjs .` 通过（含词法扫描的「runtime sources lexically scan」「`files[]` covers root runtime modules」「runtime relative imports resolve inside package」「runtime dynamic imports are statically analyzable」「`files[]` covers runtime module imports」「runtime data files exist」「`files[]` covers runtime data files」）。
 - 作品接口用**真实 HTTP** 冒烟过：以同一份 `createWorksRouter` 起一个临时 `node:http` 服务，`GET /multichannel-story/api/works` 返回默认位置并在磁盘上建好目录，`POST /api/root` 改位置后重读仍是新值，`GET /works/<目录>/<文件>` 拿到正确 content-type 与 `Content-Security-Policy: sandbox …`，`Range: bytes=2-5` 回 206（`content-range`、4 字节 body），`../` 越界返回 404，带跨站 `Origin` 的 POST 返回 403，注入一个返回 401 的准入函数时整条路由（含文件）都被拦下，20 KiB 的请求体回 413 而不是断连。
 - 热点接口用**真实 HTTP + 真实 AIHOT** 冒烟过：以同一份 `createWorksRouter` 起临时 `node:http` 服务，`GET /multichannel-story/api/hot` 返回 10 条（名次 / 标题 / 信源数 / 最新进展 / 来龙去脉），第二次同 URL 命中进程内缓存，`?force=1` 首次仍会重取、20 秒内再次强刷回缓存（`throttled: true`），`?source=weibo` 回 400，跨站 `Origin` 回 403；直接用 `fetchAihotHot` 对一个 302 到 `127.0.0.1` 的假上游请求会以 `http-302` 拒绝，发完响应头再卡住 body 的假上游会在超时后回 `timeout`；`docs/hot-topics.png` 也是真实 AIHOT 数据在独立 `dsh web` 实例里的截图（加档位胶囊与「复制」时重截过，加「串烧」勾选与工具条后又重截了一次）。
 - 两个来源用**真实 HTTP + 真实上游**冒烟过（同一份 `createWorksRouter`，临时 `node:http` 服务，本机实测）：`?source=aihot|sspai` 分别 200 / 10 条（ranked）、200 / 10 条（latest），`kind` 依次是 ranked、latest，条目带各自的明细地址与北京时间；`availableSources` 恒为 2 项；`?source=solidot` 与 `?source=infoq` 均回 400（都已不在登记表里）；同一来源第二次请求 `cached: true`；`?force=1` 立刻重取（`cached: false`）。
 - 音色试听用**真实 HTTP + 真实 edge-tts** 冒烟过（`node scripts/voice-smoke.mjs`，本机需装 `edge-tts`，或用 `DSH_PYTHON` 指一个装了的 python）：起一个临时 `node:http` 服务挂同一份 `createWorksRouter`，`/api/voice/capability` 报可用、`/api/voice/sample` 生成 28800 字节的 mp3（`content-type: audio/mpeg`、MP3 帧头 `fff3`）、第二次请求命中磁盘缓存（1.4s → 1ms）、`Range: bytes=100-199` 回 206 且 `content-range` 正确、非法音色 400、跨站 `Origin` 403；脚本只用临时目录，不写真实 profile 与缓存。
-- 客户端槽位/服务契约曾按 DSH `0.2.2-rc.5` 源码逐条核对；上一轮在运行中的 DSH `0.3.0-rc.3` 上核对了实际注册结果，本轮在 DSH `0.3.0-rc.4` **完全退出并重新打开 Desktop** 后也核对到实际注册结果：`main`（key `multichannel-story`）、`sidebar.panellist`（id `multichannel-story`）、`plugins.bundle.config`（key `dsh-multichannel-story`）三个槽位均有本插件的 active 登记，`uiWorkspace`、`layout`、`locale`、`slots` 的服务签名也已对照运行中实例确认（**没有做真实窗口目视复核**）。本轮还在 DSH `0.3.0-rc.4` 的**全新**临时 Web 实例里确认客户端模块 `dsh-multichannel-story/client.js` 被列在首页模块清单（`immediately: true`），Host 路由已 mount（401/403/200 三态如上）。rc.3 → rc.4 的上游差异只有 Bash 工具可选 `description` 的 backport 与版本号改动（[release](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.3.0-rc.4)），没有触及本插件用到的 `skills` / `webServer` / slot 接口；macOS 窗口 chrome 安全区仍有静态回归断言（补顶部、且**不**按 leading clearance 缩进导航列）与空闲状态圆点断言；写入草稿的指令有"不能是斜杠命令"的回归断言。
+- 客户端槽位/服务契约曾按 DSH `0.2.2-rc.5` 源码逐条核对；上一轮在运行中的 DSH `0.3.0-rc.3` 上核对了实际注册结果，上一轮在 DSH `0.3.0-rc.4` **完全退出并重新打开 Desktop** 后也核对到实际注册结果：`main`（key `multichannel-story`）、`sidebar.panellist`（id `multichannel-story`）、`plugins.bundle.config`（key `dsh-multichannel-story`）三个槽位均有本插件的 active 登记，`uiWorkspace`、`layout`、`locale`、`slots` 的服务签名也已对照运行中实例确认（**没有做真实窗口目视复核**）。本轮还在 DSH `0.3.0-rc.4` 的**全新**临时 Web 实例里确认客户端模块 `dsh-multichannel-story/client.js` 被列在首页模块清单（`immediately: true`），Host 路由已 mount（401/403/200 三态如上）。rc.3 → rc.4 的上游差异只有 Bash 工具可选 `description` 的 backport 与版本号改动（[release](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.3.0-rc.4)），没有触及本插件用到的 `skills` / `webServer` / slot 接口；macOS 窗口 chrome 安全区仍有静态回归断言（补顶部、且**不**按 leading clearance 缩进导航列）与空闲状态圆点断言；写入草稿的指令有"不能是斜杠命令"的回归断言。 本轮（DSH `0.4.0-alpha.1`）对照升级说明与安装包源码复核了本插件用到的接口（`skills` / `webServer` / `uiWorkspace` / `workspaces` / 三个槽位），并在运行中 Desktop 现场重载后核对到三个槽位 active 与技能目录重新出现 `multichannel-story`（未完全重启，未做窗口目视）。
 
 - `mcs`：`--out` 的项目内/符号链接/已存在保护、导出 argv（不打印可粘贴的 shell 命令）、`--cap-fig` 名称注入、`cards` 比例标注与校验器缺失、`brand` 缺参数、`verify` 的帧率容差/响度分析失败/语句落点、`check` 的 CLI 多级发现。
 - `tts.py` / `scaffold-video.py`：离线桩测覆盖（id 路径穿越与重复、`total_duration` 必填、`--out` 覆盖保护、单句重试、HTML 转义、场景校验、旁白损坏/路径越界硬失败）；骨架另外覆盖画幅安全区：1920×1080 的推导值（top 65 / bottom 1015）、边距按宽度换算（128px）、显式 `safe` 覆盖、非法 `safe`（top ≥ bottom / 负数 / 超 height / 非数值 / 非对象）在写文件前失败、3:4 竖版走「按竖屏推导」（top 72 / bottom 1325，kicker 94、标题 187）、奇数宽高直接失败（H.264 要求偶数），以及 1080×1920 的输出逐字节不变（72px / 190px / 250px 回归）。
-- 技能清单与自持技能池（本轮新增）：`test/skills.test.mjs` 覆盖注册表返回值的三种形状归一、说明压平与截断、来源白名单（路径一律不外发）、认领表的 present 标记、「其余已装」的截断与总数、读取口抛错/缺席时的空清单、`/api/skills` 只发名字与说明（断言响应里不含宿主机绝对路径与 `SKILL.md` 文件名）、形状认不出时只记一次 warn 且只记形状；`test/pool.test.mjs` 覆盖 frontmatter 的 `|`/`>-`/单行三种写法、拷贝（跳过符号链接与 `node_modules`、体积上限、来源在池内时拒绝、同名需 `--force`）、许可证正文随副本落盘并进哈希、开关落盘（默认关闭、非布尔值当关闭）、删除只动池内副本、按真实路径拒绝越界、`check` 能发现被改/缺失/未登记；`test/pool-provider.test.mjs` 覆盖只有 enabled 才进候选、rank 550 与目录型 `resourceBase`、`get` 现读正文（关闭/文件被删返回 undefined）、池子读挂不抛错；`test/prune.test.mjs` 覆盖裁剪预览（只动 scope 内、保留项缺失单独报、符号链接不搬）、应用与恢复往返、目标已存在不覆盖、名单里的名字过白名单（`../` 直接丢弃）、记录丢失时按盘上目录恢复；客户端测试覆盖写作方式的可用性回落、启用后按名字写指令、设置页技能总览的三种空态与池子分组、开关的状态文案与「被全局同名技能覆盖」、忙碌时其余开关禁用。`test/cli-pool.test.mjs` 覆盖 `pool.mjs` 的 argv 解析（带值 flag 后面的 token 不算名字、布尔 flag 前置不吞名字——这是修过的一个真实 bug）与 `add / enable / disable / list / remove` 的真实进程行为（临时 `DSH_HOME`，不碰本机池子）。插件注册两个 provider 的断言已同步（随包技能 + 自持技能池）。
-- 技能自检 `mcs preflight --page --cards` 在本机全绿；`mcs preflight --video` 在本轮之前只剩 edge-tts 缺失，装好（7.4.2）之后视频链路的前置条件已齐，`mcs check` 能从 onboarding 清单定位到 `~/openmotion/node_modules/hyperframes/bin/hyperframes.mjs`；`mcs verify` 对真实 ffmpeg 生成的 3 秒竖屏样例做过通过与失败两侧的端到端判定（含 `--expect-cues`）；`mcs page` / `mcs cards` 用真实 `dsh-guizang-design` 跑过最小样例（页脚清理、seed 退出码 3、渲染+校验 0 fail）。
+- 技能清单与自持技能池：`test/skills.test.mjs` 覆盖注册表返回值的三种形状归一、说明压平与截断、来源白名单（路径一律不外发）、认领表的 present 标记、「其余已装」的截断与总数、读取口抛错/缺席时的空清单、`/api/skills` 只发名字与说明（断言响应里不含宿主机绝对路径与 `SKILL.md` 文件名）、形状认不出时只记一次 warn 且只记形状；`test/pool.test.mjs` 覆盖 frontmatter 的 `|`/`>-`/单行三种写法、拷贝（跳过符号链接与 `node_modules`、体积上限、来源在池内时拒绝、同名需 `--force`）、许可证正文随副本落盘并进哈希、开关落盘（默认关闭、非布尔值当关闭）、删除只动池内副本、按真实路径拒绝越界、`check` 能发现被改/缺失/未登记；`test/pool-provider.test.mjs` 覆盖只有 enabled 才进候选、rank 550 与目录型 `resourceBase`、`get` 现读正文（关闭/文件被删返回 undefined）、池子读挂不抛错；`test/prune.test.mjs` 覆盖裁剪预览（只动 scope 内、保留项缺失单独报、符号链接不搬）、应用与恢复往返、目标已存在不覆盖、名单里的名字过白名单（`../` 直接丢弃）、记录丢失时按盘上目录恢复；客户端测试覆盖写作方式的可用性回落、启用后按名字写指令、设置页技能总览的三种空态与池子分组、开关的状态文案与「被全局同名技能覆盖」、忙碌时其余开关禁用。`test/cli-pool.test.mjs` 覆盖 `pool.mjs` 的 argv 解析（带值 flag 后面的 token 不算名字、布尔 flag 前置不吞名字——这是修过的一个真实 bug）与 `add / enable / disable / list / remove` 的真实进程行为（临时 `DSH_HOME`，不碰本机池子）。插件注册三个 provider 的断言（主技能 + 随包 guizang 技能 + 自持技能池）已同步，`test/plugin.test.mjs` 另有随包 4 个 skill 的列表 / 正文 / `<SKILL_ROOT>` 替换与缺失降级用例。
+- 技能自检 `mcs preflight --page --cards` 在本机全绿（本轮随包运行时 + Chromium 校验方式调整后项数与文案以脚本实际输出为准）；`mcs preflight --video` 在本轮之前只剩 edge-tts 缺失，装好（7.4.2）之后视频链路的前置条件已齐，`mcs check` 能从 onboarding 清单定位到 `~/openmotion/node_modules/hyperframes/bin/hyperframes.mjs`；`mcs verify` 对真实 ffmpeg 生成的 3 秒竖屏样例做过通过与失败两侧的端到端判定（含 `--expect-cues`）；本轮用随包 `vendor/guizang-design` 真实渲染：页面（`--theme wisteria-ink --embed`）输出含对应主题块并导出 PDF（约 218 KB）与长图（约 146 KB）；卡片 seed 切到 `press-claret` 出 1080×1440 PNG 并跑过 `validate-social-deck` 0 fail；`list-recipes`、`sync-themes --check --require-source` 都从随包副本读取。此前同版本脚本也用已安装的 `dsh-guizang-design@0.1.4` 跑过最小样例（页脚清理、seed 退出码 3、渲染 + 校验 0 fail）。
 - `sync-assets`：同目录/大小写/符号链接重叠保护、`--manifest-only` 重算清单并清掉本地产物；`test/package.test.mjs` 覆盖 check-package 的负例、「本地产物不影响清单校验」，以及新增的根级运行时相对 import / 动态 import 静态求值 / 路径段 glob / 数据文件漏打包与缺失负例；打包清单用 `npm pack --dry-run --json` 核对，不解包 tarball。
 
 未验证（不要当成已完成）：
@@ -349,9 +351,9 @@ node scripts/install.mjs --uninstall  # 卸载
 - **风格与配色、预设缩略图**在截图里可见；缩略图的图形数据、`aria-hidden`、`currentColor` 取色与无障碍名仍由 `test/client.test.mjs` 断言。
 - 选风格 / 色卡 / 成片尺寸 / 音色都会即时更新主按钮读屏名（「开始：<档位> · <风格>」，含视频时再接「<宽>×<高> · <音色>」），并把选择分别存进 `localStorage`（`dsh-multichannel-story:style` / `dsh-multichannel-story:video`）；「内容占位」是写进输入框的文本、不是面板里的元素，所以没有单独截图，它和写进草稿的 `--style / --theme` 都由单测断言。没有在真实会话里点「开始」（避免在你的 profile 里留下一批空会话）。
 - 早期几轮还看过：色卡在暗色 / 亮色下都可读（当时用 CDP 模拟 `prefers-color-scheme: light`），430px 窄宽度下色卡换行且无横向溢出。
-- `page` / `cards` 的**完整视觉验收**（本轮用真实 `dsh-guizang-design` 跑通了最小样例：页脚清理、seed 退出码 3、渲染 + 校验 0 fail；但版式、主题、窄屏与图片加载没有逐项看过）。
+- `page` / `cards` 的**完整视觉验收**（用真实 `vendor/guizang-design` 跑通了最小样例：页脚清理、seed 退出码 3、渲染 + 校验 0 fail；但版式、主题、窄屏与图片加载没有逐项看过）。
 - **新增的 6 套配色在真实渲染器上跑通过**：补丁按四步验收——① 打在 `npm pack dsh-guizang-design@0.1.4` 的**原版 tarball** 上，`--dry-run` 5 个文件 0 失败；② 实打后与已装目录 `diff -r` 逐字节一致；③ 用它真实渲染 6 次（`render.mjs --style magazine|swiss --theme <id>`），`<html data-theme>` 正确、输出含对应 `[data-theme]` 块与强调色、无回落警告，色卡数 10 / 6；④ `patch -R` 后与原版 tarball 逐字节一致。补丁是第二版：第一版因备份被覆盖而每类文件只含一个块，打在原版上会失败；现在 `sync-themes --check` 也会核对块是否存在（见上）。卡片侧的 seed 模板只核对了主题块存在，没有跑完整出图。
-- **自定义配色的渲染半边跑通过**：用真实 `dsh-guizang-design` 的 `render.mjs` 渲染最小样例，`--style swiss --brand "#76b900"` 与 `--style magazine --brand "#f03e3e"` 都产出 `data-theme="brand"`、注入一份 `<style data-gz-brand>`、设置面板里多一张「品牌色」色卡，且杂志风会把 `#f03e3e` 收成 `paper #f4ede7 / accent #b75b54`（比基准色明显克制，正是界面上那句提示说的事）。`mcs.mjs` 的 `--brand` 校验与透传也按源码核对过（6 位 hex，非法值直接报错）。
+- **自定义配色的渲染半边跑通过**：用真实 `vendor/guizang-design` 的 `render.mjs` 渲染最小样例，`--style swiss --brand "#76b900"` 与 `--style magazine --brand "#f03e3e"` 都产出 `data-theme="brand"`、注入一份 `<style data-gz-brand>`、设置面板里多一张「品牌色」色卡，且杂志风会把 `#f03e3e` 收成 `paper #f4ede7 / accent #b75b54`（比基准色明显克制，正是界面上那句提示说的事）。`mcs.mjs` 的 `--brand` 校验与透传也按源码核对过（6 位 hex，非法值直接报错）。
 - OpenMotion 工程端到端（`complete_generation` / 导出 / 成片播放）。
 
 验证方式（不依赖截图）：客户端模块按 `window.__ModuleLoader__.load` 契约由 `test/client.test.mjs` 在假 window/React/slots 下加载并断言 slot 注册、开关与作品页行为；Host 侧用 `scripts/check-package.cjs .` 校验 `dsh.client`、`./client` 导出与主题 token 约束，作品接口再用 `node:http` 起真实服务冒烟；热点解析用注入的 `fetchImpl` + 真实 AIHOT 各验证过一次，热点路由也用真实 `node:http` 服务冒烟过（默认来源 / 缓存命中 / `force` / 来源白名单 / 跨站 403），界面在独立 `dsh web` 实例里看过；技能脚本用 `node --test` 的桩测试覆盖判定与失败路径。**已打开的页面需要刷新（Desktop 需重启）才会加载新的客户端模块**——未刷新时技能照常可用，只是侧栏暂无入口、也看不到作品页。
@@ -380,21 +382,21 @@ Host 半区的行为是：注册一个只读 skill provider（`list()` 返回缓
 - 工作台会调用宿主的技能注册表（`ctx.skills.list()`）来列「写作方式」与设置页的「技能」总览；这只是读名字与说明，不读技能正文、不改技能目录。
 - 插件以 `link:` 形式装在**它被安装的那个目录**，不要挪动或删除该目录：挪走后 profile 里的 bundle 引用会悬空，技能会直接加载失败（插件不会破坏其它行，重新指向或卸载即可）。
 
-## 风格与配色从哪来（跟着「歸藏设计」同步）
+## 风格与配色从哪来（随包内置的 guizang 运行时）
 
 工作台里的配色不是本插件自己定的：风格 id、配色名、纸色/强调色、每种风格的默认主题，全部来自
-`dsh-guizang-design` 的 `skills/guizang-page-skill/assets/themes.json`。上游加了新主题、改了颜色或换了默认值，
-跑一次同步就跟上：
+`vendor/guizang-design/skills/guizang-page-skill/assets/themes.json`（冻结自 `dsh-guizang-design@0.1.4`）。
+换一份随包快照、或同一个版本里主题有变时，跑一次同步就跟上：
 
 ```bash
 node scripts/sync-themes.mjs            # 写入（npm run sync-themes）
-node scripts/sync-themes.mjs --check --require-source   # 只比对：有漂移、某主题在上游缺 [data-theme] 块、或没装上游，都以 1 退出（npm run check-themes 就是这一条）
-node scripts/sync-themes.mjs --source <dsh-guizang-design 目录>   # 手动指定上游（也可用 GZ_ROOT）
+node scripts/sync-themes.mjs --check --require-source   # 只比对：有漂移、某主题在运行时里缺 [data-theme] 块、或找不到运行时，都以 1 退出（npm run check-themes 就是这一条）
+node scripts/sync-themes.mjs --source <guizang 运行时目录>   # 手动指定运行时（也可用 GZ_ROOT；默认用随包 vendor/guizang-design）
 ```
 
-`--check` 单独用时，没装上游不算漂移（打印跳过原因、以 0 退出）；但 `npm run check-themes` 固定带 `--require-source`，**没装上游直接失败**——发版前这道门禁不会因为「本机恰好没装上游」而假绿。
+默认先看 `GZ_ROOT`，再看随包 `vendor/guizang-design`；设 `MCS_NO_VENDOR=1` 会跳过内置副本，只找 profile 里已装的 `dsh-guizang-design`（测试里用来模拟缺运行时）。`--check` 单独用时，找不到运行时不算漂移（打印跳过原因、以 0 退出）；但 `npm run check-themes` 固定带 `--require-source`，**找不到运行时直接失败**——发版前这道门禁不会因为随包副本丢失而假绿。
 
-除了比对元数据，`--check` 还会逐个核对每个主题 id 在上游的 `gz-<风格>.css` 与卡片 seed 里
+除了比对元数据，`--check` 还会逐个核对每个主题 id 在运行时的 `gz-<风格>.css` 与卡片 seed 里
 **确实有 `[data-theme]` 块**（文件不存在则跳过）：只有 `themes.json` 列了、CSS 没生成的状态会让
 选择器显示一套渲染不出来的配色，所以按失败处理。同步时同样默认拒绝写这种半套状态，
 确实要写加 `--allow-missing-blocks`。
@@ -407,11 +409,11 @@ node scripts/sync-themes.mjs --source <dsh-guizang-design 目录>   # 手动指�
 | `assets/multichannel-story/SKILL.md` | 第一步「风格与配色」的选项清单 |
 | `assets/multichannel-story/references/page.md` | 主题表（含「适合什么内容」）与兜底说明 |
 
-写完后会自动重算 `MANIFEST.json`。`test/sync-themes.test.mjs` 用假上游验证生成器、块缺失的拒绝/放行与其它失败路径，**默认不比对真实上游**——
-否则你升级了「歸藏设计」、还没跑同步时 `node --test` 会莫名其妙变红。要强制比对时：
+写完后会自动重算 `MANIFEST.json`。`test/sync-themes.test.mjs` 用假上游验证生成器、块缺失的拒绝/放行与其它失败路径，**默认不比对真实运行时**——
+否则随包快照一换、还没跑同步时 `node --test` 会莫名其妙变红。要强制比对时：
 
 ```bash
-MCS_REQUIRE_UPSTREAM=1 node --test test/sync-themes.test.mjs   # 仓库生成块与已装上游不一致就失败
+MCS_REQUIRE_UPSTREAM=1 node --test test/sync-themes.test.mjs   # 仓库生成块与随包运行时 themes.json 不一致就失败
 ```
 
 两条边界：
@@ -419,7 +421,7 @@ MCS_REQUIRE_UPSTREAM=1 node --test test/sync-themes.test.mjs   # 仓库生成块
 - 上游若新增第三种骨架（不是 magazine / swiss），同步会**警告并跳过**——`mcs` 与 `render.mjs` 的 `--style` 还不认它，先适配再纳入。
 - 新主题的「适合什么内容」是人工判断，生成时先填「—」并提示去 `scripts/sync-themes.mjs` 的 `THEME_NOTES` 补一句，不会拿机器话糊上去。
 
-按同一原则，`mcs page` 不再写死默认配色：没给 `--theme` 时**不传**这个参数，由 `render.mjs` 取上游的 `default`，所以我们不会和「歸藏设计」的默认值漂移。
+按同一原则，`mcs page` 不再写死默认配色：没给 `--theme` 时**不传**这个参数，由 `render.mjs` 取运行时 themes.json 的 `default`，所以我们不会和随包快照的默认值漂移。
 
 ### 自定义配色的颜色从哪来（只用免费可商用的）
 
@@ -438,29 +440,26 @@ MCS_REQUIRE_UPSTREAM=1 node --test test/sync-themes.test.mjs   # 仓库生成块
 并把「瑞士风拒绝中性灰 / 杂志风把中性灰当墨色」这两条上游分支写成用例。想在本地看某一档收敛成什么：
 
 ```bash
-node <dsh-guizang-design>/skills/guizang-page-skill/scripts/gz-theme.mjs brand "#4c6ef5" --family magazine
-node <dsh-guizang-design>/skills/guizang-page-skill/scripts/gz-theme.mjs brand "#4c6ef5" --family swiss
+node vendor/guizang-design/skills/guizang-page-skill/scripts/gz-theme.mjs brand "#4c6ef5" --family magazine
+node vendor/guizang-design/skills/guizang-page-skill/scripts/gz-theme.mjs brand "#4c6ef5" --family swiss
 ```
 
-> **升级注意**：因为不再注入默认主题，直接调用 `mcs page` 且**不带 `--theme`** 时，杂志风现在出的是上游默认（墨水经典），不再是以前的靛蓝瓷。通过工作台或技能跑的流程一直显式带 `--theme`，不受影响；自己写了脚本调用 CLI 的话，把主题显式写上。
+> **升级注意**：因为不再注入默认主题，直接调用 `mcs page` 且**不带 `--theme`** 时，杂志风现在出的是运行时默认（墨水经典），不再是以前的靛蓝瓷。通过工作台或技能跑的流程一直显式带 `--theme`，不受影响；自己写了脚本调用 CLI 的话，把主题显式写上。
 
-### 另外 6 套配色（本地补丁）
+### 另外 6 套配色（已固化在随包副本里）
 
 上游公开仓库**只有生成物**：`tokens/palettes.json` 与 `scripts/sync-skill.mjs` 都不在里面，
 生成出来的 CSS / `themes.json` / 卡片 seed 又都标着「不要手改」，所以外部没法正规地新增主题。
-按需要补了 4 套杂志风（藤紫 / 报墨红 / 天青 / 橄榄）和 2 套瑞士风（玫瑰 / 紫罗兰），做成可逆补丁：
-
-```bash
-cd ~/.dsh/profiles/desktop/node_modules/dsh-guizang-design
-patch -p1 < <本仓库>/dsh-multichannel-story/docs/patches/guizang-extra-themes.patch
-```
+按需要补了 4 套杂志风（藤紫 / 报墨红 / 天青 / 橄榄）和 2 套瑞士风（玫瑰 / 紫罗兰），做成可逆补丁。
+**这个补丁已经套用到随包 `vendor/guizang-design` 的生成物与 `themes.json` 里，不需要再对已安装插件手动打补丁。**
 
 补丁里每个主题块都由上游自己的 `gz-theme.mjs` 生成（同一套受约束推导 + WCAG/APCA 体检），
 没有手写色值；网页 CSS 与卡片 seed 用同一个块。细节、撤销方式与验证记录见
 [docs/patches/README.md](docs/patches/README.md)。
 
-**上游升级会覆盖它**：升级后重新打一次补丁、再跑 `node scripts/sync-themes.mjs`；没打补丁时
-`sync-themes.mjs --check` 会报漂移——这是正确的信号，说明选择器里有上游没有的主题。
+**重新拉取上游快照时要保留它**：换新副本后按 `docs/patches/README.md` 重新应用补丁、再跑
+`node scripts/sync-themes.mjs`；没打补丁时 `sync-themes.mjs --check` 会报漂移——这是正确的信号，
+说明选择器里有上游没有的主题。
 
 `sync-themes.mjs --check` 除了比对元数据，还会逐个核对每个主题 id 在上游的 `gz-<风格>.css` 和
 卡片 seed 里**确实有 `[data-theme]` 块**：只有 `themes.json` 有、CSS 没生成的「半套」状态会让
@@ -468,8 +467,8 @@ patch -p1 < <本仓库>/dsh-multichannel-story/docs/patches/guizang-extra-themes
 这条就是冲着我上一版补丁那个坑加的：第一版每类文件只打进去一块，`themes.json` 却有 6 条，
 打上去以后选择器显示 6 个新色卡、其中 5 个渲染时静默落回墨水经典。
 
-另外要接受两个已知落差：上游各 skill 的文档仍写着「杂志风 6 套、瑞士风 4 套」（打完补丁后这些
-数字过时了），「歸藏设计」自己的 skill 也不会主动推荐这 6 套——它们只给本插件和显式 `--theme` 用。
+另外要接受两个已知落差：随包快照里各 skill 的文档仍写着「杂志风 6 套、瑞士风 4 套」（打完补丁后这些
+数字过时了），这些 skill 也不会主动推荐这 6 套——它们只给本插件和显式 `--theme` 用。
 
 ## 文字语气库
 
@@ -604,25 +603,34 @@ Windows（DSH Desktop）上直接 `node <base>/scripts/mcs.mjs preflight --page 
 | 位置 | 用的字体 | 授权 |
 | --- | --- | --- |
 | 工作台界面（本插件 `client.js`） | 宿主字体 + 系统衬线/等宽栈（`Songti SC`、`SimSun`、`Menlo`…），有的机器上是 `Noto Serif SC` | 只用本机已装字体，不内嵌、不再分发，不涉及字体授权 |
-| 网页长文 / 小红书卡片 / 公众号封面 | 「歸藏设计」主题里的 Inter、Playfair Display、Source Serif 4、Noto Serif SC、Noto Sans SC、DM Sans、Space Grotesk、JetBrains Mono、IBM Plex Mono 等 | 全部 SIL OFL-1.1：免费商用、允许子集化与嵌入；字体清单里只收允许内置分发的许可证 |
+| 网页长文 / 小红书卡片 / 公众号封面 | 随包 guizang 运行时主题里的 Inter、Playfair Display、Source Serif 4、Noto Serif SC、Noto Sans SC、DM Sans、Space Grotesk、JetBrains Mono、IBM Plex Mono 等 | 全部 SIL OFL-1.1：免费商用、允许子集化与嵌入；字体清单里只收允许内置分发的许可证 |
 | 视频（任意平台尺寸） | Noto Serif SC（标题/数字）+ Noto Sans SC（正文/标签） | SIL OFL-1.1；`mcs video-fonts` 按每场用字子集化，以 `data:font/woff2` 内联进 `compositions/sN.html` |
 
 - 视频不再用 `Songti SC` / `Heiti SC` / `PingFang SC`：那是 Apple 的系统字体，不能随工程分发，换到 Windows 渲染会掉字，成片也和设计稿对不上。系统字体只出现在 `@font-face` 的 `local()` 兜底里，不进 `font-family` 主栈（HyperFrames 的 lint 会把没有 `@font-face` 的家族判成 `font_family_without_font_face`）。
 - 视频字体的子集**跟着文案走**：逐场改完文案要重跑 `node "<base>/scripts/mcs.mjs" video-fonts <工程目录>`；`mcs check` 和 `video-fonts --check` 会把过期（`stale`）或没内联（`local-only`）的合成列出来，不靠肉眼发现掉字。`mcs check` 默认只警告，验收时用 `mcs check --strict-fonts` 让字体问题真正失败。
-- 字体文件复用「歸藏设计」的下载缓存（`~/.cache/guizang-design/fonts`），首次需要联网，之后离线可用；缓存缺失时内联会失败并退回系统字体，命令会明确提示，不会假装成功。
+- 字体文件复用随包 guizang 运行时的下载缓存（`~/.cache/guizang-design/fonts`），首次需要联网，之后离线可用；缓存缺失时内联会失败并退回系统字体，命令会明确提示，不会假装成功。
 - 自己往字体系统里加字体（`GUIZANG_USER_FONTS`）时，授权由加进来的那份字体决定——插件不做校验，只用 OFL 等允许嵌入的字体就不会有这个问题。
 
 ## 依赖（技能会自己检查）
 
 | 产物 | 必需 |
 | --- | --- |
-| 网页长文 | `dsh-guizang-design` 插件（含 `guizang-page-skill` 的 `render.mjs` / `export.mjs`）、node |
-| 小红书 / 公众号封面 | `dsh-guizang-design` 插件（`render.mjs` / `validate-social-deck.mjs` / seed 模板）、可用的 playwright chromium（macOS `~/Library/Caches/ms-playwright`） |
-| 视频（任意平台尺寸） | OpenMotion（MCP + 本机 Studio）、ffmpeg/ffprobe、python `edge-tts`（免费默认；换豆包 / MiniMax 时改为可选 API Key）、`dsh-guizang-design`（只借它的 OFL 字体缓存做视频字体内联） |
+| 网页长文 | 随包内置 guizang 运行时（`vendor/guizang-design`，含 `guizang-page-skill` 的 `render.mjs` / `export.mjs` 与 `puppeteer-core`）、node、系统 Chrome/Chromium（PDF / 长图导出；不装时设 `CHROME_PATH`） |
+| 小红书 / 公众号封面 | 随包内置 guizang 运行时（`render.mjs` / `validate-social-deck.mjs` / seed 模板，依赖 `playwright` / `subset-font`）、可用的 playwright chromium（macOS `~/Library/Caches/ms-playwright`） |
+| 视频（任意平台尺寸） | OpenMotion（MCP + 本机 Studio）、ffmpeg/ffprobe、python `edge-tts`（免费默认；换豆包 / MiniMax 时改为可选 API Key）、随包 guizang 运行时（只借它的 `gz-fonts.mjs` 与 OFL 字体缓存做视频字体内联） |
 | 抓真实网页/推文截图 | `ego-browser`（X / 微博原帖截图硬触发：先 `mcs preflight --images` 再加载技能；装了 ego lite 却报缺时按技能内 `references/setup.md` §5 修） |
 | 免费图库配图 | `dsh-stock-images` |
 
 缺依赖时技能会报缺并停下，不会用静音成片或纯文字卡片凑数。
+
+**不需要再安装 `dsh-guizang-design` 插件**：网页 / 卡片 / 字体内联和四个 guizang skill 都随本插件内置。运行时依赖（`playwright` / `puppeteer-core` / `subset-font`）在插件根 `package.json` 的 `dependencies` 里，装在本插件目录的 `node_modules/`；换机器或干净检出后缺依赖时运行：
+
+```bash
+npm run setup-runtime                       # 等价于 npm install --omit=dev --ignore-scripts --no-package-lock
+npx playwright install chromium             # 卡片截图缺浏览器时
+```
+
+要临时改用另一份完整拷贝，设 `GZ_ROOT=<目录>`（`mcs` 脚本与随包 guizang 技能 provider 都优先用它；缺依赖时按 `mcs preflight` 的提示在该拷贝或其上层安装）；写回随包副本前先看 `vendor/guizang-design/VENDOR.md`。
 
 ## 与手工安装的 skill 共存
 
@@ -632,11 +640,13 @@ Windows（DSH Desktop）上直接 `node <base>/scripts/mcs.mjs preflight --page 
 注意：用户级副本存在时，**实际加载的是那份、不是插件里的副本**，两者的差异不会有人提示你。
 所以"技能能加载"不能用来证明插件生效——要验证插件版本，必须先删掉（或临时改名）`~/.agents/skills/multichannel-story`，再重启 DSH 看技能目录。
 
+随包运行时 `vendor/guizang-design` 在插件根目录，不在 `assets/multichannel-story` 技能副本里；如果确实要手工拷贝技能目录使用，必须另设 `GZ_ROOT` 指向完整的运行时目录（包含 `skills/` 与 `lib/`），否则页面 / 卡片脚本会找不到运行时。
+
 ## 开发
 
 ```bash
-node scripts/sync-themes.mjs               # 从已安装的 dsh-guizang-design 同步主题表（client.js + 两份文档）
-node scripts/sync-themes.mjs --check --require-source  # 上游换了主题 / 缺主题块 / 没装上游，都以非 0 退出（npm run check-themes 同此）
+node scripts/sync-themes.mjs               # 从随包 vendor/guizang-design 同步主题表（client.js + 两份文档）
+node scripts/sync-themes.mjs --check --require-source  # 随包运行时丢了主题 / 缺主题块 / 找不到运行时，都以非 0 退出（npm run check-themes 同此）
 node scripts/sync-assets.mjs               # 从 ../multichannel-story（与本插件目录同级）同步副本 + 重建 MANIFEST.json
 node scripts/sync-assets.mjs <源目录>       # 或指到别的 skill 目录（也可用 MCS_SKILL_SRC）
 node scripts/sync-assets.mjs --manifest-only  # 上游源不在本机时：只按现有副本重算 MANIFEST.json
@@ -685,7 +695,7 @@ node scripts/install.mjs --uninstall
 - 技能正文以配置的方式交给模型，插件本身不执行任何渲染：卡片/视频的实际依赖与失败模式见 `references/setup.md`。
 - 插件不写日志文件、不缓存工作区状态（只在宿主缺少 skill provider API 时输出一条警告）；产物由技能脚本写进项目目录。插件自己只写这几样东西：`$DSH_HOME/multichannel-story/config.json`（存放位置）、同目录的 `tts.json`（只在设置页保存配音 Key 时写，`0600`）、`voice-samples/`（试听缓存）、`thumbs/`（缩略图缓存）、`tones.json`（保存个人语气条目时写，`0600`），以及「删除」时把作品目录 rename 进 `<存放位置>/.trash/`；继续编辑前的快照与恢复写入 `<作品>/.history/` 与原产物。卸载脚本只会在所有 profile 都不再安装时清理 `voice-samples/`、`thumbs/` 与 `tts.json`；其余数据的去留见上面「卸载」一节。
 - **「删除」不销毁文件**：`.trash/` 会一直留着（插件不自动清理），确认不要了请自己在文件管理器里清空；这也意味着删除操作对磁盘空间没有立刻回收。「删除」的判据比「会出现在作品页」更严：目录里必须有技能写过的痕迹（`article.md` / 入口 HTML / `cards/output` 图片三者之一），只有图片或视频的普通文件夹一律 404——存放位置完全可以被指到一个已有文件夹（`~/Desktop` 也符合形状校验），不能让那里的真实目录被一次点击 rename 走。存放位置里的 `.trash` 若是符号链接也会拒绝，避免把作品移出存放位置。
-- **落盘缩略图依赖可选的 Playwright / 浏览器**：本插件不把 Playwright 列为依赖，只在缓存不存在时尝试加载运行中 profile 里已装的 Playwright（`DSH_PLAYWRIGHT_MODULE` 可指定）；不可用 / 截图失败 / 超时（20 秒）就退回原来的实时 iframe 缩略图，功能不坏但内存没有省下来。缩略图只截首屏 1440×1080（不截整页），按入口 HTML 与作品更新时间做缓存键，旧版本缓存文件不会自动清理（可手动删除 `$DSH_HOME/multichannel-story/thumbs/`）。截图时禁用页面 JavaScript 并拦截 http(s) 资源请求；只对存放位置里的作品入口截图，不接受任意外部路径。该能力在本轮做了接口 / 服务单测与一次本机 Playwright 冒烟；真实 Web 临时 profile 里只看过回落实时 iframe，**生成后的缓存缩略图在界面里的观感与 Desktop 窗口未目视验证**。
+- **落盘缩略图依赖 Playwright 与浏览器**：Playwright 已列在插件根 `dependencies`，缓存不存在时尝试加载（`DSH_PLAYWRIGHT_MODULE` 可显式覆盖）；不可用 / 截图失败 / 超时（20 秒）就退回原来的实时 iframe 缩略图，功能不坏但内存没有省下来。缩略图只截首屏 1440×1080（不截整页），按入口 HTML 与作品更新时间做缓存键，旧版本缓存文件不会自动清理（可手动删除 `$DSH_HOME/multichannel-story/thumbs/`）。截图时禁用页面 JavaScript 并拦截 http(s) 资源请求；只对存放位置里的作品入口截图，不接受任意外部路径。该能力在本轮做了接口 / 服务单测与一次本机 Playwright 冒烟；真实 Web 临时 profile 里只看过回落实时 iframe，**生成后的缓存缩略图在界面里的观感与 Desktop 窗口未目视验证**。
 - **搜索是内存中的标题包含匹配**：Host 每次扫描存放位置全部一层子目录后按标题 / 目录名做大小写不敏感匹配，再分页；不是全文搜索，也不会索引目录里 `article.md` 的正文。`/api/works` 一次最多返回 60 份匹配作品，更多靠客户端「加载更多」；搜索与分页的界面 / 字体 / 窄栏观感未在真实宿主截图验收（由 `node --test` 覆盖）。
 - **历史快照会占用磁盘**：每次「继续编辑」复制整个作品目录（含视频成片等大文件），每份作品最多保留 10 份；插件不自动清理（可手动删除 `<作品>/.history/` 里的旧目录）。恢复是整目录替换（除 `.history` 外清掉后写回选中快照），不是文件级合并；恢复失败时若回滚也失败，最近的恢复前快照仍在 `.history` 里供手动找回。快照 / 恢复 / 浮层历史区的按钮在真实 Desktop 窗口内未目视验证。
 - **开始前自检是提示不是闸门**：缺依赖只列在开始按钮下方，仍可点「开始」进入会话再按技能自检；Host 自检跑的是随包 `mcs.mjs preflight`，如果 Node / 脚本路径异常或 20 秒超时，界面只显示「自检没跑起来」与重试。开始时已绑定 Workspace 的行为只用假工作区服务单测，未在真实宿主点过（避免在用户 profile 里留空会话）。
@@ -695,11 +705,13 @@ node scripts/install.mjs --uninstall
 - 作品扫描**只看存放位置的一层**：一份作品 = 一个子目录。把项目目录再套一层（`作品/2026-11/x/`）就扫不到，根目录下散落的 HTML 也不成一份作品。
 - 该目录里手工放进去的无关 HTML 也会被当成一份作品——它只按产物形态认目录，不区分是谁生成的。
 - 存放位置是**宿主机器**上的路径：远程浏览器只是读宿主的目录，「在文件夹中打开」打开的也是宿主机器上的文件管理器。
-- 存放位置默认在**会话工作区之外**（`~/Documents/…`）。Host 自己建目录、扫描、发文件都不受沙箱限制，但**技能运行期由 Agent 写产物**：会话沙箱是 `workspace-write` / `read-only` 时，Agent 可能写不进去。技能正文里已经要求「写不进去就改到当前工作区并说明产物放在哪」，但这条路径没在真实沙箱里跑过。
+- 存放位置默认在**会话工作区之外**（`~/Documents/…`）。Host 自己建目录、扫描、发文件都不受沙箱限制，但**技能运行期由 Agent 写产物**：会话沙箱是 `workspace-write` / `read-only` 时，Agent 可能写不进去。技能正文里已经要求新建作品写不进去就回退到当前工作区的 `artifacts/dsh-multichannel-story/<标题>-<日期>/` 并说明产物放在哪；修改已有作品写不进去则停下来问。这条路径没在真实沙箱里跑过。
 - 作品路由沿用宿主 `connection` 的准入（Host/Origin 围栏 + 浏览器认证），没有再自己发明一套鉴权。**只有**宿主没有 `connection` 服务时（极简组合）才退回「只校验同源」——那种组合里本机进程可以读到作品清单与作品目录里的文件，请自行权衡。
 - 技能里的脚本会在用户机器上起 `node` / `python` / `ffmpeg` 子进程，按 DSH 的审批与沙箱策略执行。
-- **6 套扩展配色是本地补丁**，住在「歸藏设计」的已装目录里：升级那个插件会覆盖掉，需要按 [docs/patches/README.md](docs/patches/README.md) 重打并重跑 `sync-themes.mjs`；没打补丁或只打了一半时，`sync-themes.mjs --check` 会以 1 退出并点名缺哪个主题的 CSS 块。上游自己的 skill 文档没列这 6 套（它仍写着「杂志风 6 套、瑞士风 4 套」），所以只有本插件（和显式 `--theme`）会用它们。
+- **6 套扩展配色已固化在随包副本里**（补丁见 [docs/patches/README.md](docs/patches/README.md)）：它不再是挂在外部已装插件上的临时补丁，但**重新拉取上游快照时要重新应用**并重跑 `sync-themes.mjs`；缺块时 `sync-themes.mjs --check` 会以 1 退出并点名缺哪个主题的 CSS 块。随包快照里的 skill 文档没列这 6 套（仍写着「杂志风 6 套、瑞士风 4 套」），所以只有本插件（和显式 `--theme`）会用它们。
 - 自定义配色的「预告」只覆盖两条上游硬门槛（瑞士风彩度 < 0.04 会被拒、杂志风彩度 < 0.02 会当墨色），**没有**复刻上游的整套推导：所以界面上的色卡圆点画的是「基准色」，不是收敛后的成品色；实际产物里的颜色以页面为准，色卡与成品可能有明显差别（杂志风尤其会变灰）。
 - 图标与详情图的实际观感（尤其暗色主题）尚未目视验证，见上文验证状态。
 
 MIT License。
+
+> 第三方许可说明：本插件当前仅内部自用、不对外发布，因此日常开发不处理随包副本与根 MIT 声明的许可差异；`vendor/guizang-design/` 仍保留上游 `LICENSE` 与来源，其中 `guizang-page-skill`、`guizang-social-card-skill`、`guizang-ppt-skill` 为 AGPL-3.0-only，`humanizer-zh` 为 MIT。若将来对外发布，请先确认并履行相应许可义务（见 `vendor/guizang-design/VENDOR.md` 与各目录的 `LICENSE`）。

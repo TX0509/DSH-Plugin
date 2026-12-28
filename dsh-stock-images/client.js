@@ -3,7 +3,7 @@
  *
  * Renders the bundle's configuration card on its page in Plugins. The card
  * writes the three API keys into the DSH credential store through the Host
- * `remote.credentials` namespace; no secret ever becomes plugin configuration,
+ * `remote:credentials` namespace; no secret ever becomes plugin configuration,
  * and no launched fetch happens here.
  *
  * Registration: `plugins.bundle.config` keyed by the package name. The page
@@ -245,13 +245,18 @@ window.__ModuleLoader__.load({
     /** Resolve the credential Remote, tolerating both the current and legacy shape. */
     function createCredentialsAccess(ctx) {
       function getRemote() {
-        try {
-          const modern = ctx.get('remote.credentials')
-          if (modern !== undefined && modern !== null && typeof modern.describe === 'function' && typeof modern.set === 'function') {
-            return modern
+        // DSH 0.4 renamed associated service keys from `remote.credentials` to
+        // `remote:credentials` (the dotted key still works during the
+        // transition). Read the new key first, then fall back for older hosts.
+        for (const key of ['remote:credentials', 'remote.credentials']) {
+          try {
+            const modern = ctx.get(key)
+            if (modern !== undefined && modern !== null && typeof modern.describe === 'function' && typeof modern.set === 'function') {
+              return modern
+            }
+          } catch {
+            /* try the next key */
           }
-        } catch {
-          /* fall through */
         }
         try {
           const legacy = ctx.get('connection')?.api?.credentials

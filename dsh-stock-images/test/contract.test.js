@@ -8,6 +8,13 @@ import { apply as hostApply, PACKAGE_NAME, KEY_REFS, __internals as hostInternal
 
 const { cacheSearchItems, cachedSearchItem } = hostInternals
 
+test('bundle manifest declares the DSH 0.4-compatible range and patch', async () => {
+  const manifest = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'))
+  assert.equal(manifest.name, PACKAGE_NAME)
+  assert.equal(manifest.dsh?.bundle?.patch, './cordis.patch.yml')
+  assert.equal(manifest.engines?.dsh, '0.2.2-rc.5 || ^0.3.0-rc.4 || ^0.4.0-rc.1')
+})
+
 /** Minimal Cordis context capturing registrations and effects. */
 function createHostContext() {
   const registrations = []

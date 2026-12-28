@@ -1,27 +1,30 @@
 # 安装说明（dsh-multichannel-story）
 
-Host 半区只向 `ctx.skills` 注册一个技能；客户端半区提供**可选的**侧栏入口与工作台面板（入口在设置里关掉后，插件行为退化成纯 host-only）。Desktop 与 Web 的安装方式相同，只是**装在不同的 profile 里**。
+Host 半区向 `ctx.skills` 注册 `multichannel-story`，并把随包内置的 4 个 guizang 技能（`guizang-page-skill`、`guizang-social-card-skill`、`guizang-ppt-skill`、`humanizer-zh`）一并挂进技能目录；客户端半区提供**可选的**侧栏入口与工作台面板（入口在设置里关掉后，插件行为退化成纯 host-only）。Desktop 与 Web 的安装方式相同，只是**装在不同的 profile 里**。
 
 支持 **macOS 与 Windows**（Linux 未验证）。两端用的是同一份 `client.js` 与同一套 Node 脚本；下面的命令在两边都能跑，差异只有：Windows 用 junction 代替 symlink、不要用 `bash` 跑技能脚本、文本按 LF 检入。
 
 ## 1. 前提
 
-- DSH `0.2.2-rc.5 || ^0.3.0-rc.2`（与 `package.json` 的 `engines.dsh` 一致：保留 0.2.2-rc.5，覆盖从 0.3.0-rc.2 起的整个 0.3.x，含正式版；0.4 起需重新验证），Node `>= 20`。
+- DSH `0.2.2-rc.5 || ^0.3.0-rc.2 || ^0.4.0-alpha.1`（与 `package.json` 的 `engines.dsh` 一致：保留 0.2.2-rc.5，覆盖从 0.3.0-rc.2 起的整个 0.3.x 与 0.4.0-alpha.1 起的整个 0.4.x），Node `^22.19.0 || >=24.0.0`（随包 guizang 运行时要求，根 `engines.node` 同步声明；不含 Node 23.x）。
 - 本插件目录保持在本机固定位置（安装方式是 `link:`，挪走会让 profile 里的引用悬空）。
+- 网页 / 卡片渲染与视频字体内联**不再需要外部 `dsh-guizang-design` 插件**：所需运行时已冻结在 `vendor/guizang-design/`。它的 npm 依赖（`playwright` / `puppeteer-core` / `subset-font`）声明在插件根 `package.json`、装在插件目录的 `node_modules/`，缺失时在插件目录运行 `npm run setup-runtime`；卡片截图另需 Chromium（`npx playwright install chromium`）。
 
 **兼容性与验证状态**
 
 | 宿主 / 环境 | 状态 |
 | --- | --- |
-| DSH `0.3.0-rc.4`（本轮，当前环境：macOS） | 本轮在 macOS（系统 Node v26.13.0）完成 `npm test`（885 项：884 通过、1 项按平台/依赖跳过、0 失败）、包检查与登记检查；`engines.dsh` 已改成 `0.2.2-rc.5 || ^0.3.0-rc.2`。完全退出重开 Desktop 后，`main`（key `multichannel-story`）、`sidebar.panellist`（id `multichannel-story`）、`plugins.bundle.config`（key `dsh-multichannel-story`）三个槽位均有 active 登记，技能目录出现 `multichannel-story`。另起**全新**的临时 DSH Web `0.3.0-rc.4` 实例（同一份 `link:` 插件目录）启动成功：首页的客户端模块清单列出 `dsh-multichannel-story/client.js`（`immediately: true`）；`/multichannel-story/api/works` 无凭据 401、伪造跨站 `Origin` 403、带合法登录 cookie 200 并返回默认存放位置。**窗口目视验收未验证** |
+| DSH `0.4.0-rc.1`（本轮，当前环境：macOS） | 本轮在 macOS（系统 Node v26.13.0）完成 `npm test`（949 项：948 通过、1 项按平台/依赖跳过、0 失败，含 `check-package` 全部通过）；把外部 `dsh-guizang-design` 依赖收回随包 `vendor/guizang-design`（冻结 0.1.4 + 6 套配色，依赖固定 `playwright@1.65.1` / `puppeteer-core@24.43.1` / `subset-font@2.10.0`），并新增 4 个随包 guizang skill 的 provider。无 `GZ_ROOT` 冒烟：`mcs preflight --page --cards` 15 项就绪 / 0 缺失（含导出用的系统 Chrome）；网页（`--theme wisteria-ink --embed`）渲染 + PDF / 长图导出成功；卡片 seed（`press-claret`）出 1080×1440 PNG 且 `validate-social-deck` 0 fail；`list-recipes` 与 `sync-themes --check --require-source` 走随包副本。运行中 Desktop 经 `plugin_manager set_bundle(enabled: true)` 重载后，技能目录立即出现 `multichannel-story` 与 4 个随包 guizang skill。**窗口目视验收、Desktop 完全重启与全新 Web 实例本轮未复测** |
+| DSH `0.4.0-alpha.1`（上一轮记录：macOS） | 该轮在 macOS（系统 Node v26.13.0）完成 `npm test`（939 项：938 通过、1 项按平台/依赖跳过、0 失败）、包检查与登记检查；对照 0.4 升级说明与安装包源码确认用到的接口仍在；`engines.dsh` 加上 `^0.4.0-alpha.1` 后在运行中的 Desktop 用 `plugin_manager set_bundle(enabled: true)` 重载：Host 行 `include:multichannel-story` active，`main`（key `multichannel-story`）、`sidebar.panellist`（id `multichannel-story`）、`plugins.bundle.config`（key `dsh-multichannel-story`）三个槽位 active，技能目录出现 `multichannel-story`，`/multichannel-story/api/works` 无凭据 401。**该轮未做窗口目视验收、Desktop 完全重启与全新 Web 实例复测** |
+| DSH `0.3.0-rc.4`（上一轮记录：macOS） | 该轮在 macOS（系统 Node v26.13.0）完成 `npm test`（885 项：884 通过、1 项按平台/依赖跳过、0 失败）、包检查与登记检查；`engines.dsh` 已改成 `0.2.2-rc.5 || ^0.3.0-rc.2`。完全退出重开 Desktop 后，`main`（key `multichannel-story`）、`sidebar.panellist`（id `multichannel-story`）、`plugins.bundle.config`（key `dsh-multichannel-story`）三个槽位均有 active 登记，技能目录出现 `multichannel-story`。另起**全新**的临时 DSH Web `0.3.0-rc.4` 实例（同一份 `link:` 插件目录）启动成功：首页的客户端模块清单列出 `dsh-multichannel-story/client.js`（`immediately: true`）；`/multichannel-story/api/works` 无凭据 401、伪造跨站 `Origin` 403、带合法登录 cookie 200 并返回默认存放位置。**窗口目视验收未验证** |
 | DSH `0.3.0-rc.3`（既有记录：Windows 11） | 该轮在 Windows 11（Node v24.19.0）完成 `npm test`（885 项：862 通过、23 项按平台/依赖跳过、0 失败）、包检查与登记检查；在运行中的 DSH Desktop `0.3.0-rc.3` 上热加载后 Host/Client 均激活：技能目录出现 `multichannel-story`，`main`、`sidebar.panellist`、`plugins.bundle.config` 三个槽位均有 active 登记；只读探测运行中宿主的 `/multichannel-story/api/works`：无凭据返回 401，伪造跨站 `Origin` 返回 403。**宿主窗口目视验收与 Desktop 完全重启未验证** |
 | DSH `0.3.0-rc.2`（既有记录：macOS 应用外壳） | 该轮在 `0.3.0-rc.2` 环境完成自动化测试、包检查、登记检查与未鉴权路由探测（自动化测试使用 Node v26.13.0；`/multichannel-story/api/works` 无凭据返回 401，伪造跨站 `Origin` / `Host` 返回 403）；真实宿主界面与 Desktop 重启未验证 |
 | DSH `0.2.2-rc.5` | 既有记录：源码契约核对、当时环境的 Web 宿主界面验证与截图；其后各轮没有在 Desktop 真机上复测这些界面项 |
 | Windows 11（Node v24） | 既有记录（DSH `0.3.0-rc.3`）：见上方 `0.3.0-rc.3` 行；本轮未在 Windows 复测，宿主窗口内的界面渲染仍未验证 |
-| macOS（Node v26.13.0） | 本轮：见上方 `0.3.0-rc.4` 行（`npm test`、重启后三个槽位 active、全新临时 `dsh web` 实例启动与路由探测）；窗口目视验收未验证 |
+| macOS（Node v26.13.0） | 本轮：见上方 `0.4.0-rc.1` 行（`npm test`、包检查、无 `GZ_ROOT` 的渲染 / 导出 / 卡片冒烟、运行中 Desktop 热重载后技能目录出现主技能与 4 个随包 guizang skill）；窗口目视验收、Desktop 完全重启与 Web 端本轮未验证 |
 | Linux | 未验证 |
 
-`engines.dsh` 用 `0.2.2-rc.5 || ^0.3.0-rc.2`：保留已实测的 0.2.2-rc.5，并覆盖 0.3.0-rc.2 起的整个 0.3.x（含正式版 0.3.0）。DSH 校验时使用 semver 的 `includePrerelease: true`：`0.3.0-rc.2`…`0.3.0-rc.5`、`0.3.0`、`0.3.1`…`0.3.9` 通过；`0.2.2-rc.6`、`0.2.3-*`、`0.3.0-rc.0`、`0.3.0-rc.1`、`0.4.0-rc.1` 与 `0.4.0` 被排除。0.x 的 minor 可能破坏兼容，0.4 起要重新验证；范围内不再逐个为 rc 改声明。之前用精确集合是为了不误放未验证的预发布版，现在改成按 semver 约定的 0.3.x 范围。`0.2.2-rc.1` 只按文档核对过等价性、没有实机运行，不在声明范围内。
+`engines.dsh` 用 `0.2.2-rc.5 || ^0.3.0-rc.2 || ^0.4.0-alpha.1`：保留已实测的 0.2.2-rc.5，并覆盖 0.3.0-rc.2 起的整个 0.3.x（含正式版 0.3.0）与 0.4.0-alpha.1 起的整个 0.4.x。DSH 校验时使用 semver 的 `includePrerelease: true`：`0.3.0-rc.2`…`0.3.0-rc.5`、`0.3.0`、`0.3.1`…`0.3.9`、`0.4.0-alpha.1` 与 `0.4.0`…`0.4.x` 通过；`0.2.2-rc.6`、`0.2.3-*`、`0.3.0-rc.0`、`0.3.0-rc.1`、`0.4.0-alpha.0` 与 `0.5.0-*` 被排除。0.x 的 minor 可能破坏兼容，0.5 起要重新验证；范围内不再逐个为 rc 改声明。`0.2.2-rc.1` 只按文档核对过等价性、没有实机运行，不在声明范围内。
 
 ## 2. 安装到 Desktop 与 Web
 
@@ -82,7 +85,7 @@ node scripts\install.mjs             # 建的是 junction（通常不需要管�
 ## 3. 验证
 
 - **设置 → 插件** 里出现「内容工作台」一行，可停用/启用。
-- 新建会话，技能目录里应有 `multichannel-story`；输入 `/multichannel-story` 可直接调用。
+- 新建会话，技能目录里应有 `multichannel-story`，以及随包内置的 `guizang-page-skill`、`guizang-social-card-skill`、`guizang-ppt-skill`、`humanizer-zh`；输入 `/multichannel-story` 可直接调用。
 - 若本机还有手工安装的 `~/.agents/skills/multichannel-story`，**加载的是那份用户副本**（用户级 rank 500 优先于插件的 bundled 600）。要确认插件里的副本生效，先把用户目录那份改名，再重启 DSH 看技能目录。
 - 左侧边栏出现「内容工作台」入口，点开是插件页面（产物说明 + 「开始做一条内容」+ 入口开关）。
 - 命令行自检：`node scripts/install.mjs --check`。它**只核对 `node_modules` 链接指向与 profile 的 `dependencies` / `dsh.profile.bundles` 登记，不验证宿主能否加载插件，也不验证宿主版本是否兼容**；它会尝试探测本机宿主版本并打印插件的 `engines.dsh` 作为提示，但最终是否加载仍以完全重启后的 **设置 → 插件** 与开发者工具为准。
@@ -118,7 +121,7 @@ Windows 上额外看这几项（本轮没有 Windows 真机，这部分是给你
 - 改位置：**设置 → 存放位置** 可以点「选择目录…」用宿主的系统目录对话框挑（Windows / macOS 桌面与本机 Web 可用；远程浏览器、SSH、无头会话没有系统选择器，会提示手输），也可以直接填绝对路径（支持 `~`、正斜杠、两侧引号会被去掉）→ 保存。选目录只填输入框，不替你保存。目录不存在会连同父目录一起建好；保存后立即生效，不用重启。「恢复默认」回到上面那个路径。盘根、家目录和家目录的上级会被拒绝（它们会把整片真实目录扫成作品，「删除」还会移动它们），请给一个子目录。
 - 设置在 `$DSH_HOME/multichannel-story/config.json`（只有 `root` 一个字段）。它**不在 profile 里**，所以 Web 与 Desktop 两个 profile 共用同一份；换机时把这个文件一起带走，或在新机器上重新选一次位置。
 - 作品 = 存放位置下的一个子目录（含顶层 HTML、`cards/output/` 图片、顶层 mp4 或 pdf 任一即可）。**没有登记步骤**：磁盘上删掉目录，列表里就没了。
-- 作品页是封面卡片网格，支持按标题搜索与「加载更多」分页；没有封面的网页作品优先显示落盘缩略图（本机有可选 Playwright 时按需截图到 `$DSH_HOME/multichannel-story/thumbs/`，没有 / 导航失败就退回实时 iframe；单页失败只冷却该作品，不连带其它作品）。点封面在面板里打开预览（网页 / 长图 / PDF / 视频，网页产物右下角自带配色与字体设置；浮层底部可展开「历史版本」确认后恢复快照；恢复后作品即使掉出当前搜索 / 分页，浮层也留在原处），底部文件条可在同一份作品的产物之间切换；「做同款」（品牌主题带上原始 `--brand`）按这套风格新开一条，「继续编辑」先自动把当前作品完整快照到 `<作品>/.history/<时间戳>/`（先写临时目录再改正式名，残缺 / 空快照不能恢复），再在这份作品的原目录上接着改——快照失败不会开编辑会话（老 Host 没有快照路由时跳过留档继续编辑并说明）；**开始、热点「做这条 / 串烧做一条」、做同款、继续编辑**都会把存放位置复用 / 登记成一个工作区，会话才写得进作品目录。「删除」先把目录改名移进 `<存放位置>/.trash/`（作品页不再列出，文件还在，可手动拖回），先要一次确认，不会一键销毁。
+- 作品页是封面卡片网格，支持按标题搜索与「加载更多」分页；没有封面的网页作品优先显示落盘缩略图（随插件安装的 Playwright 按需截图到 `$DSH_HOME/multichannel-story/thumbs/`，没有 / 导航失败就退回实时 iframe；单页失败只冷却该作品，不连带其它作品）。点封面在面板里打开预览（网页 / 长图 / PDF / 视频，网页产物右下角自带配色与字体设置；浮层底部可展开「历史版本」确认后恢复快照；恢复后作品即使掉出当前搜索 / 分页，浮层也留在原处），底部文件条可在同一份作品的产物之间切换；「做同款」（品牌主题带上原始 `--brand`）按这套风格新开一条，「继续编辑」先自动把当前作品完整快照到 `<作品>/.history/<时间戳>/`（先写临时目录再改正式名，残缺 / 空快照不能恢复），再在这份作品的原目录上接着改——快照失败不会开编辑会话（老 Host 没有快照路由时跳过留档继续编辑并说明）；**开始、热点「做这条 / 串烧做一条」、做同款、继续编辑**都会把存放位置复用 / 登记成一个工作区，会话才写得进作品目录。「删除」先把目录改名移进 `<存放位置>/.trash/`（作品页不再列出，文件还在，可手动拖回），先要一次确认，不会一键销毁。
 - 作品接口沿用宿主的准入（Host/Origin 围栏 + 浏览器会话），所以**直接用 `curl` 访问会得到 401/403**，这属于预期，不是坏了；要看接口内容请在登录后的页面里访问，或临时用宿主提供的调试方式。
 - 卸载插件**不会**自动删除存放位置、里面的作品、`config.json`（存放位置）、`tones.json`（个人语气库）或自持技能池 `skills/`；共享的 `voice-samples/`、`thumbs/` 与 `tts.json` 只有在卸载脚本确认所有 profile 都不再安装时才清理，条件见第 4 节。
 - 作品页依赖宿主提供 Web 服务。纯 CLI / headless 宿主上这一页会写「这个宿主没提供作品接口」，技能与「开始」页不受影响。
@@ -188,7 +191,7 @@ node scripts/install.mjs --uninstall
 
 ## 5. 换机 / 迁移
 
-1. 把整个插件目录（含 `assets/`、`scripts/`）拷到新机器同一个位置，或任意位置后用新路径重新安装。
+1. 把整个插件目录（含 `assets/`、`scripts/`、`vendor/guizang-design/`）拷到新机器同一个位置，或任意位置后用新路径重新安装；没带根 `node_modules/` 的话，在新机器上跑 `npm run setup-runtime`（再按需 `npx playwright install chromium`）。
 2. 若路径变了：先 `node scripts/install.mjs --check` 看是否指向旧路径，再用 `node scripts/install.mjs --force` 重建链接。
 3. `$DSH_HOME` 不是默认的 `~/.dsh` 时，设置环境变量 `DSH_HOME` 后再执行安装/检查脚本。
 4. 自持技能池与存放位置都在 `$DSH_HOME/multichannel-story/` 下（`skills/` 与 `config.json`）：换机器时把这个目录一起带走，池子里的副本与设置都不用重做。

@@ -33,28 +33,35 @@ python 脚本（`tts.py` / `scaffold-video.py`）本身跨平台，Windows 上�
 `Pillow` 是可选项（图片裁切/接触表，ffmpeg 也能替代）：缺了自检只提示，不算失败。
 
 
-## 1. 歸藏设计插件（网页 / 卡片 / 去 AI 味）
+## 1. 随包内置的 guizang 运行时（网页 / 卡片 / 去 AI 味）
 
-提供四个 skill 和 `guizang_library_add` 工具：`guizang-page-skill`、`guizang-social-card-skill`、`humanizer-zh`、`guizang-ppt-skill`。
+**不需要再安装 `dsh-guizang-design` 插件**：上游已停在 `0.1.4`，`engines.dsh` 还是 `<0.3.0`，当前 DSH 装不上。
+`dsh-multichannel-story` 已经把实际用到的部分冻结在 `<插件目录>/vendor/guizang-design/`，
+随包提供四个 skill：`guizang-page-skill`、`guizang-social-card-skill`、`guizang-ppt-skill`、`humanizer-zh`；
+它们由本插件的 skill provider 注册进技能目录，渲染 / 导出 / 字体内联由 `mcs` 直接调用这个目录里的脚本。
 
-安装（DSH 插件市场里叫「歸藏设计」，npm 包 `dsh-guizang-design`）：
+自检会报四类状态：
+- `guizang runtime`：运行时目录（默认是随包副本；设 `GZ_ROOT=<目录>` 可临时改用另一份完整拷贝）；
+- `运行依赖 playwright / puppeteer-core / subset-font`：插件根 `package.json` 声明的 npm 依赖（装在 `<插件目录>/node_modules`）；
+- `Chrome（PDF / 长图导出）`：导出用系统 Chrome/Chromium（`CHROME_PATH` 或常见安装位置；只装 `puppeteer` 全量包时可用它自带浏览器）；
+- `playwright chromium`：卡片截图用的浏览器缓存（macOS `~/Library/Caches/ms-playwright`）。
 
-```
-plugin_manager(action="install_bundle", target="dsh-guizang-design")
-```
-
-装完确认 skill 文件在（路径随 profile 不同，用 glob 找）：
+需要补依赖时：
 
 ```bash
-ls -d ~/.dsh/profiles/*/node_modules/dsh-guizang-design/skills/guizang-{page,social-card}-skill
+cd <插件目录>
+npm run setup-runtime                       # 等价于 npm install --omit=dev --ignore-scripts --no-package-lock
+npx playwright install chromium             # 只有卡片截图缺浏览器时
 ```
 
 常见问题：
-- 装完技能目录里没有 guizang 系列 skill → 需要重启会话，插件才注册 skill。
-- `render.mjs` 报缺 playwright → 插件自带依赖；若确实缺，`cd <插件 skill 目录> && npx playwright install chromium`。
-- 卡片渲染报 `browserType.launch: Executable doesn't exist at …chromium_headless_shell-<版本>`：说明本机已有的 playwright 浏览器版本和插件自带的 playwright 版本对不上。在 `dsh-guizang-design` 插件目录里跑 `npx playwright install chromium` 补齐，不要去改 `PLAYWRIGHT_BROWSERS_PATH` 指向的旧版本目录。
+- 技能目录里没有 `guizang-*` / `humanizer-zh` → 完全重启 DSH，再**新开一个会话**；随包 skill 由本插件注册（rank 575，高于旧插件的 600、低于用户技能 500）。
+- `render.mjs` 报缺 `playwright`、`export.mjs` 报缺 `puppeteer-core`、`gz-fonts.mjs` 报缺 `subset-font` → 跑上面的 `npm run setup-runtime`。
+- 卡片渲染报 `browserType.launch: Executable doesn't exist at …chromium_headless_shell-<版本>`：说明本机浏览器版本和随包 `playwright@1.65.1` 对不上。在插件目录里跑 `npx playwright install chromium` 补齐，不要去改 `PLAYWRIGHT_BROWSERS_PATH` 指向的旧版本目录。
+- `export.mjs` 报找不到 Chrome/Chromium 或 `Executable doesn't exist`：装 Google Chrome / Chromium，或设 `CHROME_PATH` 指向可执行文件；系统 Chrome 与卡片用的 playwright chromium 是两套浏览器。
 - 渲染时提示「字体内置失败，改用在线字体：fetch failed」：字体要从网络取，离线环境下先把字体下载好再渲染，否则截图会掉字。
 - 视频侧提示「字体内联失败」、或 `mcs video-fonts --check` 报 `local-only`：视频字体复用同一个缓存（`~/.cache/guizang-design/fonts`），首次要联网；离线且没缓存时会退回系统字体，换机器渲染就掉字。把字体下载到缓存后再跑一次 `mcs video-fonts <工程目录>`。
+- 想升级/替换内置快照：见 `<插件目录>/vendor/guizang-design/VENDOR.md` 与 `docs/patches/README.md`。
 
 ## 2. OpenMotion（视频）
 
@@ -138,8 +145,8 @@ plugin_manager(action="install_bundle", target="dsh-stock-images")
 
 | 依赖 | 用途 | 检查命令 |
 | --- | --- | --- |
-| node ≥ 20 | 所有脚本（mcs.mjs / render.mjs） | `node -v` |
-| playwright chromium（插件内） | 卡片截图 | `node "<base>/scripts/mcs.mjs" preflight --cards`（会按平台报 chromium 目录：macOS `~/Library/Caches/ms-playwright`、Linux `~/.cache/ms-playwright`、Windows `%LOCALAPPDATA%\ms-playwright`；也尊重 `PLAYWRIGHT_BROWSERS_PATH`） |
+| node `^22.19.0 \|\| >=24.0.0` | 所有脚本（mcs.mjs / render.mjs）；随包 guizang 运行时要求，不含 Node 23.x | `node -v` |
+| playwright chromium（随包运行时内） | 卡片截图 | `node "<base>/scripts/mcs.mjs" preflight --cards`（会按平台报 chromium 目录：macOS `~/Library/Caches/ms-playwright`、Linux `~/.cache/ms-playwright`、Windows `%LOCALAPPDATA%\ms-playwright`；也尊重 `PLAYWRIGHT_BROWSERS_PATH`） |
 | python（≥3.9，仅视频） | TTS / 视频骨架 | `py -3 -V`（Windows）/ `python3 -V`；`--page --cards` 不需要 |
 | Pillow（可选） | 图片裁切/接触表 | `py -3 -c "import PIL; print(PIL.__version__)"` |
 | ffmpeg/ffprobe | 混音、核查 | `ffmpeg -version` |
@@ -150,3 +157,4 @@ plugin_manager(action="install_bundle", target="dsh-stock-images")
 
 那个脚本是**手动安装路线**用的：把 skill 拷到 `~/.agents/skills/multichannel-story`，靠用户级 skill 机制加载。
 如果已经装了 `dsh-multichannel-story` 插件，**不要再跑它**——用户目录那份优先级更高（rank 500 < 600），会顶掉插件里的版本，导致插件更新不生效。
+另外，随包运行时在插件根 `vendor/guizang-design`，不在技能副本里；手工拷贝技能目录时必须设置 `GZ_ROOT=<完整运行时目录>`（含 `skills/` 与 `lib/`），否则页面 / 卡片渲染找不到运行时。

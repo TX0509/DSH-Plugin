@@ -1,0 +1,11 @@
+{
+  "name": "dsh-guizang-design-runtime",
+  "version": "0.1.4",
+  "private": true,
+  "description": "Frozen guizang-design runtime vendored into dsh-multichannel-story (page / social-card / ppt / humanizer skills + render scripts).",
+  "type": "module",
+  "license": "AGPL-3.0-only",
+  "engines": {
+    "node": "^22.19.0 || >=24.0.0"
+  }
+}

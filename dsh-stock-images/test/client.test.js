@@ -92,7 +92,7 @@ test('the card lists the same credential refs the Host reads', () => {
   )
 })
 
-test('credential access forwards the modern remote namespace', async () => {
+test('credential access forwards the modern `remote:credentials` namespace', async () => {
   const calls = []
   const remote = {
     async describe(refs) {
@@ -108,7 +108,13 @@ test('credential access forwards the modern remote namespace', async () => {
       return { ok: true }
     }
   }
-  const ctx = { get: (name) => (name === 'remote.credentials' ? remote : undefined) }
+  const seen = []
+  const ctx = {
+    get: (name) => {
+      seen.push(name)
+      return name === 'remote:credentials' ? remote : undefined
+    }
+  }
   const access = createCredentialsAccess(ctx)
   assert.equal(access.available(), true)
   const described = await access.describe(['PEXELS_API_KEY'])
@@ -120,6 +126,34 @@ test('credential access forwards the modern remote namespace', async () => {
     ['describe', ['PEXELS_API_KEY']],
     ['set', 'PEXELS_API_KEY', 'abc'],
     ['unset', 'PEXELS_API_KEY']
+  ])
+  assert.equal(seen.includes('remote.credentials'), false, 'a working colon key should not need the legacy fallback')
+})
+
+test('credential access falls back to the legacy dotted remote key on older hosts', async () => {
+  const calls = []
+  const remote = {
+    async describe(refs) {
+      calls.push(['describe', refs])
+      return { ok: true, value: { PEXELS_API_KEY: { configured: false, writable: true } } }
+    },
+    async set(ref, value) {
+      calls.push(['set', ref, value])
+      return { ok: true }
+    }
+  }
+  const ctx = {
+    get: (name) => (name === 'remote.credentials' ? remote : undefined)
+  }
+  const access = createCredentialsAccess(ctx)
+  assert.equal(access.available(), true)
+  const described = await access.describe(['PEXELS_API_KEY'])
+  assert.equal(described.ok, true)
+  assert.equal(described.value.PEXELS_API_KEY.configured, false)
+  assert.deepEqual(await access.set('PEXELS_API_KEY', 'abc'), { ok: true })
+  assert.deepEqual(calls, [
+    ['describe', ['PEXELS_API_KEY']],
+    ['set', 'PEXELS_API_KEY', 'abc']
   ])
 })
 
@@ -135,7 +169,7 @@ test('credential access reports an unavailable service instead of throwing', asy
 test('credential access keeps provider error messages', async () => {
   const ctx = {
     get: (name) =>
-      name === 'remote.credentials'
+      name === 'remote:credentials'
         ? {
             async describe() {
               return { ok: false, error: { message: 'provider refused' } }

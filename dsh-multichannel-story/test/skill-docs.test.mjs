@@ -88,3 +88,15 @@ test('写作方式：只借文风不借身份，随包技能与参考文档都�
   assert.match(checklist, /没有出现被模仿作者／账号的姓名、笔名、作者署名、公众号名、联系方式、投稿邮箱或固定尾部/u)
   assert.match(checklist, /只借了行文风格，没有冒用作者身份/u)
 })
+
+test('SKILL.md：沙箱回退的新作品落到工作区的 artifacts/dsh-multichannel-story，已有作品不另存', () => {
+  const skill = read('SKILL.md')
+  assert.match(skill, /新建作品就改写到当前工作区下的 `artifacts\/dsh-multichannel-story\/<标题>-<日期>\/`/u, '回退目标要按产物目录约定，不再写工作区根')
+  assert.match(skill, /不要写回工作区根目录/u)
+  assert.match(skill, /并在结果里明确说产物实际放在哪，不要悄悄换地方/u, '回退后要说明实际落盘位置')
+  assert.match(skill, /如果是修改已有作品[^\n]*写不进去就停下来告诉用户放开访问权限/u, '继续编辑写不进去要停下，不能回退另存')
+  assert.match(skill, /不要按上面的回退另建一份/u)
+
+  const readme = readFileSync(join(PLUGIN_DIR, 'README.md'), 'utf8')
+  assert.match(readme, /artifacts\/dsh-multichannel-story\/<标题>-<日期>\//u, 'README 的已知限制要跟着回退路径更新')
+})

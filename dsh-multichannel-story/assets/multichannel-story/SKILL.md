@@ -1,6 +1,6 @@
 ---
 name: multichannel-story
-description: 把一篇文章、一份素材或一个选题，一次性做成多平台成品：精排网页长文（杂志风或瑞士风，配色在开工前选）+ 小红书图文卡片 + 公众号封面（21:9 主封面与 1:1 分享卡），并可选择追加一条短视频（按平台选 9:16 / 3:4 / 1:1 / 16:9 或自定义尺寸，含可选音色的旁白）。当用户说「把这篇排版成网页」「做成小红书图文」「出公众号封面」「顺便剪个抖音视频」「一条内容分发多平台」「做个内容三件套」，或一次性要网页+卡片+视频时使用。依赖歸藏设计插件、OpenMotion、ego-browser、图库工具和配音引擎（默认免费的 edge-tts，可选豆包 / MiniMax），开跑前必须先做环境自检。
+description: 把一篇文章、一份素材或一个选题，一次性做成多平台成品：精排网页长文（杂志风或瑞士风，配色在开工前选）+ 小红书图文卡片 + 公众号封面（21:9 主封面与 1:1 分享卡），并可选择追加一条短视频（按平台选 9:16 / 3:4 / 1:1 / 16:9 或自定义尺寸，含可选音色的旁白）。当用户说「把这篇排版成网页」「做成小红书图文」「出公众号封面」「顺便剪个抖音视频」「一条内容分发多平台」「做个内容三件套」，或一次性要网页+卡片+视频时使用。依赖随包内置的 guizang 运行时（无需另装插件）、OpenMotion、ego-browser、图库工具和配音引擎（默认免费的 edge-tts，可选豆包 / MiniMax），开跑前必须先做环境自检。
 license: MIT
 metadata:
   author: DSH session multichannel-story
@@ -26,16 +26,16 @@ metadata:
   <标题>-<平台>发布文案.md        ← 仅当用户要视频
 ```
 
-**项目目录放哪**：指令里如果给了「产物目录」（内容工作台的作品页会写一句 `产物目录：本次的项目目录建在 <存放位置> 下`），就把项目目录建在那个存放位置下，一个作品一个子目录，所有产物都放进去；指令里没给，就看技能正文**末尾**有没有「存放位置（插件配置）」一节——那是插件按本机设置注入的，按它建目录；两处都没有才由你按用户上下文选（当前工作区，或用户点名的目录）。不要再套一层 `output/`。**如果沙箱不允许写那个位置**（工具报权限 / workspace 限制），改写到当前工作区下的 `<标题>-<日期>/`，并在结果里明确说产物实际放在哪，不要悄悄换地方。
+**项目目录放哪**：指令里如果给了「产物目录」（内容工作台的作品页会写一句 `产物目录：本次的项目目录建在 <存放位置> 下`），就把项目目录建在那个存放位置下，一个作品一个子目录，所有产物都放进去；指令里没给，就看技能正文**末尾**有没有「存放位置（插件配置）」一节——那是插件按本机设置注入的，按它建目录；两处都没有才由你按用户上下文选（当前工作区，或用户点名的目录）。不要再套一层 `output/`。**如果沙箱不允许写那个位置**（工具报权限 / workspace 限制），新建作品就改写到当前工作区下的 `artifacts/dsh-multichannel-story/<标题>-<日期>/`（不要写回工作区根目录），并在结果里明确说产物实际放在哪，不要悄悄换地方。**如果是修改已有作品**（例如「继续编辑」），写不进去就停下来告诉用户放开访问权限，不要按上面的回退另建一份。
 
 存放位置就是工作台「作品」页读的地方：它扫一层子目录，把含 HTML、视频或 `cards/output/*.png` 的目录当成一份作品，**标题取 `article.md` 的一级标题**（没有就用目录名）。所以目录名要能读（`2026-11-27-标题`），不要用哈希或 `tmp1`。目录里只要有一个产物就会出现，不用登记；也不要把它挪到别处再靠改名找回来。
 
-## 先选路径：对齐「歸藏设计」插件的 6 个工作流
+## 先选路径：对齐随包 guizang 运行时的 6 个工作流
 
-插件自带 6 条内容工作流（一篇文章三种出口 / 先去 AI 味再排版 / 演讲回收 / 品牌套件 / 封面矩阵 / 中英双版本）。**不重复实现它们**，而是运行时读定义、按产物选一条、按它的 steps 执行，本 skill 只补插件之外的环节（自检、素材、配音、视频、验收）。其中「先去 AI 味再排版」（`humanize-then-typeset`）是**网页产物的默认路径**，不是可选项。
+随包内置的 guizang 运行时自带 6 条内容工作流（一篇文章三种出口 / 先去 AI 味再排版 / 演讲回收 / 品牌套件 / 封面矩阵 / 中英双版本）。**不重复实现它们**，而是运行时读定义、按产物选一条、按它的 steps 执行，本 skill 只补运行时之外的环节（自检、素材、配音、视频、验收）。其中「先去 AI 味再排版」（`humanize-then-typeset`）是**网页产物的默认路径**，不是可选项。
 
 ```bash
-node "<base>/scripts/list-recipes.mjs"          # 看当前装了哪些工作流（会随插件版本变）
+node "<base>/scripts/list-recipes.mjs"          # 看随包运行时当前定义了哪些工作流（随随包快照变）
 node "<base>/scripts/list-recipes.mjs" --json   # id / title / steps / prompt
 ```
 
@@ -98,10 +98,10 @@ python 脚本（`tts.py`、`scaffold-video.py`）跨平台用：Windows 上写 `
 
 | 产物 | 必需 |
 | --- | --- |
-| 网页长文 | 歸藏设计插件（guizang-page-skill）、node |
-| 小红书 / 公众号封面 | 歸藏设计插件（guizang-social-card-skill）、playwright（插件自带） |
+| 网页长文 | 随包内置 guizang 运行时（guizang-page-skill）、node、系统 Chrome/Chromium（PDF / 长图导出；不装时设 `CHROME_PATH`） |
+| 小红书 / 公众号封面 | 随包内置 guizang 运行时（guizang-social-card-skill）、playwright chromium（随包运行时自带依赖，浏览器用 `npx playwright install chromium` 补齐） |
 | 短视频 | OpenMotion（MCP 工具 + 本机 Studio）、ffmpeg/ffprobe、python `edge-tts`（python 只有视频链路需要；`--page --cards` 缺 python 不算 MISSING） |
-| 第二步去 AI 味 | 歸藏设计插件（humanizer-zh）；缺了就**先说明这一步做不了**，再问用户是否照排，不要静默跳过 |
+| 第二步去 AI 味 | 随包内置 guizang 运行时（humanizer-zh）；缺了就**先说明这一步做不了**，再问用户是否照排，不要静默跳过 |
 | 真实素材/推文截图 | ego-browser（skill + CLI）；X / 微博原帖截图是硬触发，见第二步「社媒原帖截图」 |
 | 免费图库配图 | dsh-stock-images |
 | 需要生成配图 | dsh-image-gen（非必要不生成） |
@@ -204,7 +204,7 @@ python 脚本（`tts.py`、`scaffold-video.py`）跨平台用：Windows 上写 `
 ## 第六步：验收与交付
 
 - 跑 `references/checklist.md`；图片许可与来源写进页面「图片来源与许可」表和卡片 `assets/SOURCES.md`。
-- 用 `present` 交付关键文件；用 `guizang_library_add` 把网页和卡片登记进作品库（同一条内容的多平台产物可以分别登记，便于以后「做同风格的下一份」）。
+- 用 `present` 交付关键文件；作品目录会被内容工作台自动扫描并显示，不需要手动登记（如果本机另外启用了歸藏设计插件，可再用它的 `guizang_library_add` 登记进它自己的作品库，可选）。
 - 交付说明里写清：产物路径、规格、配音音色、素材许可、以及未验证项（例如宿主不支持编辑器面板时，成片仍按文件验证交付）。
 
 ## 不要做的事
@@ -212,6 +212,7 @@ python 脚本（`tts.py`、`scaffold-video.py`）跨平台用：Windows 上写 `
 - 不要在没做环境自检的情况下开跑，也不要承诺未安装的工具能力。
 - 不要在 Windows / DSH Desktop 上用 `bash` 跑脚本（那是 WSL，路径和 python 环境都不同），统一用 `node <base>/scripts/mcs.mjs <子命令>`。
 - 装了 `dsh-multichannel-story` 插件时不要再跑手册里的 `scripts/install.sh`（本插件包**不含**它；那个脚本会往 `~/.agents/skills` 拷一份 rank 500 的副本，优先级高于插件的 600，顶掉插件版本）。
+- 不要再去安装或启用 `dsh-guizang-design` 插件：网页 / 卡片渲染、字体子集化与四个随包 skill 已经内置在 `vendor/guizang-design` 里，外部插件停在 `<0.3.0` 的 DSH 范围，当前宿主装不上。
 - 不要用静音成片交差（用户已明确：所有视频必须有声音；默认云健男声，用户选了别的音色照做，避免机械念稿）。
 - 不要用视频截帧/低分辨率图做大幅配图（原图分辨率应大于显示尺寸）。
 - 不要改动用户文章的立场与事实，只为去空话而编辑。
@@ -235,7 +236,7 @@ python 脚本（`tts.py`、`scaffold-video.py`）跨平台用：Windows 上写 `
 | `references/copy-and-images.md` | 去 AI 味清单、用户文案偏好、素材来源与署名 |
 | `references/fact-check.md` | 事实校验：一手/二手顺序、四项核对、标题正文冲突、改一处全改 |
 | `references/social-quotes.md` | 社媒引文与帖子卡：重排规则、引号与转述边界、合规底线、验收 |
-| `references/guizang-workflows.md` | 插件 6 个工作流的 id/steps/组合规则与冲突处理 |
+| `references/guizang-workflows.md` | 随包运行时 6 个工作流的 id/steps/组合规则与冲突处理 |
 | `references/checklist.md` | 交付前检查表 |
 
 脚本：

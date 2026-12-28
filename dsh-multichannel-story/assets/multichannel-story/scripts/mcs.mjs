@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * multichannel-story 跨平台命令行（无第三方依赖，Node >= 20）。
+ * multichannel-story 跨平台命令行（无第三方依赖，Node ^22.19.0 || >=24.0.0）。
  *
  * 与 `scripts/*.sh` 一一对应：`.sh` 现在只是转发到本文件的薄壳，
  * 这样 macOS / Linux / Windows(DSH Desktop) 走同一份实现，不会各写一遍再漂移。
@@ -19,8 +19,9 @@
  *   node scripts/mcs.mjs check <OpenMotion 工程目录> [--json]
  *   node scripts/mcs.mjs video-fonts <OpenMotion 工程目录> [--check] [--json]
  *
- * 依赖的外部程序：node（自身）、python（Pillow / edge-tts）、ffmpeg / ffprobe、
- * 以及 dsh-guizang-design 插件（网页 / 卡片渲染、视频的字体内联）。
+ * 依赖的外部程序：node（自身）、python（Pillow / edge-tts）、ffmpeg / ffprobe；
+ * 网页 / 卡片渲染与视频字体内联由随包内置的 vendor/guizang-design 提供
+ * （可用 GZ_ROOT 指向另一份完整拷贝覆盖）。
  */
 import {
   copyFileSync,
@@ -36,6 +37,7 @@ import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { homedir } from 'node:os'
 import { spawnSync } from 'node:child_process'
+import { createRequire } from 'node:module'
 import { postProcessPage } from './page-post.mjs'
 
 const argv = process.argv.slice(2)
@@ -211,10 +213,126 @@ const HEX_COLOR = /^#[0-9a-fA-F]{6}$/u
 const KEBAB_CASE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/u
 const UNSAFE_FIGURE_NAME = /[\u0000-\u001F\u007F<>]/u
 
-/** 定位 dsh-guizang-design 插件目录（GZ_ROOT 优先，其次 DSH_HOME 下各 profile 的 node_modules）。 */
+/** 统一成绝对真实路径（解析符号链接）；目录不可解析时退回 resolve。 */
+function canonicalPath(path) {
+  try {
+    return realpathSync(resolve(path))
+  } catch {
+    return resolve(path)
+  }
+}
+
+/** 随包 guizang 运行时的 Node 要求：`^22.19.0 || >=24.0.0`（排除 23.x）。 */
+function isSupportedNodeVersion(version) {
+  const [major, minor] = String(version).split('.').map((part) => Number(part))
+  if (!Number.isFinite(major) || !Number.isFinite(minor)) return false
+  return (major === 22 && minor >= 19) || major >= 24
+}
+
+/** Playwright 的 chromium-headless-shell 目录（与 Playwright registry 的解析规则保持一致）。 */
+function headlessShellDirectory(runtimeRequire) {
+  try {
+    const coreDir = dirname(runtimeRequire.resolve('playwright-core/package.json'))
+    const data = JSON.parse(readFileSync(join(coreDir, 'browsers.json'), 'utf8'))
+    const descriptor = Array.isArray(data?.browsers)
+      ? data.browsers.find((item) => item?.name === 'chromium-headless-shell')
+      : undefined
+    if (typeof descriptor?.revision !== 'string' || descriptor.revision === '') return undefined
+    const env = process.env.PLAYWRIGHT_BROWSERS_PATH
+    let root
+    if (env === '0') root = join(coreDir, '.local-browsers')
+    else if (env !== undefined && env !== '') root = resolve(process.env.INIT_CWD || process.cwd(), env)
+    else if (process.platform === 'win32') root = join(process.env.LOCALAPPDATA ?? join(homedir(), 'AppData', 'Local'), 'ms-playwright')
+    else if (process.platform === 'darwin') root = join(homedir(), 'Library', 'Caches', 'ms-playwright')
+    else root = join(process.env.XDG_CACHE_HOME ?? join(homedir(), '.cache'), 'ms-playwright')
+    return join(root, `chromium_headless_shell-${descriptor.revision}`)
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * 卡片渲染实际调用的是 Playwright 的无头模式，需要 chromium-headless-shell；
+ * 完整 Chromium 不是必需，但只有完整 Chromium 没有 headless shell 时会渲染失败。
+ */
+function inspectPlaywrightChromium(runtimeRequire) {
+  let fullExecutable
+  try {
+    const { chromium } = runtimeRequire('playwright')
+    fullExecutable = typeof chromium?.executablePath === 'function' ? chromium.executablePath() : undefined
+  } catch {
+    fullExecutable = undefined
+  }
+  const fullReady = typeof fullExecutable === 'string' && fullExecutable !== '' && existsSync(fullExecutable)
+  const shellDir = headlessShellDirectory(runtimeRequire)
+  const shellReady = shellDir !== undefined && existsSync(join(shellDir, 'INSTALLATION_COMPLETE'))
+  if (shellReady) {
+    return {
+      ok: true,
+      detail: fullReady
+        ? `${shortenPath(shellDir)}（headless shell；完整 Chromium 也已安装）`
+        : `${shortenPath(shellDir)}（headless shell；卡片无头渲染可用）`,
+    }
+  }
+  const fullHint = fullReady
+    ? `完整 Chromium 在 ${shortenPath(fullExecutable)}，但卡片无头渲染需要 headless shell`
+    : '完整 Chromium 也未安装'
+  if (shellDir === undefined) return { ok: false, detail: `无法读取 Playwright 的 chromium-headless-shell 版本信息（${fullHint}）` }
+  if (!existsSync(shellDir)) return { ok: false, detail: `缺少 ${shortenPath(shellDir)}（${fullHint}）` }
+  return { ok: false, detail: `headless shell 安装不完整：${shortenPath(join(shellDir, 'INSTALLATION_COMPLETE'))} 不存在（${fullHint}）` }
+}
+
+/** 网页导出（PDF / 长图）用的系统 Chrome/Chromium：与 export.mjs 的 `chromePath()` 保持同一组默认位置。 */
+function findChromePath() {
+  const explicit = process.env.CHROME_PATH
+  if (typeof explicit === 'string' && explicit !== '' && existsSync(explicit)) return explicit
+  const candidates = [
+    '/usr/bin/google-chrome',
+    '/usr/bin/google-chrome-stable',
+    '/usr/bin/chromium',
+    '/usr/bin/chromium-browser',
+    '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+    '/Applications/Chromium.app/Contents/MacOS/Chromium',
+  ]
+  // Windows 下不写字面盘符路径（仓库自检禁止个人绝对路径）：从环境变量拼常见安装位置。
+  const windowsRoots = [
+    process.env.ProgramFiles,
+    process.env['ProgramFiles(x86)'],
+    process.env.SystemDrive ? join(process.env.SystemDrive, 'Program Files') : undefined,
+  ]
+  for (const root of windowsRoots) {
+    if (typeof root === 'string' && root !== '') {
+      candidates.push(join(root, 'Google', 'Chrome', 'Application', 'chrome.exe'))
+    }
+  }
+  return candidates.find((candidate) => existsSync(candidate))
+}
+
+/** 本脚本所在目录（`<插件>/assets/multichannel-story/scripts/`）。 */
+const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url))
+
+/** 插件包根目录。 */
+const PLUGIN_ROOT = canonicalPath(resolve(SCRIPT_DIR, '..', '..', '..'))
+
+/** 随包内置的「歸藏设计」运行时目录。 */
+const VENDORED_GUIZANG_DIR = canonicalPath(join(PLUGIN_ROOT, 'vendor', 'guizang-design'))
+
+/** 某个根目录是不是随包内置运行时（用于 preflight 展示来源）。 */
+function isVendoredGuizang(root) {
+  return canonicalPath(root) === VENDORED_GUIZANG_DIR
+}
+
+/**
+ * 定位「歸藏设计」运行时目录：
+ *   1. `GZ_ROOT`（显式覆盖，指到完整目录）；
+ *   2. 随包内置的 `vendor/guizang-design`（默认，不再依赖外部插件）；
+ *   3. `$DSH_HOME/profiles/<name>/node_modules/dsh-guizang-design`（兼容老装法）。
+ * 设 `MCS_NO_VENDOR=1` 可以跳过内置副本，测试会用它模拟没装运行时。
+ */
 function findGuizangRoot() {
   const explicit = process.env.GZ_ROOT
-  if (explicit !== undefined && explicit !== '' && existsSync(explicit)) return explicit
+  if (explicit !== undefined && explicit !== '' && existsSync(explicit)) return canonicalPath(explicit)
+  if (process.env.MCS_NO_VENDOR !== '1' && existsSync(join(VENDORED_GUIZANG_DIR, 'skills'))) return VENDORED_GUIZANG_DIR
   const profiles = join(dshHome(), 'profiles')
   if (!existsSync(profiles)) return undefined
   let entries = []
@@ -226,7 +344,7 @@ function findGuizangRoot() {
   for (const entry of entries) {
     if (!entry.isDirectory() && !entry.isSymbolicLink()) continue
     const candidate = join(profiles, entry.name, 'node_modules', 'dsh-guizang-design')
-    if (existsSync(join(candidate, 'skills'))) return candidate
+    if (existsSync(join(candidate, 'skills'))) return canonicalPath(candidate)
   }
   return undefined
 }
@@ -435,7 +553,7 @@ function preflight(args) {
   })
   if (values.help === true) {
     out('用法：node scripts/mcs.mjs preflight [--page] [--cards] [--video] [--images] [--all] [--json]')
-    out('  --page   网页长文：歸藏设计插件 + page skill 的 render.mjs / export.mjs')
+    out('  --page   网页长文：内置 guizang page skill 的 render.mjs / export.mjs')
     out('  --cards  小红书/公众号卡片：卡片 skill 的 render.mjs、validate-social-deck.mjs、seed 模板')
     out('  --video  视频链路：ffmpeg / ffprobe、python + edge-tts、OFL 视频字体、openmotion CLI（多级发现）')
     out('  --images 素材链路：ego-browser CLI/skill、图库工具')
@@ -461,9 +579,8 @@ function preflight(args) {
 
   // 基础运行时
   if (values.json !== true) out('== multichannel-story 环境自检 ==')
-  const nodeMajor = Number(process.versions.node.split('.')[0])
-  if (nodeMajor >= 20) pass('基础运行时', `node ${process.version}`)
-  else fail('基础运行时', `node ${process.version}`, '需要 Node.js ≥ 20')
+  if (isSupportedNodeVersion(process.versions.node)) pass('基础运行时', `node ${process.version}`)
+  else fail('基础运行时', `node ${process.version}`, '需要 Node.js ^22.19.0 || >=24.0.0（随包 guizang 运行时要求）')
 
   const pythonCandidates = [
     [process.env.DSH_PYTHON, ['-c', 'import sys']],
@@ -491,67 +608,123 @@ function preflight(args) {
   if (python !== undefined && hasModule('PIL')) pass('基础运行时', 'Pillow', moduleVersion('PIL', '__version__'))
   else note('基础运行时', 'Pillow', '可选：仅图片裁切/接触表需要（ffmpeg 也能做），缺了不影响自检结论')
 
-  // 歸藏设计插件
+  // 歸藏设计运行时（随包内置；GZ_ROOT 可显式指向别的安装）
   const guizangRoot = findGuizangRoot()
   if (needPage || needCards) {
+    const section = '歸藏设计运行时'
     if (guizangRoot !== undefined) {
-      pass('歸藏设计插件', 'dsh-guizang-design', shortenPath(guizangRoot))
+      pass(section, 'guizang runtime', `${shortenPath(guizangRoot)} · ${isVendoredGuizang(guizangRoot) ? '随包内置' : '外部目录'}`)
+      // 以运行时实际脚本会走的模块解析路径为准：分别从 page / social-card 的脚本入口
+      // 及其上层找 node_modules。随包副本会落到插件根 node_modules；外部 GZ_ROOT 只认
+      // 它自己及其上层，不会因为插件根目录碰巧装了依赖而假报就绪。
+      const requireFrom = (relative) => createRequire(join(guizangRoot, relative))
+      const dependencyProbes = {
+        puppeteer: [
+          requireFrom('skills/guizang-page-skill/scripts/export.mjs'),
+          requireFrom('package.json'),
+        ],
+        'puppeteer-core': [
+          requireFrom('skills/guizang-page-skill/scripts/export.mjs'),
+          requireFrom('package.json'),
+        ],
+        playwright: [
+          requireFrom('skills/guizang-social-card-skill/scripts/render.mjs'),
+          requireFrom('skills/guizang-social-card-skill/validate-social-deck.mjs'),
+          requireFrom('package.json'),
+        ],
+        'subset-font': [
+          requireFrom('skills/guizang-page-skill/scripts/render.mjs'),
+          requireFrom('skills/guizang-social-card-skill/scripts/render.mjs'),
+          requireFrom('package.json'),
+        ],
+      }
+      const depRequire = (name) => (dependencyProbes[name] ?? [requireFrom('package.json')]).find((req) => {
+        try {
+          req.resolve(name)
+          return true
+        } catch {
+          return false
+        }
+      })
+      const hasRuntimeDep = (name) => depRequire(name) !== undefined
+      const checkRuntimeDep = (name) => {
+        if (hasRuntimeDep(name)) pass(section, `运行依赖 ${name}`)
+        else {
+          const fix = isVendoredGuizang(guizangRoot)
+            ? `在插件根目录（${shortenPath(PLUGIN_ROOT)}）跑 npm run setup-runtime`
+            : `在 ${shortenPath(guizangRoot)} 或其上层目录安装 ${name}`
+          fail(section, `运行依赖 ${name}`, `缺 ${name}：${fix}`)
+        }
+      }
       if (needPage) {
         const pageSkill = join(guizangRoot, 'skills', 'guizang-page-skill')
         if (existsSync(join(pageSkill, 'scripts', 'render.mjs'))) {
-          pass('歸藏设计插件', 'guizang-page-skill')
+          pass(section, 'guizang-page-skill')
         } else {
-          fail('歸藏设计插件', 'guizang-page-skill', '插件不完整，重装 dsh-guizang-design')
+          fail(section, 'guizang-page-skill', '运行时副本不完整，重装 dsh-multichannel-story 或检查 vendor/guizang-design')
         }
         if (existsSync(join(pageSkill, 'scripts', 'export.mjs'))) {
-          pass('歸藏设计插件', 'guizang-page-skill/export')
+          pass(section, 'guizang-page-skill/export')
         } else {
-          fail('歸藏设计插件', 'guizang-page-skill/export', '缺 export.mjs（PDF / 长图导出要用），重装 dsh-guizang-design')
+          fail(section, 'guizang-page-skill/export', '缺 export.mjs（PDF / 长图导出要用），重装 dsh-multichannel-story')
+        }
+        checkRuntimeDep('puppeteer-core')
+        // export.mjs 用 puppeteer-core 时还要系统 Chrome/Chromium；只装 npm 依赖会到导出步骤才失败。
+        if (hasRuntimeDep('puppeteer')) {
+          pass(section, 'Chrome（PDF / 长图导出）', '由 puppeteer 自带浏览器提供')
+        } else if (hasRuntimeDep('puppeteer-core')) {
+          const chrome = findChromePath()
+          if (chrome !== undefined) pass(section, 'Chrome（PDF / 长图导出）', shortenPath(chrome))
+          else fail(section, 'Chrome（PDF / 长图导出）', '缺系统 Chrome/Chromium（PDF / 长图导出要用）：安装 Google Chrome / Chromium，或设 CHROME_PATH 指向可执行文件')
+        } else {
+          note(section, 'Chrome（PDF / 长图导出）', '未检查：puppeteer 运行依赖缺失')
         }
       }
       if (needCards) {
         const cardSkill = join(guizangRoot, 'skills', 'guizang-social-card-skill')
         if (existsSync(join(cardSkill, 'scripts', 'render.mjs'))) {
-          pass('歸藏设计插件', 'guizang-social-card-skill')
+          pass(section, 'guizang-social-card-skill')
         } else {
-          fail('歸藏设计插件', 'guizang-social-card-skill', '插件不完整，重装 dsh-guizang-design')
+          fail(section, 'guizang-social-card-skill', '运行时副本不完整，重装 dsh-multichannel-story 或检查 vendor/guizang-design')
         }
         if (existsSync(join(cardSkill, 'validate-social-deck.mjs'))) {
-          pass('歸藏设计插件', 'validate-social-deck')
+          pass(section, 'validate-social-deck')
         } else {
-          fail('歸藏设计插件', 'validate-social-deck', '缺卡片校验器 validate-social-deck.mjs，重装 dsh-guizang-design')
+          fail(section, 'validate-social-deck', '缺卡片校验器 validate-social-deck.mjs，重装 dsh-multichannel-story')
         }
         const seedTemplates = ['template-editorial-card.html', 'template-swiss-card.html']
           .map((name) => join(cardSkill, 'assets', name))
         const missingSeeds = seedTemplates.filter((file) => !existsSync(file))
-        if (missingSeeds.length === 0) pass('歸藏设计插件', 'seed 模板')
-        else fail('歸藏设计插件', 'seed 模板', `缺 ${missingSeeds.map((file) => basename(file)).join(', ')}，重装 dsh-guizang-design`)
+        if (missingSeeds.length === 0) pass(section, 'seed 模板')
+        else fail(section, 'seed 模板', `缺 ${missingSeeds.map((file) => basename(file)).join(', ')}，重装 dsh-multichannel-story`)
         // 去 AI 味只影响文案，不阻塞渲染：缺了给提示，不算 MISSING。
         if (existsSync(join(guizangRoot, 'skills', 'humanizer-zh', 'SKILL.md'))) {
-          pass('歸藏设计插件', 'humanizer-zh')
+          pass(section, 'humanizer-zh')
         } else {
-          note('歸藏设计插件', 'humanizer-zh', '可选：只影响文案去 AI 味，缺了不阻塞网页/卡片渲染')
+          note(section, 'humanizer-zh', '可选：只影响文案去 AI 味，缺了不阻塞网页/卡片渲染')
         }
-        // 卡片渲染走 playwright；浏览器版本要和插件自带的 playwright 对得上，
-        // 对不上时渲染会报 Executable doesn't exist。缓存目录按平台区分，并尊重 PLAYWRIGHT_BROWSERS_PATH。
-        const browsersPath = process.env.PLAYWRIGHT_BROWSERS_PATH
-          ?? (process.platform === 'win32'
-            ? join(process.env.LOCALAPPDATA ?? join(homedir(), 'AppData', 'Local'), 'ms-playwright')
-            : process.platform === 'darwin'
-              ? join(homedir(), 'Library', 'Caches', 'ms-playwright')
-              : join(homedir(), '.cache', 'ms-playwright'))
-        const chromiumDirs = existsSync(browsersPath)
-          ? readdirSync(browsersPath).filter((name) => name.startsWith('chromium'))
-          : []
-        if (chromiumDirs.length > 0) {
-          note('歸藏设计插件', 'playwright chromium', `${shortenPath(browsersPath)}（${chromiumDirs.join(', ')}；渲染报 Executable doesn't exist 时在该插件目录跑 npx playwright install chromium）`)
+        checkRuntimeDep('playwright')
+        // 卡片渲染走 playwright 的无头模式：实际需要 chromium-headless-shell。
+        // 只检查完整 Chromium 会漏掉「完整浏览器在、headless shell 没有」的失败。
+        const playwrightRequire = depRequire('playwright')
+        if (playwrightRequire !== undefined) {
+          const chromium = inspectPlaywrightChromium(playwrightRequire)
+          if (chromium.ok) pass(section, 'playwright chromium', chromium.detail)
+          else {
+            const fixAt = isVendoredGuizang(guizangRoot)
+              ? `在插件根目录（${shortenPath(PLUGIN_ROOT)}）`
+              : `在 ${shortenPath(guizangRoot)}`
+            fail(section, 'playwright chromium', `${chromium.detail}；${fixAt}跑 npx playwright install chromium`)
+          }
         } else {
-          note('歸藏设计插件', 'playwright chromium', `未找到 ${shortenPath(browsersPath)}；渲染前在 dsh-guizang-design 目录跑 npx playwright install chromium`)
+          note(section, 'playwright chromium', '未检查：playwright 运行依赖缺失')
         }
       }
+      // 页面 --embed 与卡片出图都要 subset-font 做字体内联。
+      if (needPage || needCards) checkRuntimeDep('subset-font')
     } else {
-      fail('歸藏设计插件', 'dsh-guizang-design', '未安装')
-      note('歸藏设计插件', '安装', 'plugin_manager(action="install_bundle", target="dsh-guizang-design")，装完重启会话')
+      fail(section, 'guizang runtime', '未找到随包副本（vendor/guizang-design）')
+      note(section, '修复', '重装 dsh-multichannel-story，让它带上 vendor/guizang-design；或设 GZ_ROOT=<歸藏设计目录>')
     }
   }
 
@@ -589,14 +762,14 @@ function preflight(args) {
         fail('视频链路', 'edge-tts', `${python ?? 'python3'} -m pip install edge-tts（需要联网），或在 tts.json 里配豆包 / MiniMax 的 API Key`)
       }
     }
-    // 视频字体走 dsh-guizang-design 的 OFL 字体清单；缺了只降级（系统字体兜底），不判 MISSING。
+    // 视频字体走随包 guizang 运行时的 OFL 字体清单；缺了只降级（系统字体兜底），不判 MISSING。
     const gzFonts = guizangRoot === undefined
       ? undefined
       : join(guizangRoot, 'skills', 'guizang-page-skill', 'scripts', 'gz-fonts.mjs')
     if (gzFonts !== undefined && existsSync(gzFonts)) {
       pass('视频链路', '视频字体', 'Noto Serif SC / Noto Sans SC（OFL-1.1，按场内联子集）')
     } else {
-      note('视频链路', '视频字体', '需要 dsh-guizang-design 的 gz-fonts.mjs；缺了退回系统字体，换机器会掉字')
+      note('视频链路', '视频字体', '需要随包 guizang 运行时的 gz-fonts.mjs；缺了退回系统字体，换机器会掉字')
     }
     // 与 `mcs check` 共用同一套多级发现：preflight 绿了 check 就一定能找到 CLI，不能各查各的。
     const discovery = discoverHyperframes()
@@ -800,7 +973,7 @@ function page(args) {
 
   const guizangRoot = findGuizangRoot()
   if (guizangRoot === undefined) {
-    err('找不到 dsh-guizang-design 插件（先跑 preflight）')
+    err('找不到歸藏设计运行时（随包副本 vendor/guizang-design 缺失；重装 dsh-multichannel-story，或设 GZ_ROOT）')
     return 1
   }
   const render = join(guizangRoot, 'skills', 'guizang-page-skill', 'scripts', 'render.mjs')
@@ -951,7 +1124,7 @@ function cards(args) {
   }
   const guizangRoot = findGuizangRoot()
   if (guizangRoot === undefined) {
-    err('找不到 dsh-guizang-design 插件（先跑 preflight）')
+    err('找不到歸藏设计运行时（随包副本 vendor/guizang-design 缺失；重装 dsh-multichannel-story，或设 GZ_ROOT）')
     return 1
   }
   const cardRoot = join(guizangRoot, 'skills', 'guizang-social-card-skill')
@@ -1079,7 +1252,7 @@ function cards(args) {
     out('')
     const validator = join(cardRoot, 'validate-social-deck.mjs')
     if (!existsSync(validator)) {
-      err(`校验器没跑起来：找不到 ${shortenPath(validator)}（重装 dsh-guizang-design）`)
+      err(`校验器没跑起来：找不到 ${shortenPath(validator)}（重装 dsh-multichannel-story）`)
       return 1
     }
     const validated = spawnSync(nodeBin, [validator, '.'], {
@@ -1146,7 +1319,7 @@ function brand(args) {
   }
   const guizangRoot = findGuizangRoot()
   if (guizangRoot === undefined) {
-    err('找不到 dsh-guizang-design 插件（先跑 preflight）')
+    err('找不到歸藏设计运行时（随包副本 vendor/guizang-design 缺失；重装 dsh-multichannel-story，或设 GZ_ROOT）')
     return 1
   }
   const themeScript = join(guizangRoot, 'skills', 'guizang-page-skill', 'scripts', 'gz-theme.mjs')
@@ -1626,7 +1799,7 @@ function videoFontsUsage() {
   out('用法：node scripts/mcs.mjs video-fonts <OpenMotion 工程目录> [--check] [--json]')
   out('  把 Noto Serif SC / Noto Sans SC（OFL-1.1）按每场实际用字子集化，内联进')
   out('  compositions/sN.html —— 只用可免费商用的字体，换机器渲染也不掉字。')
-  out('  字体文件复用 dsh-guizang-design 的字体缓存（~/.cache/guizang-design/fonts），')
+  out('  字体文件复用随包运行时的字体缓存（~/.cache/guizang-design/fonts），')
   out('  首次需要联网；内联过的工程重跑是幂等的。')
   out('  --check  只检查不写入；有合成没内联、或文案改过导致子集过期时退 1')
   out('  --json   输出逐文件状态（fresh / stale / local-only / none）')
@@ -1652,17 +1825,17 @@ async function videoFonts(args) {
   const module = await import(videoFontsModuleUrl())
   let embedCss
   if (values.check !== true) {
-    // --check 只读工程文件，不需要字体来源；真要内联时才去找 dsh-guizang-design。
+    // --check 只读工程文件，不需要字体来源；真要内联时才去找随包运行时。
     const found = module.resolveGuizangRoot()
     if (found === undefined) {
-      err('找不到 dsh-guizang-design：视频字体要用它的字体清单与子集化实现（不在这里另维护一份）。')
-      err('装好后重试，或设 GZ_ROOT=<插件目录>。')
+      err('找不到歸藏设计运行时：视频字体要用它的字体清单与子集化实现（不在这里另维护一份）。')
+      err('重装 dsh-multichannel-story（随包带 vendor/guizang-design），或设 GZ_ROOT=<运行时目录>。')
       return 1
     }
     const gz = await import(pathToFileURL(found.gzFontsPath).href)
     embedCss = gz.embedCss
     if (typeof embedCss !== 'function') {
-      err(`gz-fonts.mjs 没有 embedCss：${shortenPath(found.gzFontsPath)}（插件版本不匹配，重装 dsh-guizang-design）`)
+      err(`gz-fonts.mjs 没有 embedCss：${shortenPath(found.gzFontsPath)}（运行时版本不匹配，重装 dsh-multichannel-story）`)
       return 1
     }
   }

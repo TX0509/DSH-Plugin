@@ -355,7 +355,7 @@ test('bundle manifest declares the patch, client, locales, icon, and tested DSH 
   assert.equal(manifest.dsh.bundle.patch, './cordis.patch.yml');
   assert.equal(manifest.dsh.client.platform, 'web');
   assert.equal(manifest.dsh.manifestVersion, 1);
-  assert.match(manifest.engines.dsh, /^>=0\.2\.1/);
+  assert.equal(manifest.engines.dsh, '^0.2.1-rc.5 || ^0.3.0-rc.2 || ^0.4.0-rc.1');
   assert.equal(manifest.exports['./client'], './client.js');
   assert.equal(manifest.exports['./icon'], './icon.svg');
   assert.equal(manifest.exports['./locale/*.json'], './locale/*.json');

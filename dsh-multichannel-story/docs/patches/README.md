@@ -1,7 +1,12 @@
-# 给「歸藏设计」补 6 套配色（本地补丁）
+# 给「歸藏设计」补 6 套配色（随包副本已应用的补丁）
 
 这个补丁给 `dsh-guizang-design`（**基于 v0.1.4 生成**）增加 4 套杂志风配色和 2 套瑞士风强调色，
 让内容工作台的选择器从「杂志 6 / 瑞士 4」变成「杂志 10 / 瑞士 6」。
+
+> **现状**：这份补丁已经套用到随包冻结的 `vendor/guizang-design` 副本里（`gz-magazine.css` /
+> `gz-swiss.css` / `themes.json` / 两份卡片 seed 模板都已包含新增主题）。正常使用不需要再手动打补丁；
+> 只有重新从上游拉取一份新快照替换 `vendor/guizang-design` 时，才需要按「重新拉取上游时怎么用」重放。
+> 外部 `dsh-guizang-design` 插件已停止更新且装不上当前 DSH，不再需要装它。
 
 | 风格 | id | 名字 | 强调色 | 纸色 | 补的空缺 |
 | --- | --- | --- | --- | --- | --- |
@@ -54,30 +59,27 @@ skills/guizang-social-card-skill/assets/template-swiss-card.html       +2 个主
 2. 「歸藏设计」自己的 skill 在列选项时不会主动推荐这 6 套。它们是给本插件（内容工作台）和
    显式 `--theme <id>` 用的；网页右下角设置面板会正常显示新增色卡（面板读的是 `themes.json`）。
 
-## 怎么用
+## 重新拉取上游时怎么用
 
-在**已安装的插件目录**里打补丁（Desktop 与 Web 是两个 profile，各装各的）：
-
-```bash
-cd ~/.dsh/profiles/desktop/node_modules/dsh-guizang-design
-patch -p1 --dry-run < <本仓库>/dsh-multichannel-story/docs/patches/guizang-extra-themes.patch   # 先看能不能打，应 0 失败
-patch -p1 < <本仓库>/dsh-multichannel-story/docs/patches/guizang-extra-themes.patch
-```
-
-撤销（补丁可逆）：
+当前随包副本在 `dsh-multichannel-story/vendor/guizang-design/`。换成新的上游快照时：
 
 ```bash
-cd ~/.dsh/profiles/desktop/node_modules/dsh-guizang-design
-patch -p1 -R < <本仓库>/dsh-multichannel-story/docs/patches/guizang-extra-themes.patch
-```
+# 1. 取新版生成的 dsh-guizang-design，把 skills/ 与 lib/ 换进 vendor/guizang-design/
+#    （保留它自己的 package.json、VENDOR.md 与 LICENSE；node_modules 不在 vendor 里，
+#     依赖装在插件根并在这里按新版本的要求更新）
+# 2. 在新副本里试打、实打补丁（路径相对 guizang 副本根）
+cd <本仓库>/dsh-multichannel-story/vendor/guizang-design
+patch -p1 --dry-run < ../../docs/patches/guizang-extra-themes.patch   # 应先看能不能打，应 0 失败
+patch -p1 < ../../docs/patches/guizang-extra-themes.patch
 
-打完补丁后，让本插件选择器跟上（它读的是已装上游的 `themes.json`）：
-
-```bash
+# 3. 让本插件选择器跟上（它读的是随包副本的 themes.json）
 cd <本仓库>/dsh-multichannel-story
 node scripts/sync-themes.mjs          # 写入 client.js / SKILL.md / page.md 并重算 MANIFEST
-node scripts/sync-themes.mjs --check  # 之后应无漂移；它还会核对每个主题 id 在上游确实有对应 CSS 块
+node scripts/sync-themes.mjs --check  # 之后应无漂移；它还会核对每个主题 id 在副本里确实有对应 CSS 块
 ```
+
+如果是临时往外部目录打补丁（例如设了 `GZ_ROOT` 指向另一份完整拷贝），把 `cd` 换成那个目录即可；
+撤销补丁用 `patch -p1 -R`。
 
 然后**刷新页面**（Desktop 需完全退出重开）才会加载新的客户端模块。
 
@@ -115,7 +117,7 @@ tar xzf /tmp/dsh-guizang-design-0.1.4.tgz -C /tmp && mv /tmp/package /tmp/gz-sto
 
 ## 注意
 
-- **上游升级会覆盖补丁**。升级 `dsh-guizang-design` 后重新打一次，再跑 `sync-themes.mjs`；
+- **重新拉取上游快照会覆盖补丁**。换副本后重新打一次，再跑 `sync-themes.mjs`；
   没打补丁时 `sync-themes.mjs --check` 会报漂移（这是对的：选择器里有上游没有的主题），
   且它现在会指出缺的是哪个主题的 CSS 块。
 - 这些配色是**按本仓库的需要**挑的（补齐紫 / 红 / 青绿 / 橄榄 / 粉 / 紫罗兰），不是上游作者的

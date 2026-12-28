@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { readFileSync } from "node:fs";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { dirname, join } from "node:path";
 
@@ -156,4 +157,14 @@ test("duration formatters always include seconds", () => {
   assert.equal(api.formatShortCountdown((60 * 60 + 15 * 60) * 1000), "1:15:00");
   assert.equal(api.formatShortCountdown((3 * 3600 + 57 * 60 + 25) * 1000), "3:57:25");
   assert.equal(api.formatShortCountdown(75 * 1000), "1:15");
+});
+
+test("bundle manifest declares the patch, client, and tested DSH range", () => {
+  const manifest = JSON.parse(readFileSync(join(here, "..", "package.json"), "utf8"));
+  assert.equal(manifest.name, "dsh-peak-hours");
+  assert.equal(manifest.dsh.manifestVersion, 1);
+  assert.equal(manifest.dsh.bundle.patch, "./cordis.patch.yml");
+  assert.equal(manifest.dsh.client.platform, "web");
+  assert.equal(manifest.engines.dsh, "^0.2.1-rc.5 || ^0.3.0-rc.2 || ^0.4.0-rc.1");
+  assert.equal(manifest.exports["./client"], "./client.js");
 });

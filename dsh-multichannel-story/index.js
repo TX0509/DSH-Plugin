@@ -46,8 +46,8 @@
  * @module dsh-multichannel-story
  */
 
-import { closeSync, createReadStream, fstatSync, openSync, readFileSync, statSync } from 'node:fs'
-import { extname, join } from 'node:path'
+import { closeSync, createReadStream, existsSync, fstatSync, openSync, readFileSync, statSync } from 'node:fs'
+import { extname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { DEFAULT_HOT_SOURCE, HOT_SOURCES, createHotService } from './hot.js'
@@ -85,8 +85,45 @@ export const SKILL_NAME = 'multichannel-story'
  */
 export const BUNDLED_RANK = 600
 
+/**
+ * 随包 guizang 技能的优先级：低于用户根（500）与自持技能池（550），高于
+ * 旧 `dsh-guizang-design` 插件的 600。这样旧插件共存时，脚本（默认用随包
+ * 运行时）与技能正文不会各自指向不同版本。
+ */
+export const GUIZANG_BUNDLED_RANK = 575
+
 /** Directory holding the shipped SKILL.md, references/ and scripts/. */
 export const ASSET_DIR = fileURLToPath(new URL('./assets/multichannel-story/', import.meta.url))
+
+/** 随包内置的「歸藏设计」技能目录（page / social-card / ppt / humanizer-zh）。 */
+export const VENDORED_GUIZANG_SKILLS_DIR = fileURLToPath(new URL('./vendor/guizang-design/skills/', import.meta.url))
+
+/** 内置 guizang 技能的 provider 名。 */
+export const GUIZANG_PROVIDER_NAME = 'guizang-runtime'
+
+/** 内置 guizang 技能名：顺序固定，也用于校验 SKILL.md 的 frontmatter。 */
+export const VENDORED_GUIZANG_SKILL_NAMES = [
+  'guizang-page-skill',
+  'guizang-social-card-skill',
+  'guizang-ppt-skill',
+  'humanizer-zh',
+]
+
+/** 插件包根目录（带结尾分隔符），用于替换技能正文里的 `<PLUGIN_ROOT>`。 */
+const PLUGIN_ROOT = fileURLToPath(new URL('./', import.meta.url))
+
+/**
+ * 定位 guizang 技能目录：`GZ_ROOT` 优先，其次随包 `vendor/guizang-design/skills`。
+ * `MCS_NO_VENDOR=1` 可跳过随包副本（与脚本层的定位规则一致）。
+ * @param {NodeJS.ProcessEnv} [env]
+ * @returns {string|undefined}
+ */
+export function resolveGuizangSkillsDir(env = process.env) {
+  const explicit = env.GZ_ROOT
+  if (typeof explicit === 'string' && explicit !== '' && existsSync(explicit)) return resolve(explicit, 'skills')
+  if (env.MCS_NO_VENDOR !== '1' && existsSync(VENDORED_GUIZANG_SKILLS_DIR)) return VENDORED_GUIZANG_SKILLS_DIR
+  return undefined
+}
 
 /** Prefix the browser addresses document-relatively (`multichannel-story/api/works`). */
 export const WORKS_BASE = `/${SKILL_NAME}`
@@ -180,6 +217,70 @@ export function loadBundledSkill(directory) {
     candidate: { ...shared, rank: BUNDLED_RANK, locator: skillPath },
     definition: { ...shared, content: body },
   }
+}
+
+/**
+ * 把技能正文里给独立仓库 / 原生插件准备的写法换成随包运行时的写法。
+ * - PPT skill 的「启动前检查更新」要跳过：随包副本不是 git 仓库。
+ * - `<SKILL_ROOT>` / `<PLUGIN_ROOT>` 换成这台机器上的真实路径。
+ * - 末尾补一段运行环境说明：真实路径、缺依赖怎么修、不要在 skill 目录单独装依赖，渲染交给 multichannel-story 的 mcs。
+ */
+function renderVendoredSkillBody(name, body, skillDir) {
+  let text = body
+  if (name === 'guizang-ppt-skill') {
+    text = text.replace(
+      /### Step 0 · 启动前检查更新[^\n]*\n[\s\S]*?(?=\n### Step 1)/u,
+      '### Step 0 · 检查更新\n\n本技能随 dsh-multichannel-story 内置，没有独立 git 仓库：跳过更新检查，不要运行 git 命令，也不用向用户提起。\n',
+    )
+  }
+  text = text.replaceAll('<SKILL_ROOT>', skillDir).replaceAll('<PLUGIN_ROOT>', PLUGIN_ROOT)
+  return `${text.trim()}\n\n---\n\n## 随包运行环境（dsh-multichannel-story）\n\n`
+    + `- 本技能由 dsh-multichannel-story 提供，当前 skill 目录：\`${skillDir}\`。运行依赖（\`playwright\` / \`puppeteer-core\` / \`subset-font\`）随插件根 \`package.json\` 安装；缺了先跑 \`mcs preflight\`，随包副本在插件根运行 \`npm run setup-runtime\`，不要在 skill 目录里单独装一份。\n`
+    + `- 渲染、导出、字体内联请调用 \`multichannel-story\` 技能里的 \`mcs\` 命令；下文里的相对路径以本 skill 目录为基准（\`${skillDir}\`）。\`SKILL.md\` 正文里的 \`<SKILL_ROOT>\` 已替换成该路径；\`references/\` 里的文档如果还写着 \`<SKILL_ROOT>\`，指的就是这个目录。\n`
+    + '- 如果路径里含空格，执行命令时请给路径参数加引号。\n'
+}
+
+/**
+ * 读取随包内置的 guizang 技能（page / social-card / ppt / humanizer-zh）。
+ * 目录或某个技能缺失时返回空数组/跳过该技能，不阻塞主技能注册；由调用方决定是否记日志。
+ * @param {string} directory - `vendor/guizang-design/skills/` 目录。
+ * @returns {{candidate: object, definition: object}[]}
+ */
+export function loadVendoredSkills(directory) {
+  if (!existsSync(directory)) return []
+  const out = []
+  for (const expected of VENDORED_GUIZANG_SKILL_NAMES) {
+    const skillDir = join(directory, expected)
+    const skillPath = join(skillDir, 'SKILL.md')
+    if (!existsSync(skillPath)) continue
+    let raw
+    try {
+      raw = readFileSync(skillPath, 'utf8')
+    } catch {
+      continue
+    }
+    raw = raw.replace(/^\uFEFF/u, '')
+    const { frontmatter, content } = splitFrontmatter(raw)
+    const name = frontmatterField(frontmatter, 'name')
+    const description = frontmatterField(frontmatter, 'description')
+    if (name !== expected || typeof description !== 'string' || description.trim() === '') continue
+    const body = content.trim()
+    if (body === '') continue
+    const shared = {
+      name,
+      description,
+      invocation: { modelInvocable: true, userInvocable: true },
+      source: 'bundled',
+      provider: GUIZANG_PROVIDER_NAME,
+      resourceBase: { kind: 'directory', path: skillDir },
+      path: skillPath,
+    }
+    out.push({
+      candidate: { ...shared, rank: GUIZANG_BUNDLED_RANK, locator: skillPath },
+      definition: { ...shared, content: renderVendoredSkillBody(name, body, skillDir) },
+    })
+  }
+  return out
 }
 
 // ---------------------------------------------------------------- 作品接口
@@ -974,6 +1075,29 @@ export function apply(ctx) {
     'dsh-multichannel-story: skill provider',
   )
 
+  // 随包内置的「歸藏设计」技能（网页排版 / 图文卡片 / 网页 PPT / 去 AI 味）：
+  // 上游插件停更且装不上 DSH 0.4，这里直接用自己的 provider 把它们挂进技能目录。
+  // 缺失只告警不抛错：主技能仍可用，别让一个缺失的 vendor 目录把整行插件拖成不激活。
+  // GZ_ROOT / MCS_NO_VENDOR 与 mcs 等脚本共用同一套优先级，避免技能正文与脚本指向不同版本。
+  const guizangSkillsDir = resolveGuizangSkillsDir()
+  const vendoredSkills = guizangSkillsDir === undefined ? [] : loadVendoredSkills(guizangSkillsDir)
+  if (vendoredSkills.length > 0) {
+    const byName = new Map(vendoredSkills.map((item) => [item.candidate.name, item]))
+    ctx.effect(
+      () => ctx.skills.registerProvider(() => ({
+        name: GUIZANG_PROVIDER_NAME,
+        list: () => Promise.resolve(vendoredSkills.map((item) => item.candidate)),
+        get: (c) => Promise.resolve(byName.get(c?.name)?.definition),
+      })),
+      'dsh-multichannel-story: guizang skill provider',
+    )
+  }
+  const loadedNames = new Set(vendoredSkills.map((item) => item.candidate.name))
+  const missingNames = VENDORED_GUIZANG_SKILL_NAMES.filter((name) => !loadedNames.has(name))
+  if (missingNames.length > 0) {
+    ctx.logger?.warn?.(`dsh-multichannel-story: guizang skills unavailable (${guizangSkillsDir === undefined ? 'runtime directory not found' : missingNames.join(', ')}); page/card workflows may fail`)
+  }
+
   // 自持技能池接成第二个 provider：它只把「已启用」的池内技能交给注册表，
   // 所以「插拔」= 改登记表里的一个布尔值 + 让目录失效，不移动任何文件。
   // `control` 是宿主在注册时给的，拿住它才能在开关之后立即刷新（不用重启）。
@@ -1096,4 +1220,4 @@ export function apply(ctx) {
 }
 
 /** Test seam: parsing, asset loading and the works router without a live Context. */
-export const __internals = { splitFrontmatter, frontmatterField, loadBundledSkill }
+export const __internals = { splitFrontmatter, frontmatterField, loadBundledSkill, loadVendoredSkills, resolveGuizangSkillsDir }

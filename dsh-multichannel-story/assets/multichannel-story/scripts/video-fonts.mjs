@@ -21,13 +21,18 @@
  * 用法：
  *   node scripts/video-fonts.mjs <工程目录> [--check] [--json] [--gz-root <dir>]
  *
- * 只依赖 node 与 dsh-guizang-design（GZ_ROOT 可覆盖定位）；--check 不写文件。
+ * 只依赖 node 与随包内置的 guizang 运行时（GZ_ROOT 可覆盖定位）；--check 不写文件。
  */
 import { createHash } from 'node:crypto'
 import { existsSync, lstatSync, readFileSync, readdirSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
-import { pathToFileURL } from 'node:url'
+import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+
+const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url))
+
+/** 随包内置的「歸藏设计」运行时目录（用于 gz-fonts.mjs 的字体清单与子集化）。 */
+const VENDORED_GUIZANG_DIR = resolve(SCRIPT_DIR, '..', '..', '..', 'vendor', 'guizang-design')
 
 /** 视频只用这两款中文字体：标题/数字用宋，正文/标签用黑。排序即内联顺序。 */
 export const VIDEO_FONT_IDS = ['noto-serif-sc', 'noto-sans-sc']
@@ -249,10 +254,11 @@ export async function inlineProjectFonts(dir, { embedCss, dryRun = false, log = 
   return { ok: true, items }
 }
 
-/** 定位 dsh-guizang-design（GZ_ROOT 优先）；只认带 gz-fonts.mjs 的完整安装。 */
+/** 定位 guizang 运行时（GZ_ROOT → 随包内置 → profile 里的 dsh-guizang-design）；只认带 gz-fonts.mjs 的完整副本。 */
 export function resolveGuizangRoot({ env = process.env, dshHome = env.DSH_HOME ?? join(homedir(), '.dsh') } = {}) {
   const candidates = []
   if (env.GZ_ROOT !== undefined && env.GZ_ROOT !== '') candidates.push(env.GZ_ROOT)
+  if (env.MCS_NO_VENDOR !== '1') candidates.push(VENDORED_GUIZANG_DIR)
   const profiles = join(dshHome, 'profiles')
   if (existsSync(profiles)) {
     let entries = []
@@ -304,9 +310,9 @@ function summarise(items, { json = false } = {}) {
 function usage() {
   process.stdout.write('用法：node scripts/video-fonts.mjs <工程目录> [--check] [--json] [--gz-root <dir>]\n'
     + '  把 Noto Serif SC / Noto Sans SC（OFL-1.1）按每场用字子集化，内联进 compositions/sN.html。\n'
-    + '  字体来自 dsh-guizang-design 的字体缓存（~/.cache/guizang-design/fonts），首次需要联网。\n'
+    + '  字体来自随包 guizang 运行时的字体缓存（~/.cache/guizang-design/fonts），首次需要联网。\n'
     + '  --check    只检查不写文件；有合成没内联或子集过期时退 1\n'
-    + '  --gz-root  指定 dsh-guizang-design 目录（默认 GZ_ROOT 或 $DSH_HOME/profiles/*/node_modules）\n')
+    + '  --gz-root  指定 guizang 运行时目录（默认 GZ_ROOT → vendor/guizang-design → $DSH_HOME/profiles/*/node_modules）\n')
 }
 
 async function main(argv) {
@@ -362,14 +368,14 @@ async function main(argv) {
       ? resolveGuizangRoot()
       : resolveGuizangRoot({ env: { ...process.env, GZ_ROOT: gzRoot } })
     if (found === undefined) {
-      process.stderr.write('找不到 dsh-guizang-design（视频字体复用它的字体清单与子集化实现）。\n'
-        + '装好后重试，或用 --gz-root <插件目录> 指定。\n')
+      process.stderr.write('找不到 guizang 运行时（视频字体复用它的字体清单与子集化实现）。\n'
+        + '重装 dsh-multichannel-story（随包带 vendor/guizang-design），或用 --gz-root <运行时目录> 指定。\n')
       return 1
     }
     const module = await import(pathToFileURL(found.gzFontsPath).href)
     embedCss = module.embedCss
     if (typeof embedCss !== 'function') {
-      process.stderr.write(`gz-fonts.mjs 没有 embedCss：${shortenPath(found.gzFontsPath)}（插件版本不匹配，重装 dsh-guizang-design）\n`)
+      process.stderr.write(`gz-fonts.mjs 没有 embedCss：${shortenPath(found.gzFontsPath)}（运行时版本不匹配，重装 dsh-multichannel-story 或检查 GZ_ROOT）\n`)
       return 1
     }
   }

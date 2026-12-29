@@ -635,6 +635,8 @@ npm run setup-runtime                       # 等价于 npm install --omit=dev -
 npx playwright install chromium             # 卡片截图缺浏览器时
 ```
 
+`setup-runtime` 会避开 npm 11 在 lifecycle 里传入 `allow-scripts` 导致的 `EALLOWSCRIPTS`。默认 CDN 下载浏览器超时（国内网络常见）时可换镜像：`PLAYWRIGHT_DOWNLOAD_HOST=https://cdn.npmmirror.com/binaries/playwright npx playwright install chromium`（PowerShell 先 `$env:PLAYWRIGHT_DOWNLOAD_HOST='https://cdn.npmmirror.com/binaries/playwright'`）。
+
 要临时改用另一份完整拷贝，设 `GZ_ROOT=<目录>`（`mcs` 脚本与随包 guizang 技能 provider 都优先用它；缺依赖时按 `mcs preflight` 的提示在该拷贝或其上层安装）；写回随包副本前先看 `vendor/guizang-design/VENDOR.md`。
 
 ## 与手工安装的 skill 共存

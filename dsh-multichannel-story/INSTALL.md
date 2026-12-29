@@ -8,7 +8,7 @@ Host 半区向 `ctx.skills` 注册 `multichannel-story`，并把随包内置的 
 
 - DSH `0.2.2-rc.5 || ^0.3.0-rc.2 || ^0.4.0-alpha.1`（与 `package.json` 的 `engines.dsh` 一致：保留 0.2.2-rc.5，覆盖从 0.3.0-rc.2 起的整个 0.3.x 与 0.4.0-alpha.1 起的整个 0.4.x），Node `^22.19.0 || >=24.0.0`（随包 guizang 运行时要求，根 `engines.node` 同步声明；不含 Node 23.x）。
 - 本插件目录保持在本机固定位置（安装方式是 `link:`，挪走会让 profile 里的引用悬空）。
-- 网页 / 卡片渲染与视频字体内联**不再需要外部 `dsh-guizang-design` 插件**：所需运行时已冻结在 `vendor/guizang-design/`。它的 npm 依赖（`playwright` / `puppeteer-core` / `subset-font`）声明在插件根 `package.json`、装在插件目录的 `node_modules/`，缺失时在插件目录运行 `npm run setup-runtime`；卡片截图另需 Chromium（`npx playwright install chromium`）。
+- 网页 / 卡片渲染与视频字体内联**不再需要外部 `dsh-guizang-design` 插件**：所需运行时已冻结在 `vendor/guizang-design/`。它的 npm 依赖（`playwright` / `puppeteer-core` / `subset-font`）声明在插件根 `package.json`、装在插件目录的 `node_modules/`，缺失时在插件目录运行 `npm run setup-runtime`；卡片截图另需 Chromium（`npx playwright install chromium`）。`setup-runtime` 会避开 npm 11 lifecycle 的 `EALLOWSCRIPTS` 冲突；默认 CDN 下不动时可设 `PLAYWRIGHT_DOWNLOAD_HOST=https://cdn.npmmirror.com/binaries/playwright` 再装 Chromium。
 - 图库配图**不再需要外部 `dsh-stock-images` 插件**：三个 `stock_image_*` 工具随本插件注册，API Key 在「内容工作台 → 设置 → 配图素材源」或插件详情页配置卡里填写，存在 DSH 凭据库（旧 Key 继续有效）。若 profile 里还装着旧的独立 `dsh-stock-images`，本插件检测到同名工具会让位、不重复注册；旧插件停用/卸载后，宿主发出 `tools/change` 时本插件会自动重试并接手缺失的工具。升级后仍建议在插件管理里卸载旧插件，并**重启 DSH（或重新加载本插件）**让界面与技能目录同步。宿主没有 `tools` 服务时这三个工具不注册，其它功能不受影响。
 
 **兼容性与验证状态**

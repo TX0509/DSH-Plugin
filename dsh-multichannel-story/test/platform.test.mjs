@@ -178,7 +178,7 @@ test('审计正例：注释、字符串、无插值模板与正则里的敏感�
   assert.equal(junction.ok, false, '只在注释/字符串里出现 junction 不算真实实现')
 })
 
-test('审计负例：真实代码与模板插值里的违规仍被抓到（含 shell: true）', (t) => {
+test('审计负例：真实代码与模板插值里的违规仍被抓到（含 shell: true 与动态 shell 选项）', (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'mcs-audit-real-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   mkdirSync(join(dir, 'scripts'), { recursive: true })
@@ -191,15 +191,20 @@ test('审计负例：真实代码与模板插值里的违规仍被抓到（含 s
     "import { spawn } from 'node:child_process'",
     "spawn('cmd', ['/c', 'dir'], { shell: true })",
   ].join('\n'), 'utf8')
+  writeFileSync(join(dir, 'scripts', 'dynamic.mjs'), [
+    "import { spawn } from 'node:child_process'",
+    "spawn(process.execPath, ['x'], { shell: invocation.shell })",
+  ].join('\n'), 'utf8')
 
   const results = auditPlatform(dir)
   const home = results.find((item) => item.label.includes('os.homedir'))
   assert.equal(home.ok, false, '模板插值里的 process.env.HOME 必须被判违规')
   assert.match(home.detail, /(?:^|, )index\.js(?:,|$)/u)
   const shell = results.find((item) => item.label.includes('never go through a shell'))
-  assert.equal(shell.ok, false, '模板插值里的 execSync 与真实 shell: true 都必须被判违规')
+  assert.equal(shell.ok, false, '模板插值里的 execSync、真实 shell: true 与动态 shell 选项都必须被判违规')
   assert.match(shell.detail, /(?:^|, )index\.js(?:,|$)/u)
   assert.match(shell.detail, /(?:^|, )scripts\/run\.mjs(?:,|$)/u)
+  assert.match(shell.detail, /(?:^|, )scripts\/dynamic\.mjs(?:,|$)/u)
 })
 
 test('安装器 junction 检查成对用例：真实三元代码通过，注释/字符串示例不算', (t) => {

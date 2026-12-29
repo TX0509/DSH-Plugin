@@ -69,7 +69,7 @@
     "sync-assets": "node scripts/sync-assets.mjs",
     "sync-themes": "node scripts/sync-themes.mjs",
     "check-themes": "node scripts/sync-themes.mjs --check --require-source",
-    "setup-runtime": "npm install --omit=dev --ignore-scripts --no-package-lock",
+    "setup-runtime": "node scripts/setup-runtime.mjs",
     "install-plugin": "node scripts/install.mjs",
     "uninstall-plugin": "node scripts/install.mjs --uninstall",
     "check-install": "node scripts/install.mjs --check",

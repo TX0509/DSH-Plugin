@@ -17,7 +17,7 @@ const SELF = 'platform-audit.cjs'
 const HOME_RE = /process\.env\.HOME\b/u
 
 /** 不要打开 shell 选项、也不要用同步 exec 拼命令：Windows 的 cmd 不是 POSIX shell。 */
-const SHELL_RE = /\bshell:\s*true\b|\bexecSync\s*\(|\bexecFileSync\s*\(/u
+const SHELL_RE = /\bshell\s*:|\bexecSync\s*\(|\bexecFileSync\s*\(/u
 
 /** 包根目录下的运行时模块（index/client 以及它们引用的本地 .js）。 */
 const ROOT_RUNTIME_RE = /^[\w.-]+\.(?:js|mjs|cjs)$/u

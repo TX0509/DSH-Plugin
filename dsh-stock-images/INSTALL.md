@@ -1,5 +1,7 @@
 # 安装与排障
 
+> **状态：已归档（已并入 `dsh-multichannel-story` 1.24.0）**。以下安装与排障步骤仅适用于原独立插件 `dsh-stock-images`，不再维护；日常使用请按 [`dsh-multichannel-story` 安装说明](../dsh-multichannel-story/INSTALL.md) 安装，图库 Key 在「内容工作台 → 设置 → 配图素材源」或插件详情页配置卡里填写。
+
 本插件是一个标准 DSH bundle：Host 半区注册三个工具，Client 半区在 Plugins 页渲染配置卡片。运行时不引入第三方依赖，不需要构建。
 
 ## 1. 环境要求

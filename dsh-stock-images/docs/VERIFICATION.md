@@ -1,5 +1,7 @@
 # 验证记录
 
+> **状态：已归档（已并入 `dsh-multichannel-story` 1.24.0）**。以下为原独立插件时期的验证记录，不再更新；并入后的当前验证记录见 [`dsh-multichannel-story` 的 README](../../dsh-multichannel-story/README.md)。本目录里旧的设置卡截图（`settings-api-keys.png` / `settings-keyless.png`）只作历史记录，对应当前的新设置入口见 `dsh-multichannel-story` 的 `docs/image-sources-settings.md`。
+
 本文件记录本插件在不同环境下的**实际验证**结果（不是设计意图）。后续改动请更新这里。
 
 ## 最近复核：DSH 0.3.0-rc.4（2026-12-18，macOS）

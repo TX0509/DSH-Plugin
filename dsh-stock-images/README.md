@@ -1,11 +1,11 @@
 # dsh-stock-images · 配图素材库
 
-> **已并入 [`dsh-multichannel-story`](../dsh-multichannel-story/README.md) 1.24.0**：`stock_image_search` / `stock_image_download` / `stock_image_sources` 三个工具与配置卡现在随 `dsh-multichannel-story` 提供（设置入口在工作台「设置 → 配图素材源」或插件详情页配置卡），凭据 refs 不变。本目录保留为原独立插件源码与对照，日常使用不需要再单独安装；两者同时安装时 `dsh-multichannel-story` 会让位给已有同名工具，不会注册第二份，卸载本插件后 `dsh-multichannel-story` 会在 `tools/change` 时自动接手。
+> **状态：已归档（已并入 [`dsh-multichannel-story`](../dsh-multichannel-story/README.md) 1.24.0）**：`stock_image_search` / `stock_image_download` / `stock_image_sources` 三个工具与配置卡现在随 `dsh-multichannel-story` 提供（设置入口在工作台「设置 → 配图素材源」或插件详情页配置卡），凭据 refs 不变。本目录保留为原独立插件源码与对照，日常使用不需要再单独安装；两者同时安装时 `dsh-multichannel-story` 会让位给已有同名工具，不会注册第二份，卸载本插件后 `dsh-multichannel-story` 会在 `tools/change` 时自动接手。**以下正文（包括旧设置入口 `Plugins → 配图素材库`）均指原独立插件，不再对应当前入口，也不再维护。**
 
 给 DSH 的 Agent 装上「找配图」的能力：写公众号、发小红书、做短视频时，直接在会话里说一句「帮我找三张黄仁勋的横版照片」，Agent 就会调用工具去免费图库搜索、把选中的图片存进当前工作区，并记录署名与许可。
 
 - **工具直接出现在工具列表**，Agent 原生调用，不需要记 URL、不需要复制粘贴。
-- **API Key 在插件设置页填写**（Plugins → 配图素材库），密钥存进 DSH 凭据库，不写进插件配置，也不会出现在会话里。
+- **API Key 在插件设置页填写**（原独立插件为 Plugins → 配图素材库；并入后为 `dsh-multichannel-story` 工作台「设置 → 配图素材源」或插件详情页配置卡），密钥存进 DSH 凭据库，不写进插件配置，也不会出现在会话里。
 - **两个免 Key 图库开箱可用**：Openverse 与 Wikimedia Commons；其中 Wikimedia Commons 是搜真人的最佳来源。
 - **默认只给能安全使用的素材**：只返回「允许商用 + 允许修改」的许可；非商用（NC）、禁止演绎（ND）、版权归属不明、未知许可的图片**既不会出现在结果里，也下载不了**。
 - **下载即带署名与权利说明**：图片落到工作区 `stock-images/`，同时在 `ATTRIBUTION.md` 追加一行可粘贴的 credit；每条结果都带 `rights` 与 `risk` 行。

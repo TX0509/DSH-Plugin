@@ -807,6 +807,84 @@ window.__ModuleLoader__.load({
       ttsConfigError: { zh: '保存失败：', en: 'Could not save: ' },
       ttsLoadError: { zh: '读取凭据状态失败：', en: 'Could not read credential status: ' },
       ttsKeyError: { zh: 'Key 看起来不对（可能粘进了空格/换行，或长度不对）。', en: 'That key looks wrong (stray spaces or newlines, or an odd length).' },
+      // ---- 设置：配图素材源（图库 API Key） ----
+      // 原来在独立插件 dsh-stock-images 的详情页里配；现在随包内置，设置放在这里。
+      stockTitle: { zh: '配图素材源', en: 'Image sources' },
+      stockIntro: {
+        zh: '会话里让我搜图时会调用这里的图库。填入 API Key 后对应图库立刻可用；Openverse 与 Wikimedia Commons 无需 Key，装好即可用。',
+        en: 'The image tools search these libraries. Add an API key and that library becomes available immediately; Openverse and Wikimedia Commons need no key at all.',
+      },
+      stockKeySources: { zh: '需要 API Key 的图库', en: 'Libraries that need an API key' },
+      stockKeySourcesHint: {
+        zh: 'Key 保存在 DSH 凭据库，不写入插件配置，也不会显示在会话里。',
+        en: 'Keys live in the DSH credential store — never in plugin configuration, and never shown in a conversation.',
+      },
+      stockFreeSources: { zh: '免 Key 图库', en: 'Libraries without a key' },
+      stockStatusConfigured: { zh: '已配置', en: 'Configured' },
+      stockStatusMissing: { zh: '未配置', en: 'Not configured' },
+      stockStatusLoading: { zh: '读取中', en: 'Checking' },
+      stockStatusUnknown: { zh: '状态未知', en: 'Unknown' },
+      stockStatusNoKey: { zh: '无需 Key', en: 'No key needed' },
+      stockSourceEnvironment: { zh: '来自环境变量', en: 'From the environment' },
+      stockSourceStored: { zh: '已存储在凭据库', en: 'Stored in the credential store' },
+      stockKeyPlaceholder: { zh: '粘贴 API Key', en: 'Paste an API key' },
+      stockSave: { zh: '保存', en: 'Save' },
+      stockSaving: { zh: '保存中…', en: 'Saving…' },
+      stockClear: { zh: '清除', en: 'Clear' },
+      stockClearing: { zh: '清除中…', en: 'Clearing…' },
+      stockApplyHint: { zh: '申请 Key', en: 'Get a key' },
+      stockInputLabel: { zh: '{name} API Key', en: '{name} API key' },
+      stockSaved: { zh: '已保存', en: 'Saved' },
+      stockCleared: { zh: '已清除', en: 'Cleared' },
+      stockSaveFailed: { zh: '保存失败：{message}', en: 'Could not save: {message}' },
+      stockClearFailed: { zh: '清除失败：{message}', en: 'Could not clear: {message}' },
+      stockEmptyKey: { zh: '请先粘贴 Key', en: 'Paste a key first' },
+      stockReadOnly: {
+        zh: '这个 Key 来自环境变量或外部凭据来源，当前不可改写。',
+        en: 'This key comes from the environment or an external credential source and cannot be changed here.',
+      },
+      stockUnavailable: {
+        zh: '当前无法访问 DSH 凭据服务，Key 输入已停用。',
+        en: 'The DSH credential service is not reachable, so key editing is disabled.',
+      },
+      stockUnavailableHint: {
+        zh: '可以改用环境变量（PEXELS_API_KEY、PIXABAY_API_KEY、UNSPLASH_ACCESS_KEY），或写进 ~/.dsh/.credentials.yaml 的 refs 段。',
+        en: 'Set PEXELS_API_KEY, PIXABAY_API_KEY and UNSPLASH_ACCESS_KEY as environment variables, or add them under refs in ~/.dsh/.credentials.yaml.',
+      },
+      stockUsageTitle: { zh: '怎么用', en: 'How to use it' },
+      stockUsageBody: {
+        zh: '在会话里直接说「帮我找三张黄仁勋的图，横版」，我会调用 stock_image_search 搜索、stock_image_download 存进工作区，再用 read_image 确认画面对不对。',
+        en: 'Ask in a conversation, for example “find three landscape photos of Jensen Huang”; the agent calls stock_image_search, saves the chosen one with stock_image_download, then checks it with read_image.',
+      },
+      stockToolsLabel: { zh: '工具', en: 'Tools' },
+      stockLicenseNote: {
+        zh: '许可提示：Pexels、Pixabay、Unsplash 可商用；CC 图片按条目标注的许可使用并保留署名。',
+        en: 'Licensing: Pexels, Pixabay and Unsplash allow commercial use; CC images follow the license shown per result and keep their attribution.',
+      },
+      stockInvalidKeyHint: {
+        zh: '已保存但校验失败时，搜索工具会返回具体错误。',
+        en: 'If a saved key is rejected, the search tool reports the exact provider error.',
+      },
+      stockPexelsNote: {
+        zh: '即时下发；200 次/小时。发布时需展示 Pexels 链接并标注摄影师。',
+        en: 'Issued instantly; 200 requests/hour. Credit the photographer and link to Pexels when publishing.',
+      },
+      stockPixabayNote: {
+        zh: '即时下发；100 次/分钟；默认 Key 最大返回 1280px 大图。',
+        en: 'Issued instantly; 100 requests/minute; a default key caps images at 1280px.',
+      },
+      stockUnsplashNote: {
+        zh: 'Demo 应用 50 次/小时；发布时需带摄影师署名与 download 回调。',
+        en: 'Demo apps are limited to 50 requests/hour; publishing needs photographer credit and the download callback.',
+      },
+      stockOpenverseNote: {
+        zh: '免 Key；匿名 20 次/分钟、200 次/天。人物和新闻图命中率高，逐条带 CC 许可。',
+        en: 'No key; anonymous limit 20/minute and 200/day. Good for people and news photos, each with a CC license.',
+      },
+      stockWikimediaNote: {
+        zh: '免 Key；真人肖像首选，许可逐文件不同（CC0 / CC BY / CC BY-SA / 公有领域）。',
+        en: 'No key; best for portraits of real people. The license differs per file (CC0 / CC BY / CC BY-SA / public domain).',
+      },
       promptRoot: {
         zh: '产物目录：本次的项目目录建在 {root} 下（一个作品一个子目录），网页、卡片、封面与视频都放进这个目录。',
         en: 'Output folder: create this run\u2019s project folder under {root} (one folder per work) and keep the page, cards, covers and video inside it.',
@@ -1236,6 +1314,8 @@ window.__ModuleLoader__.load({
     const DEFAULT_ENGINE = 'edge'
     /** 设置页保存/清除配音 Key 后广播：开始页的 VideoPicker 据此重新探测（面板是常驻的）。 */
     const VOICE_CONFIG_EVENT = 'dsh-multichannel-story:voice-config-changed'
+    /** 设置页与插件详情配置卡可能同时挂载：一边保存/清除图库 Key 后广播，另一边的行重读状态。 */
+    const STOCK_CONFIG_EVENT = 'dsh-multichannel-story:stock-config-changed'
     /**
      * 同一页里可能有多个面板实例（主区 + 右侧栏标签页）：一个面板改了偏好，另外几个
      * 光靠自己的 React state 不知道，下一次写别的字段时就会拿旧值把刚改的字段盖回去。
@@ -4076,6 +4156,18 @@ a.mcs-hot-title:hover { color: var(--accent); text-decoration: underline; text-u
 .mcs-tts-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
 .mcs-tts-state { color: var(--ink3); font-size: calc(var(--mcs-fs) - 2px); }
 .mcs-tts-state[data-on="true"] { color: var(--ink2); }
+/* 配图素材源：每个图库一组（名字 + 状态 + 说明 + Key 输入），与配音引擎同一套排法。 */
+.mcs-stock-intro { margin-top: 0; max-width: none; }
+.mcs-stock-hint { margin-top: 6px; }
+.mcs-stock-subtitle { margin: 18px 0 6px; color: var(--ink); font-size: calc(var(--mcs-fs) - 1px); line-height: 22px; font-weight: 600; }
+.mcs-stock-row { margin-top: 12px; }
+.mcs-stock-row + .mcs-stock-row { padding-top: 12px; border-top: .5px solid var(--line); }
+.mcs-stock-note { margin-top: 4px; max-width: none; }
+.mcs-stock-notice { margin-top: 12px; padding: 8px 10px; border-radius: var(--r-sm); background: var(--hover); }
+.mcs-stock-usage { margin-top: 20px; padding-top: 14px; border-top: .5px solid var(--line); }
+.mcs-stock-usage .mcs-stock-subtitle { margin-top: 0; }
+.mcs-stock-usage-body { max-width: none; }
+.mcs-stock-tools { margin-top: 8px; color: var(--ink3); font-family: var(--mono); font-size: calc(var(--mcs-fs) - 2.5px); line-height: 18px; overflow-wrap: anywhere; }
 .mcs-field-status[data-tone="error"] { color: var(--danger); }
 /* 设置里的保存按钮：和 36px 的输入框同高，比开始页的主按钮小一档。 */
 .mcs-cta-inline { height: 36px; padding: 0 16px; font-size: calc(var(--mcs-fs) - 1.5px); }
@@ -6477,6 +6569,121 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
       ]
     }
 
+    // ---------------------------------------------------------------- 配图素材源
+    //
+    // 原来由独立插件 dsh-stock-images 提供：三个工具随本插件 Host 一起注册，
+    // 这张卡是它原来在插件详情页里的设置；API Key 仍写进 DSH 凭据库（refs 不变），
+    // 不落本插件配置，也不回显给会话。
+
+    /** 需要 API Key 的图库，顺序与 Host 的 PROVIDERS 一致。 */
+    const STOCK_KEY_ROWS = [
+      { id: 'pexels', name: 'Pexels', ref: 'PEXELS_API_KEY', applyUrl: 'https://www.pexels.com/api/', noteKey: 'stockPexelsNote' },
+      { id: 'pixabay', name: 'Pixabay', ref: 'PIXABAY_API_KEY', applyUrl: 'https://pixabay.com/api/docs/', noteKey: 'stockPixabayNote' },
+      { id: 'unsplash', name: 'Unsplash', ref: 'UNSPLASH_ACCESS_KEY', applyUrl: 'https://unsplash.com/oauth/applications', noteKey: 'stockUnsplashNote' },
+    ]
+
+    /** 免 Key 图库。 */
+    const STOCK_KEYLESS_ROWS = [
+      { id: 'openverse', name: 'Openverse', noteKey: 'stockOpenverseNote' },
+      { id: 'wikimedia', name: 'Wikimedia Commons', noteKey: 'stockWikimediaNote' },
+    ]
+
+    /** 空/不支持的客户端上下文共用的“不可用”凭据访问层。 */
+    function createStockCredentialsAccess(ctx) {
+      function getRemote() {
+        if (ctx === undefined || ctx === null || typeof ctx.get !== 'function') return undefined
+        // DSH 0.4 renamed associated service keys from `remote.credentials` to
+        // `remote:credentials` (the dotted key still works during the
+        // transition). Read the new key first, then fall back for older hosts.
+        for (const key of ['remote:credentials', 'remote.credentials']) {
+          try {
+            const modern = ctx.get(key)
+            if (modern !== undefined && modern !== null && typeof modern.describe === 'function' && typeof modern.set === 'function') {
+              return modern
+            }
+          } catch {
+            /* try the next key */
+          }
+        }
+        try {
+          const legacy = ctx.get('connection')?.api?.credentials
+          if (legacy !== undefined && typeof legacy.describe === 'function' && typeof legacy.set === 'function') {
+            return {
+              async describe(refs) {
+                const response = await legacy.describe({ refs })
+                return response?.result?.ok
+                  ? { ok: true, value: response.result.value?.credentials ?? {} }
+                  : { ok: false, error: { message: 'credentials service refused the read' } }
+              },
+              async set(ref, value) {
+                const response = await legacy.set({ ref, value })
+                return response?.result?.ok ? { ok: true } : { ok: false, error: response?.result?.error }
+              },
+              async unset(ref) {
+                if (typeof legacy.unset !== 'function') return { ok: false, error: { message: 'unset is unavailable' } }
+                const response = await legacy.unset({ ref })
+                return response?.result?.ok ? { ok: true } : { ok: false, error: response?.result?.error }
+              },
+            }
+          }
+        } catch {
+          /* fall through */
+        }
+        return undefined
+      }
+
+      function messageOf(error) {
+        if (error !== null && typeof error === 'object' && typeof error.message === 'string' && error.message !== '') {
+          return error.message
+        }
+        return 'unknown error'
+      }
+
+      return {
+        available() {
+          return getRemote() !== undefined
+        },
+        async describe(refs) {
+          const remote = getRemote()
+          if (remote === undefined) return { ok: false, value: {} }
+          try {
+            const response = await remote.describe(refs)
+            if (response?.ok === false) return { ok: false, value: {} }
+            const value = response?.value
+            return { ok: true, value: value !== null && typeof value === 'object' ? value : {} }
+          } catch (error) {
+            return { ok: false, value: {}, error: { message: messageOf(error) } }
+          }
+        },
+        async set(ref, value) {
+          const remote = getRemote()
+          if (remote === undefined) return { ok: false, error: { message: 'credentials service unavailable' } }
+          try {
+            const response = await remote.set(ref, value)
+            return response?.ok === false
+              ? { ok: false, error: { message: messageOf(response.error) } }
+              : { ok: true }
+          } catch (error) {
+            return { ok: false, error: { message: messageOf(error) } }
+          }
+        },
+        async unset(ref) {
+          const remote = getRemote()
+          if (remote === undefined || typeof remote.unset !== 'function') {
+            return { ok: false, error: { message: 'clearing is unavailable' } }
+          }
+          try {
+            const response = await remote.unset(ref)
+            return response?.ok === false
+              ? { ok: false, error: { message: messageOf(response.error) } }
+              : { ok: true }
+          } catch (error) {
+            return { ok: false, error: { message: messageOf(error) } }
+          }
+        },
+      }
+    }
+
     /** 需要 Key 的引擎（edge 免费，不需要配置）。 */
     const TT_PROVIDERS = ENGINES.filter((item) => item.id !== 'edge').map((item) => item.id)
 
@@ -6721,6 +6928,308 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
             role: 'alert',
             'aria-live': 'assertive',
           }, alertMessage)))
+    }
+
+    /**
+     * 一张 API Key 行：状态 + 说明 + 密码框 + 保存 / 清除。
+     * 读取状态与写入都走宿主凭据 Remote（与独立插件 dsh-stock-images 同一套 refs），
+     * 本插件不保存 Key，也不把 Key 回传给界面。
+     */
+    function StockKeyRow({ row, access, text, baseId }) {
+      const [state, setState] = useState({ phase: 'loading', configured: false, masked: '', source: '', writable: true })
+      const [input, setInput] = useState('')
+      const [busy, setBusy] = useState(null)
+      const [feedback, setFeedback] = useState(null)
+      const alive = useRef(true)
+      // 状态读取的序号：晚到的旧 describe 响应不能把刚保存/清除后的状态盖回去。
+      const loadSeq = useRef(0)
+      // 本行实例的身份：自己保存后广播的刷新事件不再触发自己重读。
+      const instanceRef = useRef(typeof Symbol === 'function' ? Symbol('stock-row') : {})
+      const usable = access !== undefined && access !== null && typeof access.describe === 'function'
+      const available = usable && typeof access.available === 'function' && access.available()
+
+      const refresh = () => {
+        const seq = (loadSeq.current += 1)
+        if (!usable) {
+          if (alive.current) setState({ phase: 'error', configured: false, masked: '', source: '', writable: true })
+          return Promise.resolve()
+        }
+        return Promise.resolve()
+          .then(() => access.describe([row.ref]))
+          .then((response) => {
+            if (!alive.current || seq !== loadSeq.current) return
+            if (!response?.ok) {
+              setState({ phase: 'error', configured: false, masked: '', source: '', writable: true })
+              return
+            }
+            const info = response.value?.[row.ref]
+            setState({
+              phase: 'ready',
+              configured: info?.configured === true,
+              masked: typeof info?.masked === 'string' ? info.masked : '',
+              source: typeof info?.source === 'string' ? info.source : '',
+              writable: info?.writable !== false,
+            })
+          })
+          .catch(() => {
+            if (alive.current && seq === loadSeq.current) {
+              setState({ phase: 'error', configured: false, masked: '', source: '', writable: true })
+            }
+          })
+      }
+
+      useEffect(() => {
+        alive.current = true
+        refresh()
+        // 设置页与插件详情配置卡是两张独立实例：一边保存/清除后，另一边重读状态。
+        const onConfigChanged = (event) => {
+          if (event?.source === instanceRef.current) return
+          // 事件带 ref 时只刷新同一行的视图；其它图库的 Key 没变，不用跟着查。
+          if (typeof event?.ref === 'string' && event.ref !== row.ref) return
+          refresh()
+        }
+        try {
+          globalThis.window?.addEventListener?.(STOCK_CONFIG_EVENT, onConfigChanged)
+        } catch {
+          // 没有 window（测试 / 无 DOM）就算了
+        }
+        return () => {
+          alive.current = false
+          loadSeq.current += 1
+          try {
+            globalThis.window?.removeEventListener?.(STOCK_CONFIG_EVENT, onConfigChanged)
+          } catch {
+            // 同上
+          }
+        }
+      }, [])
+
+      /** 广播给同一页里的其它图库设置实例（当前实例靠 event.source 跳过自己）。 */
+      const notifyChanged = () => {
+        try {
+          const target = globalThis.window
+          if (target?.dispatchEvent && typeof target.Event === 'function') {
+            const event = new target.Event(STOCK_CONFIG_EVENT)
+            try {
+              event.source = instanceRef.current
+              event.ref = row.ref
+            } catch {
+              // 事件对象不可扩展时照常广播，自己最多多读一次状态
+            }
+            target.dispatchEvent(event)
+          }
+        } catch {
+          // 没有 window（测试 / 无 DOM）就算了，用户重开面板也会重新读取
+        }
+      }
+
+      const submit = (mode) => {
+        if (busy !== null) return
+        if (state.phase === 'loading') return
+        if (!available) {
+          setFeedback({ tone: 'error', text: fill(text(COPY.stockSaveFailed), { message: text(COPY.stockUnavailable) }) })
+          return
+        }
+        if (state.writable === false) {
+          setFeedback({ tone: 'error', text: text(COPY.stockReadOnly) })
+          return
+        }
+        if (mode === 'save') {
+          const value = input.trim()
+          if (value === '') {
+            setFeedback({ tone: 'error', text: text(COPY.stockEmptyKey) })
+            return
+          }
+          setFeedback(null)
+          setBusy('save')
+          Promise.resolve()
+            .then(() => access.set(row.ref, value))
+            .then((response) => {
+              if (!alive.current) return
+              if (response?.ok) {
+                setInput('')
+                setBusy(null)
+                setFeedback({ tone: 'ok', text: text(COPY.stockSaved) })
+                refresh()
+                notifyChanged()
+              } else {
+                setBusy(null)
+                setFeedback({
+                  tone: 'error',
+                  text: fill(text(COPY.stockSaveFailed), { message: response?.error?.message ?? 'unknown error' }),
+                })
+              }
+            })
+            .catch((error) => {
+              if (!alive.current) return
+              setBusy(null)
+              setFeedback({
+                tone: 'error',
+                text: fill(text(COPY.stockSaveFailed), { message: error?.message ?? 'unknown error' }),
+              })
+            })
+          return
+        }
+        setFeedback(null)
+        setBusy('clear')
+        Promise.resolve()
+          .then(() => access.unset(row.ref))
+          .then((response) => {
+            if (!alive.current) return
+            if (response?.ok) {
+              setBusy(null)
+              setFeedback({ tone: 'ok', text: text(COPY.stockCleared) })
+              refresh()
+              notifyChanged()
+            } else {
+              setBusy(null)
+              setFeedback({
+                tone: 'error',
+                text: fill(text(COPY.stockClearFailed), { message: response?.error?.message ?? 'unknown error' }),
+              })
+            }
+          })
+          .catch((error) => {
+            if (!alive.current) return
+            setBusy(null)
+            setFeedback({
+              tone: 'error',
+              text: fill(text(COPY.stockClearFailed), { message: error?.message ?? 'unknown error' }),
+            })
+          })
+      }
+
+      const status =
+        state.phase === 'loading'
+          ? { on: false, label: text(COPY.stockStatusLoading) }
+          : state.phase === 'error'
+            ? { on: false, label: text(COPY.stockStatusUnknown) }
+            : state.configured
+              ? { on: true, label: text(COPY.stockStatusConfigured) }
+              : { on: false, label: text(COPY.stockStatusMissing) }
+      // 凭据服务用 `file` / `stored` 与 `env` 等来源 id 说明值从哪来。
+      const sourceHint = /env/.test(state.source)
+        ? text(COPY.stockSourceEnvironment)
+        : state.source === 'file' || state.source === 'stored'
+          ? text(COPY.stockSourceStored)
+          : ''
+      const inputId = `${baseId}-stock-${row.id}-input`
+      const noteId = `${baseId}-stock-${row.id}-note`
+      const statusId = `${baseId}-stock-${row.id}-status`
+      const alertId = `${baseId}-stock-${row.id}-alert`
+      // 读取状态完成前也不允许提交：此时还不知道这份凭据是否可写。
+      const locked = !available || state.phase === 'loading' || state.writable === false
+      const describedBy = `${noteId} ${statusId} ${alertId}`
+
+      return h('div', { className: 'mcs-stock-row' },
+        h('div', { className: 'mcs-tts-head' },
+          h('span', { className: 'mcs-row-label', id: `${baseId}-stock-${row.id}-name` }, row.name),
+          h('span', {
+            className: 'mcs-tts-state',
+            'data-on': status.on ? 'true' : undefined,
+            'aria-describedby': `${baseId}-stock-${row.id}-name`,
+          }, status.label),
+          state.masked === '' ? null : h('span', { className: 'mcs-tts-state' }, state.masked),
+          sourceHint === '' ? null : h('span', { className: 'mcs-tts-state' }, sourceHint),
+          h('a', {
+            className: 'mcs-link',
+            href: row.applyUrl,
+            target: '_blank',
+            rel: 'noreferrer noopener',
+          }, text(COPY.stockApplyHint))),
+        h('p', { className: 'mcs-note mcs-stock-note', id: noteId }, text(COPY[row.noteKey])),
+        h('div', { className: 'mcs-field-row' },
+          h('label', { className: 'mcs-sr-only', htmlFor: inputId }, fill(text(COPY.stockInputLabel), { name: row.name })),
+          h('input', {
+            id: inputId,
+            className: 'mcs-input',
+            type: 'password',
+            value: input,
+            placeholder: text(COPY.stockKeyPlaceholder),
+            autoComplete: 'off',
+            spellCheck: false,
+            // 保存中 / 不可写 / 不可用时只读而不是 disabled：输入框仍能聚焦，不把焦点摘掉。
+            readOnly: busy !== null || locked,
+            'aria-describedby': describedBy,
+            'aria-invalid': feedback?.tone === 'error' ? 'true' : undefined,
+            onChange: (event) => {
+              setInput(event.target.value)
+              // 旧的成功 / 失败提示都对新的输入失效，一并收掉。
+              if (feedback !== null) setFeedback(null)
+            },
+            onKeyDown: (event) => {
+              if (event.key !== 'Enter') return
+              event.preventDefault()
+              submit('save')
+            },
+          }),
+          h('button', {
+            type: 'button',
+            className: 'mcs-cta mcs-cta-inline',
+            onClick: () => submit('save'),
+            disabled: locked ? true : undefined,
+            'aria-disabled': busy !== null ? 'true' : undefined,
+            'aria-busy': busy === 'save' ? 'true' : undefined,
+          }, busy === 'save' ? text(COPY.stockSaving) : text(COPY.stockSave)),
+          state.configured
+            ? h('button', {
+              type: 'button',
+              className: 'mcs-ghost',
+              onClick: () => submit('clear'),
+              disabled: locked ? true : undefined,
+              'aria-disabled': busy !== null ? 'true' : undefined,
+              'aria-busy': busy === 'clear' ? 'true' : undefined,
+            }, busy === 'clear' ? text(COPY.stockClearing) : text(COPY.stockClear))
+            : null),
+        // 两个常驻、固定角色的 live region：不在同一个节点上把 status 改成 alert。
+        h('p', {
+          className: 'mcs-field-status',
+          id: statusId,
+          role: 'status',
+          'aria-live': 'polite',
+        }, feedback?.tone === 'ok' ? feedback.text : null),
+        h('p', {
+          className: 'mcs-field-status',
+          id: alertId,
+          'data-tone': 'error',
+          role: 'alert',
+          'aria-live': 'assertive',
+        }, feedback?.tone === 'error' ? feedback.text : null))
+    }
+
+    /** 免 Key 图库：只读一行。 */
+    function StockKeylessRow({ row, text }) {
+      return h('div', { className: 'mcs-stock-row' },
+        h('div', { className: 'mcs-tts-head' },
+          h('span', { className: 'mcs-row-label' }, row.name),
+          h('span', { className: 'mcs-tts-state', 'data-on': 'true' }, text(COPY.stockStatusNoKey))),
+        h('p', { className: 'mcs-note mcs-stock-note' }, text(COPY[row.noteKey])))
+    }
+
+    /** 设置页与插件详情页共用的「配图素材源」卡片。 */
+    function StockSourcesCard({ access, text, baseId }) {
+      const usable = access ?? createStockCredentialsAccess(null)
+      const available = typeof usable.available === 'function' && usable.available()
+      return h('section', { className: 'mcs-section', 'aria-labelledby': `${baseId}-stock-title` },
+        h('h2', { className: 'mcs-section-title', id: `${baseId}-stock-title` }, text(COPY.stockTitle)),
+        h('div', { className: 'mcs-card' },
+          h('p', { className: 'mcs-note mcs-stock-intro' }, text(COPY.stockIntro)),
+          available
+            ? null
+            : h('div', { className: 'mcs-stock-notice', role: 'status' },
+              h('p', { className: 'mcs-note' }, text(COPY.stockUnavailable)),
+              h('p', { className: 'mcs-note' }, text(COPY.stockUnavailableHint))),
+          h('h3', { className: 'mcs-stock-subtitle' }, text(COPY.stockKeySources)),
+          h('p', { className: 'mcs-note mcs-stock-hint' }, text(COPY.stockKeySourcesHint)),
+          STOCK_KEY_ROWS.map((row) => h(StockKeyRow, { key: row.id, row, access: usable, text, baseId })),
+          h('h3', { className: 'mcs-stock-subtitle' }, text(COPY.stockFreeSources)),
+          STOCK_KEYLESS_ROWS.map((row) => h(StockKeylessRow, { key: row.id, row, text })),
+          h('div', { className: 'mcs-stock-usage' },
+            h('h3', { className: 'mcs-stock-subtitle' }, text(COPY.stockUsageTitle)),
+            h('p', { className: 'mcs-note mcs-stock-usage-body' }, text(COPY.stockUsageBody)),
+            h('p', { className: 'mcs-stock-tools' }, `${text(COPY.stockToolsLabel)}: stock_image_search · stock_image_download · stock_image_sources`),
+            h('p', { className: 'mcs-note mcs-stock-hint' }, text(COPY.stockLicenseNote)),
+            h('p', { className: 'mcs-note mcs-stock-hint' }, text(COPY.stockInvalidKeyHint)))))
     }
 
     /**
@@ -7900,7 +8409,7 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
         null)
     }
 
-    function SettingsPage({ store, i18n, onEntryChange, baseId, works, api, reveal, pickDirectory, onRootSaved, onReveal, skills = EMPTY_SKILLS, poolBusy = '', onPoolToggle }) {
+    function SettingsPage({ store, i18n, onEntryChange, baseId, works, api, reveal, pickDirectory, onRootSaved, onReveal, skills = EMPTY_SKILLS, poolBusy = '', onPoolToggle, stockAccess = null }) {
       const t = i18n.text
       const enabled = useSyncExternalStore(store.subscribe, store.get)
       const [draft, setDraft] = useState(works.root === '' ? works.defaultRoot : works.root)
@@ -8096,6 +8605,8 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
             }, status.kind === 'error' ? status.message : null))),
         // 配音引擎的 Key 放在存放位置之后：同样是「一次性设置、之后不用管」的配置。
         h(TtsCredentialCard, { api, text: t, baseId }),
+        // 图库 API Key：原独立插件 dsh-stock-images 的设置卡，随工具一起并入。
+        h(StockSourcesCard, { access: stockAccess, text: t, baseId }),
         // 技能总览放在最后：它是「知道有什么」，不是「改什么」，不该抢在可操作的两组前面。
         h('section', { className: 'mcs-section', 'aria-labelledby': `${baseId}-skills-title` },
           h('h2', { className: 'mcs-section-title', id: `${baseId}-skills-title` }, t(COPY.skillsTitle)),
@@ -8213,6 +8724,8 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
     function makePanel({ ctx, store, i18n, host = 'main' }) {
       // 作品接口一个实例就够：主区面板与侧栏标签页共用同一套地址与错误码。
       const api = createWorksApi()
+      // 图库 API Key 走宿主凭据服务的 Client Remote：懒取（调用时才找服务），缺了只显示不可用。
+      const stockAccess = createStockCredentialsAccess(ctx)
       // 宿主的系统目录选择器：桌面壳会注入 `__DSH_DIRECTORY_PICKER__` 应用内桥，
       // 与 DSH 自带的目录流程同一优先级（桥优先，其次宿主 native 选择器）；
       // 远程浏览器 / 无头会话两者都没有，调用会拒绝，界面届时收起按钮。
@@ -9697,6 +10210,7 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
           skills,
           poolBusy,
           onPoolToggle: togglePoolSkill,
+          stockAccess,
         })
 
         return h('div', {
@@ -9745,11 +10259,12 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
       }
     }
 
-    function makeConfigCard({ store, i18n }) {
+    function makeConfigCard({ store, i18n, stockAccess = null }) {
       return function ConfigCard() {
         useSyncExternalStore(i18n.store.subscribe, i18n.store.get)
         const t = i18n.text
         const enabled = useSyncExternalStore(store.subscribe, store.get)
+        const baseId = useId()
         return h('div', { className: 'mcs-root mcs-embed' },
           h('div', { className: 'mcs-card' },
             h('div', { className: 'mcs-row' },
@@ -9762,7 +10277,9 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
                   writePreference(next)
                 },
               })),
-            h('p', { className: 'mcs-note' }, t(COPY.configNote))))
+            h('p', { className: 'mcs-note' }, t(COPY.configNote))),
+          // 入口关着的时候，插件详情页这张卡仍要能配图库 Key（旧独立插件也在这里配）。
+          h(StockSourcesCard, { access: stockAccess, text: t, baseId }))
       }
     }
 
@@ -9771,6 +10288,7 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
     function apply(ctx) {
       const i18n = createI18n(ctx)
       const store = createStore(readPreference())
+      const stockAccess = createStockCredentialsAccess(ctx)
       const Panel = makePanel({ ctx, store, i18n, host: 'main' })
       // 同一套面板在右侧栏标签页里是另一个实例：只差「关入口时要不要切主区」。
       const TabPanel = makePanel({ ctx, store, i18n, host: 'tab' })
@@ -9818,7 +10336,7 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
         name: 'plugins.bundle.config',
         key: PACKAGE_NAME,
         inject: () => ({}),
-      }, makeConfigCard({ store, i18n })))
+      }, makeConfigCard({ store, i18n, stockAccess })))
 
       // 本机若装了 better-sidebar（DSH 右侧栏），顺带注册一个同名标签页；没装就跳过。
       try {
@@ -9857,6 +10375,7 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
         PREF_KEY,
         PREFS_EVENT,
         VOICE_CONFIG_EVENT,
+        STOCK_CONFIG_EVENT,
         HOT_CLIENT_TIMEOUT_MS,
         MODEL_CLIENT_TIMEOUT_MS,
         COMPACT_WIDTH,
@@ -10004,6 +10523,12 @@ html[data-platform="darwin"] .mcs-host-main.mcs-compact .mcs-main { padding-top:
         TtsCredentialCard,
         normalizeTtsCreds,
         TT_PROVIDERS,
+        STOCK_KEY_ROWS,
+        STOCK_KEYLESS_ROWS,
+        createStockCredentialsAccess,
+        StockKeyRow,
+        StockKeylessRow,
+        StockSourcesCard,
         StartPage,
         HotPage,
         WorksPage,

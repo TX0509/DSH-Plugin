@@ -1,5 +1,7 @@
 # dsh-stock-images · 配图素材库
 
+> **已并入 [`dsh-multichannel-story`](../dsh-multichannel-story/README.md) 1.24.0**：`stock_image_search` / `stock_image_download` / `stock_image_sources` 三个工具与配置卡现在随 `dsh-multichannel-story` 提供（设置入口在工作台「设置 → 配图素材源」或插件详情页配置卡），凭据 refs 不变。本目录保留为原独立插件源码与对照，日常使用不需要再单独安装；两者同时安装时 `dsh-multichannel-story` 会让位给已有同名工具，不会注册第二份，卸载本插件后 `dsh-multichannel-story` 会在 `tools/change` 时自动接手。
+
 给 DSH 的 Agent 装上「找配图」的能力：写公众号、发小红书、做短视频时，直接在会话里说一句「帮我找三张黄仁勋的横版照片」，Agent 就会调用工具去免费图库搜索、把选中的图片存进当前工作区，并记录署名与许可。
 
 - **工具直接出现在工具列表**，Agent 原生调用，不需要记 URL、不需要复制粘贴。

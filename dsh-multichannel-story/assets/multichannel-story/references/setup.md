@@ -1,6 +1,6 @@
 # 环境安装与自检
 
-先跑自检，按它报的 MISSING 逐项装。**只装本次要用的**，别默认加 `--all`（它连 `--images` 一起查，会把本次用不到的 ego-browser / 图库判成缺失）。
+先跑自检，按它报的 MISSING 逐项装。**只装本次要用的**，别默认加 `--all`（它连 `--images` 一起查，会把本次用不到的 ego-browser 判成缺失）。
 
 ```bash
 node "<base>/scripts/mcs.mjs" preflight --page --cards    # 网页 + 卡片
@@ -133,11 +133,9 @@ ls ~/.agents/skills/ego-browser >/dev/null && which ego-browser && ego-browser s
 
 ## 6. 图库与生图（配图）
 
-- `dsh-stock-images`：`stock_image_search` / `stock_image_download`（Pexels / Unsplash / Wikimedia / Openverse 等）。安装：
-
-```
-plugin_manager(action="install_bundle", target="dsh-stock-images")
-```
+- **免费图库（随包内置，不用另装插件）**：`stock_image_search` / `stock_image_download` / `stock_image_sources`（Pexels / Pixabay / Unsplash / Openverse / Wikimedia Commons）由 `dsh-multichannel-story` 自己注册，**不需要再安装 `dsh-stock-images`**。Openverse 与 Wikimedia Commons 免 Key 可直接用；要加 Pexels / Pixabay / Unsplash，在工作台「**设置 → 配图素材源**」（或「设置 → 插件 → 内容工作台 → 配置」里的同一张卡）粘贴 Key。Key 存进 DSH 凭据库（refs：`PEXELS_API_KEY` / `PIXABAY_API_KEY` / `UNSPLASH_ACCESS_KEY`），也可用同名环境变量；不写进插件配置、不回显。
+  - 如果 profile 里还装着旧的独立 `dsh-stock-images`：本插件检测到同名工具会让位，不会重复注册；旧插件停用/卸载后，宿主发出 `tools/change` 时本插件会自动接手缺失的工具。建议在插件管理里卸载旧插件，只保留一份并重启 DSH（旧 Key 在凭据库里，卸载不丢）。
+  - 宿主没有 `tools` 服务时这三个工具不会注册（技能与网页 / 卡片照常可用）。
 
 - `dsh-image-gen`：`generate_image` / `edit_image`。**非必要不生成**；要用时先确认供应商已配置、费用由用户承担。
 
@@ -152,6 +150,7 @@ plugin_manager(action="install_bundle", target="dsh-stock-images")
 | ffmpeg/ffprobe | 混音、核查 | `ffmpeg -version` |
 | edge-tts | 旁白 | `py -3 -c "import edge_tts"` |
 | openmotion | 视频工程/导出/本地校验 | `openmotion_get_project()` 调通；`mcs check <工程目录>` 能跑（会打印 CLI 来源） |
+| 图库工具（随包内置） | 免费图库配图 | 接通 skill 后调用 `stock_image_sources` 看各库状态；免 Key 的 Openverse / Wikimedia 可直接试搜 |
 
 ## 8. 关于 `scripts/install.sh`
 

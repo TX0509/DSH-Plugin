@@ -59,6 +59,21 @@ function fakeContext(options = {}) {
   const effects = []
   const routes = []
   const injected = []
+  const tools = options.tools
+  const logger = options.logger ?? { warn() {}, error() {} }
+  const eventListeners = new Map()
+  const on = (event, listener) => {
+    const list = eventListeners.get(event) ?? []
+    list.push(listener)
+    eventListeners.set(event, list)
+    return () => {
+      const current = eventListeners.get(event) ?? []
+      eventListeners.set(event, current.filter((item) => item !== listener))
+    }
+  }
+  const emit = (event, ...args) => {
+    for (const listener of [...(eventListeners.get(event) ?? [])]) listener(...args)
+  }
   const scope = {
     effect(fn, label) {
       effects.push(label)
@@ -66,6 +81,8 @@ function fakeContext(options = {}) {
       return typeof disposer === 'function' ? disposer : () => {}
     },
     webServer: options.webServer,
+    tools,
+    on,
     // 插件里用 ctx.get('connection') 现取（不放进 inject），这里模拟同一个入口。
     get: (name) => (name === 'connection' ? options.connection : undefined),
   }
@@ -74,8 +91,12 @@ function fakeContext(options = {}) {
     effects,
     routes,
     injected,
+    emit,
+    eventListeners,
     scope,
     ctx: {
+      logger,
+      on,
       skills: {
         registerProvider(create) {
           providers.push(create({ signal: new AbortController().signal, invalidate() {} }))
@@ -86,10 +107,13 @@ function fakeContext(options = {}) {
         effects.push(label)
         return fn()
       },
-      // Cordis 只在依赖可用时调用回调；没有 webServer 时这里同样不调用。
+      // Cordis 只在依赖可用时调用回调；缺哪个服务就不调用它那一路。
       inject(services, callback) {
         injected.push(services.join(','))
-        if (options.webServer === undefined) return () => {}
+        const needsWebServer = services.includes('webServer')
+        const needsTools = services.includes('tools')
+        if (needsWebServer && options.webServer === undefined) return () => {}
+        if (needsTools && tools === undefined) return () => {}
         callback(scope)
         return () => {}
       },
@@ -360,7 +384,7 @@ function routerFixture(t) {
 test('webServer 可用时注册作品前缀路由；不可用时只提供技能', () => {
   const withServer = fakeContext({ webServer: { register: (route) => { withServer.routes.push(route); return () => {} } } })
   apply(withServer.ctx)
-  assert.deepEqual(withServer.injected, ['webServer'], '作品接口走可选子注入')
+  assert.deepEqual(withServer.injected, ['webServer', 'tools'], '作品接口与图库工具都走可选子注入')
   assert.equal(withServer.routes.length, 1)
   assert.equal(withServer.routes[0].kind, 'prefix')
   assert.equal(withServer.routes[0].path, WORKS_BASE)
@@ -381,8 +405,109 @@ test('webServer 可用时注册作品前缀路由；不可用时只提供技能'
     'dsh-multichannel-story: guizang skill provider',
     'dsh-multichannel-story: pool skill provider',
   ], '没有 webServer 时不注册路由')
-  assert.deepEqual(without.injected, ['webServer'])
+  assert.deepEqual(without.injected, ['webServer', 'tools'], '没有 tools 服务的组合只记录注入、不注册图库工具')
   assert.equal(without.providers.length, 3)
+
+  // tools 可用时注册随包图库工具（原独立插件 dsh-stock-images 的 3 个工具）。
+  const registered = []
+  const tools = {
+    getAll: () => registered.slice(),
+    register: (definition) => {
+      registered.push(definition)
+      return () => {}
+    },
+  }
+  const withTools = fakeContext({ tools })
+  apply(withTools.ctx)
+  assert.deepEqual(
+    registered.map((definition) => definition.name).sort(),
+    ['stock_image_download', 'stock_image_search', 'stock_image_sources'],
+  )
+  assert.ok(withTools.effects.includes('dsh-multichannel-story: stock_image_search'))
+  assert.ok(withTools.effects.includes('dsh-multichannel-story: stock image cache'))
+})
+
+test('已有同名图库工具时让位：独立 dsh-stock-images 仍装着也只保留一份', () => {
+  const existing = [{ name: 'stock_image_search' }]
+  const registered = []
+  const warnings = []
+  const tools = {
+    getAll: () => existing.concat(registered),
+    register: (definition) => {
+      registered.push(definition)
+      return () => {}
+    },
+  }
+  const fake = fakeContext({
+    tools,
+    logger: { warn: (message) => warnings.push(message), error: (message) => warnings.push(message) },
+  })
+  apply(fake.ctx)
+  assert.deepEqual(
+    registered.map((definition) => definition.name).sort(),
+    ['stock_image_download', 'stock_image_sources'],
+  )
+  assert.equal(fake.effects.includes('dsh-multichannel-story: stock_image_search'), false)
+  assert.ok(fake.effects.includes('dsh-multichannel-story: stock image cache'))
+  assert.equal(warnings.length, 1, '只对真正由别的插件提供的同名工具报警一次')
+  assert.match(warnings[0], /stock_image_search.*already provided by another plugin/)
+})
+
+test('本插件工具注册后再次 tools/change：不重复注册、不产生假警告', () => {
+  const registered = []
+  const warnings = []
+  const tools = {
+    getAll: () => registered.slice(),
+    register: (definition) => {
+      registered.push(definition)
+      return () => {}
+    },
+  }
+  const fake = fakeContext({
+    tools,
+    logger: { warn: (message) => warnings.push(message), error: (message) => warnings.push(message) },
+  })
+  apply(fake.ctx)
+  assert.equal(registered.length, 3)
+  assert.deepEqual(warnings, [])
+
+  fake.emit('tools/change')
+  fake.emit('tools/change')
+  assert.equal(registered.length, 3, '自己的工具已经齐全，不再重注册')
+  assert.deepEqual(warnings, [], '自己的工具不应被报成“其他插件提供”')
+})
+
+test('旧插件卸载后：tools/change 触发重新注册缺失工具，不重复注册已有的', () => {
+  const existing = [{ name: 'stock_image_search' }]
+  const registered = []
+  const tools = {
+    getAll: () => existing.concat(registered),
+    register: (definition) => {
+      registered.push(definition)
+      return () => {}
+    },
+  }
+  const fake = fakeContext({ tools })
+  apply(fake.ctx)
+  assert.deepEqual(
+    registered.map((definition) => definition.name).sort(),
+    ['stock_image_download', 'stock_image_sources'],
+  )
+  assert.ok(fake.eventListeners.get('tools/change')?.length === 1, '注册了一个工具变化监听')
+
+  // 模拟独立插件把自己的工具撤掉并广播 tools/change。
+  existing.length = 0
+  fake.emit('tools/change')
+  assert.deepEqual(
+    registered.map((definition) => definition.name).sort(),
+    ['stock_image_download', 'stock_image_search', 'stock_image_sources'],
+  )
+  assert.equal(
+    registered.filter((definition) => definition.name === 'stock_image_download').length,
+    1,
+    '已注册的工具不重复注册',
+  )
+  assert.equal(fake.eventListeners.get('tools/change')?.length, 1, '监听不随同步重复添加')
 })
 
 test('技能正文带上当前存放位置：手动 /multichannel-story 也知道产物放哪', async (t) => {

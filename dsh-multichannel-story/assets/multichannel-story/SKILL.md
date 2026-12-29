@@ -1,6 +1,6 @@
 ---
 name: multichannel-story
-description: 把一篇文章、一份素材或一个选题，一次性做成多平台成品：精排网页长文（杂志风或瑞士风，配色在开工前选）+ 小红书图文卡片 + 公众号封面（21:9 主封面与 1:1 分享卡），并可选择追加一条短视频（按平台选 9:16 / 3:4 / 1:1 / 16:9 或自定义尺寸，含可选音色的旁白）。当用户说「把这篇排版成网页」「做成小红书图文」「出公众号封面」「顺便剪个抖音视频」「一条内容分发多平台」「做个内容三件套」，或一次性要网页+卡片+视频时使用。依赖随包内置的 guizang 运行时（无需另装插件）、OpenMotion、ego-browser、图库工具和配音引擎（默认免费的 edge-tts，可选豆包 / MiniMax），开跑前必须先做环境自检。
+description: 把一篇文章、一份素材或一个选题，一次性做成多平台成品：精排网页长文（杂志风或瑞士风，配色在开工前选）+ 小红书图文卡片 + 公众号封面（21:9 主封面与 1:1 分享卡），并可选择追加一条短视频（按平台选 9:16 / 3:4 / 1:1 / 16:9 或自定义尺寸，含可选音色的旁白）。当用户说「把这篇排版成网页」「做成小红书图文」「出公众号封面」「顺便剪个抖音视频」「一条内容分发多平台」「做个内容三件套」，或一次性要网页+卡片+视频时使用。依赖随包内置的 guizang 运行时与图库工具（无需另装插件）、OpenMotion、ego-browser 和配音引擎（默认免费的 edge-tts，可选豆包 / MiniMax），开跑前必须先做环境自检。
 license: MIT
 metadata:
   author: DSH session multichannel-story
@@ -103,7 +103,7 @@ python 脚本（`tts.py`、`scaffold-video.py`）跨平台用：Windows 上写 `
 | 短视频 | OpenMotion（MCP 工具 + 本机 Studio）、ffmpeg/ffprobe、python `edge-tts`（python 只有视频链路需要；`--page --cards` 缺 python 不算 MISSING） |
 | 第二步去 AI 味 | 随包内置 guizang 运行时（humanizer-zh）；缺了就**先说明这一步做不了**，再问用户是否照排，不要静默跳过 |
 | 真实素材/推文截图 | ego-browser（skill + CLI）；X / 微博原帖截图是硬触发，见第二步「社媒原帖截图」 |
-| 免费图库配图 | dsh-stock-images |
+| 免费图库配图 | 随包内置的图库工具（`stock_image_search` / `stock_image_download` / `stock_image_sources`，**不用另装 `dsh-stock-images`**）；图库 API Key 在工作台「设置 → 配图素材源」或插件详情页配置卡里填，Openverse / Wikimedia Commons 免 Key 可用 |
 | 需要生成配图 | dsh-image-gen（非必要不生成） |
 
 ## 第一步：一次问清四件事

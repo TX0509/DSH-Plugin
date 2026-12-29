@@ -11,6 +11,7 @@ import { dirname, join, resolve } from 'node:path'
 import test from 'node:test'
 import { createRequire } from 'node:module'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { KEY_REFS as STOCK_KEY_REFS } from '../stock-images.js'
 
 const PLUGIN_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const CLIENT_FILE = join(PLUGIN_DIR, 'client.js')
@@ -221,6 +222,8 @@ function fakeContext(options = {}) {
           }
         },
       },
+      // 图库设置卡会懒取凭据 Remote；默认没有这个服务（走不可用降级），需要时用 options.get 注入。
+      get: typeof options.get === 'function' ? options.get : () => undefined,
       uiWorkspace: {
         startSession: (...args) => {
           started.push(args)
@@ -1386,7 +1389,7 @@ test('面板里选风格与配色后，写进草稿的指令带上 --style / --t
 
 // ---------------------------------------------------------------- 设置页
 
-test('设置页：四个分组（入口与偏好 / 存放位置 / 配音引擎 / 技能），用分组标题而不是页面大标题', () => {
+test('设置页：五个分组（入口与偏好 / 存放位置 / 配音引擎 / 配图素材源 / 技能），用分组标题而不是页面大标题', () => {
   const { ctx } = fakeContext()
   const i18n = internals.createI18n(ctx)
   const store = internals.createStore(true)
@@ -1402,18 +1405,20 @@ test('设置页：四个分组（入口与偏好 / 存放位置 / 配音引擎 /
   // 分组标题用 h2.mcs-section-title（15px），不是开始页那种 30px 的页面大标题。
   assert.equal(byClass(view, 'mcs-title'), undefined, '设置页不该再用 .mcs-title 大标题')
   const headings = byClassAll(view, 'mcs-section-title')
-  // 四个分组：入口与偏好 / 存放位置 / 配音引擎 / 技能（只读总览）。
-  assert.equal(headings.length, 4, '四个分组各有一个标题')
+  // 五个分组：入口与偏好 / 存放位置 / 配音引擎 / 配图素材源 / 技能（只读总览）。
+  assert.equal(headings.length, 5, '五个分组各有一个标题')
   for (const heading of headings) assert.equal(heading.type, 'h2')
   assert.equal(headings[0].props.id, 'test-entry-title')
   assert.equal(headings[1].props.id, 'test-location-title')
   assert.equal(headings[2].props.id, 'test-tts-title')
-  assert.equal(headings[3].props.id, 'test-skills-title')
+  assert.equal(headings[3].props.id, 'test-stock-title')
+  assert.equal(headings[4].props.id, 'test-skills-title')
   const sections = byClassAll(view, 'mcs-section')
   assert.equal(sections[0].props['aria-labelledby'], 'test-entry-title', '分组要用自己的标题做名字')
   assert.equal(sections[1].props['aria-labelledby'], 'test-location-title')
   assert.equal(sections[2].props['aria-labelledby'], 'test-tts-title')
-  assert.equal(sections[3].props['aria-labelledby'], 'test-skills-title')
+  assert.equal(sections[3].props['aria-labelledby'], 'test-stock-title')
+  assert.equal(sections[4].props['aria-labelledby'], 'test-skills-title')
   // 回归：「入口与偏好」分组仍然只有开关，没有导语/说明；说明放到存放位置这一组。
   assert.ok(!flatten(sections[0]).some((element) => element.props.className === 'mcs-note'), '入口分组不该再渲染说明')
   for (const removed of [internals.COPY.settingsLede, internals.COPY.toggleNote, internals.COPY.storageNote]) {
@@ -1481,6 +1486,7 @@ test('插件详情页的配置卡片包含开关与说明', () => {
   const all = texts(card)
   assert.ok(all.includes(internals.COPY.configTitle.zh))
   assert.ok(all.includes(internals.COPY.configNote.zh))
+  assert.ok(all.includes(internals.COPY.stockTitle.zh), '插件详情页也要能配图库 Key（原来独立插件的设置卡位置）')
   assert.equal(byRole(card, 'switch').length, 1)
 })
 
@@ -9576,4 +9582,497 @@ test('预览焦点循环：闭合 details 里的恢复按钮和无布局节点�
   assert.deepEqual(internals.viewerFocusables(dialog), [visible, summary])
   assert.deepEqual(internals.viewerFocusables(null), [])
   assert.deepEqual(internals.viewerFocusables({}), [])
+})
+
+// ---------------------------------------------------------------- 配图素材源（原 dsh-stock-images）
+
+const stockButtons = (tree, label) => flatten(tree).filter(
+  (element) => element.type === 'button' && texts(element).includes(label),
+)
+const stockInput = (tree, baseId, id) => flatten(tree).find(
+  (element) => element.props.id === `${baseId}-stock-${id}-input`,
+)
+
+test('配图素材源：卡片列出的凭据 refs 与 Host 图库工具读取的一致', () => {
+  assert.deepEqual(
+    internals.STOCK_KEY_ROWS.map((row) => row.ref),
+    [STOCK_KEY_REFS.pexels, STOCK_KEY_REFS.pixabay, STOCK_KEY_REFS.unsplash],
+  )
+  assert.deepEqual(internals.STOCK_KEYLESS_ROWS.map((row) => row.id), ['openverse', 'wikimedia'])
+  for (const row of internals.STOCK_KEY_ROWS) {
+    assert.match(row.applyUrl, /^https:\/\//)
+    assert.equal(typeof internals.COPY[row.noteKey]?.zh, 'string')
+    assert.equal(typeof internals.COPY[row.noteKey]?.en, 'string')
+  }
+})
+
+test('配图素材源凭据访问：优先 remote:credentials，回退 remote.credentials，缺服务时不抛错', async () => {
+  const seen = []
+  const calls = []
+  const remote = {
+    async describe(refs) {
+      calls.push(['describe', refs])
+      return { ok: true, value: { PEXELS_API_KEY: { configured: true, masked: 'PE…1234', source: 'stored', writable: true } } }
+    },
+    async set(ref, value) {
+      calls.push(['set', ref, value])
+      return { ok: true }
+    },
+    async unset(ref) {
+      calls.push(['unset', ref])
+      return { ok: true }
+    },
+  }
+  const modern = internals.createStockCredentialsAccess({
+    get: (name) => {
+      seen.push(name)
+      return name === 'remote:credentials' ? remote : undefined
+    },
+  })
+  assert.equal(modern.available(), true)
+  assert.equal((await modern.describe(['PEXELS_API_KEY'])).value.PEXELS_API_KEY.masked, 'PE…1234')
+  assert.deepEqual(await modern.set('PEXELS_API_KEY', 'abc'), { ok: true })
+  assert.deepEqual(await modern.unset('PEXELS_API_KEY'), { ok: true })
+  assert.equal(seen.includes('remote.credentials'), false, '新键可用时不该走旧回退')
+  assert.deepEqual(calls, [
+    ['describe', ['PEXELS_API_KEY']],
+    ['set', 'PEXELS_API_KEY', 'abc'],
+    ['unset', 'PEXELS_API_KEY'],
+  ])
+
+  const legacy = internals.createStockCredentialsAccess({
+    get: (name) => (name === 'remote.credentials' ? remote : undefined),
+  })
+  assert.equal(legacy.available(), true)
+  assert.equal((await legacy.describe(['PEXELS_API_KEY'])).ok, true)
+
+  // 更老的宿主：connection.api.credentials 的 { result: { ok, value } } 包装。
+  const wrapped = []
+  const old = internals.createStockCredentialsAccess({
+    get: (name) => (name === 'connection'
+      ? {
+        api: {
+          credentials: {
+            async describe(input) {
+              wrapped.push(['describe', input])
+              return { result: { ok: true, value: { credentials: { UNSPLASH_ACCESS_KEY: { configured: true, masked: 'U…' } } } } }
+            },
+            async set(input) {
+              wrapped.push(['set', input])
+              return { result: { ok: true } }
+            },
+            async unset(input) {
+              wrapped.push(['unset', input])
+              return { result: { ok: true } }
+            },
+          },
+        },
+      }
+      : undefined),
+  })
+  assert.equal(old.available(), true)
+  assert.equal((await old.describe(['UNSPLASH_ACCESS_KEY'])).value.UNSPLASH_ACCESS_KEY.masked, 'U…')
+  assert.deepEqual(await old.set('UNSPLASH_ACCESS_KEY', 'x'), { ok: true })
+  assert.deepEqual(await old.unset('UNSPLASH_ACCESS_KEY'), { ok: true })
+  assert.deepEqual(wrapped, [
+    ['describe', { refs: ['UNSPLASH_ACCESS_KEY'] }],
+    ['set', { ref: 'UNSPLASH_ACCESS_KEY', value: 'x' }],
+    ['unset', { ref: 'UNSPLASH_ACCESS_KEY' }],
+  ])
+
+  const none = internals.createStockCredentialsAccess({})
+  assert.equal(none.available(), false)
+  assert.deepEqual(await none.describe(['PEXELS_API_KEY']), { ok: false, value: {} })
+  assert.equal((await none.set('PEXELS_API_KEY', 'x')).ok, false)
+  assert.equal((await none.unset('PEXELS_API_KEY')).ok, false)
+  assert.equal(internals.createStockCredentialsAccess(undefined).available(), false)
+})
+
+test('配图素材源：读取状态、保存与清除都走凭据 Remote，空 Key 本地拦下', async () => {
+  const text = internals.createI18n(fakeContext().ctx).text
+  const stored = {
+    PEXELS_API_KEY: { configured: true, masked: 'PE…1234', source: 'file', writable: true },
+  }
+  const calls = []
+  const remote = {
+    async describe(refs) {
+      calls.push(['describe', refs])
+      const value = {}
+      for (const ref of refs) value[ref] = stored[ref] ?? { configured: false, writable: true }
+      return { ok: true, value }
+    },
+    async set(ref, value) {
+      calls.push(['set', ref, value])
+      stored[ref] = { configured: true, masked: 'NE…wkey', source: 'file', writable: true }
+      return { ok: true }
+    },
+    async unset(ref) {
+      calls.push(['unset', ref])
+      delete stored[ref]
+      return { ok: true }
+    },
+  }
+  const access = internals.createStockCredentialsAccess({
+    get: (name) => (name === 'remote:credentials' ? remote : undefined),
+  })
+  const mounted = mount(internals.StockKeyRow, {
+    row: internals.STOCK_KEY_ROWS[0],
+    access,
+    text,
+    baseId: 'k',
+  })
+  await settle()
+
+  const shown = texts(mounted.tree)
+  assert.ok(shown.includes('Pexels'))
+  assert.ok(shown.includes(internals.COPY.stockStatusConfigured.zh))
+  assert.ok(shown.includes('PE…1234'), '已配置的遮罩与来源要显示')
+  assert.ok(shown.includes(internals.COPY.stockSourceStored.zh))
+  const pexels = stockInput(mounted.tree, 'k', 'pexels')
+  assert.ok(pexels !== undefined)
+  assert.equal(pexels.props.type, 'password')
+  assert.equal(pexels.props.readOnly, false)
+
+  // 未配置的行（Pixabay）：空 Key 保存不动网络，并提示先粘贴。
+  const other = mount(internals.StockKeyRow, {
+    row: internals.STOCK_KEY_ROWS[1],
+    access,
+    text,
+    baseId: 'p',
+  })
+  await settle()
+  assert.ok(texts(other.tree).includes(internals.COPY.stockStatusMissing.zh))
+  stockButtons(other.tree, internals.COPY.stockSave.zh)[0].props.onClick()
+  await settle()
+  assert.ok(texts(other.tree).includes(internals.COPY.stockEmptyKey.zh))
+  assert.equal(calls.some(([kind, ref]) => kind === 'set' && ref === 'PIXABAY_API_KEY'), false)
+  other.unmount()
+
+  // Pexels：输入首尾空格会被 trim；保存成功后清空输入框，不回显 Key。
+  pexels.props.onChange({ target: { value: '  new-secret-key  ' } })
+  await settle(1)
+  stockButtons(mounted.tree, internals.COPY.stockSave.zh)[0].props.onClick()
+  await settle()
+  assert.deepEqual(calls.find(([kind]) => kind === 'set'), ['set', 'PEXELS_API_KEY', 'new-secret-key'])
+  assert.ok(texts(mounted.tree).includes(internals.COPY.stockSaved.zh))
+  assert.equal(stockInput(mounted.tree, 'k', 'pexels').props.value, '', '保存后不得回显 Key')
+  const statusRegion = flatten(mounted.tree).find((element) => element.props.id === 'k-stock-pexels-status')
+  const alertRegion = flatten(mounted.tree).find((element) => element.props.id === 'k-stock-pexels-alert')
+  assert.equal(statusRegion?.props.role, 'status', '成功提示走常驻的 status 节点')
+  assert.equal(alertRegion?.props.role, 'alert', '错误提示走常驻的 alert 节点，角色不互换')
+
+  // 保存成功后再输入新的 Key：过期成功提示要收掉，免得误以为新值已保存。
+  stockInput(mounted.tree, 'k', 'pexels').props.onChange({ target: { value: 'next-value' } })
+  await settle(1)
+  assert.equal(texts(mounted.tree).includes(internals.COPY.stockSaved.zh), false)
+
+  // 只有已配置的那一行有「清除」；清除后状态刷新回未配置。
+  const clears = stockButtons(mounted.tree, internals.COPY.stockClear.zh)
+  assert.equal(clears.length, 1)
+  clears[0].props.onClick()
+  await settle()
+  assert.ok(calls.some(([kind, ref]) => kind === 'unset' && ref === 'PEXELS_API_KEY'))
+  assert.ok(texts(mounted.tree).includes(internals.COPY.stockCleared.zh))
+  assert.equal(stockButtons(mounted.tree, internals.COPY.stockClear.zh).length, 0)
+  mounted.unmount()
+})
+
+test('配图素材源：凭据服务不可用时说明原因、输入只读、保存禁用', async () => {
+  const text = internals.createI18n(fakeContext().ctx).text
+  const mounted = mount(internals.StockSourcesCard, {
+    access: internals.createStockCredentialsAccess(null),
+    text,
+    baseId: 'u',
+  })
+  await settle()
+  const shown = texts(mounted.tree)
+  assert.ok(shown.includes(internals.COPY.stockUnavailable.zh))
+  assert.ok(shown.includes(internals.COPY.stockUnavailableHint.zh))
+  for (const name of ['Pexels', 'Pixabay', 'Unsplash', 'Openverse', 'Wikimedia Commons']) {
+    assert.ok(shown.includes(name), `应列出图库 ${name}`)
+  }
+  assert.equal(stockButtons(mounted.tree, internals.COPY.stockSave.zh).length, 3)
+  const input = stockInput(mounted.tree, 'u', 'pexels')
+  assert.equal(input.props.readOnly, true)
+  assert.equal(input.props.disabled, undefined, '仍可聚焦，不用 disabled 摘掉焦点')
+  const saves = stockButtons(mounted.tree, internals.COPY.stockSave.zh)
+  for (const save of saves) assert.equal(save.props.disabled, true)
+  mounted.unmount()
+})
+
+test('配图素材源：保存中按钮 aria-disabled 且输入只读，重复点击只发一次请求', async () => {
+  const text = internals.createI18n(fakeContext().ctx).text
+  let release
+  const gate = new Promise((resolve) => {
+    release = resolve
+  })
+  const calls = []
+  const remote = {
+    async describe() {
+      return { ok: true, value: { PEXELS_API_KEY: { configured: false, writable: true } } }
+    },
+    async set(ref, value) {
+      calls.push(['set', ref, value])
+      await gate
+      return { ok: true }
+    },
+    async unset() {
+      return { ok: true }
+    },
+  }
+  const access = internals.createStockCredentialsAccess({
+    get: (name) => (name === 'remote:credentials' ? remote : undefined),
+  })
+  const mounted = mount(internals.StockKeyRow, {
+    row: internals.STOCK_KEY_ROWS[0],
+    access,
+    text,
+    baseId: 'b',
+  })
+  await settle()
+  const input = stockInput(mounted.tree, 'b', 'pexels')
+  input.props.onChange({ target: { value: 'abc' } })
+  await settle(1)
+  const save = stockButtons(mounted.tree, internals.COPY.stockSave.zh)[0]
+  save.props.onClick()
+  await settle(1)
+  assert.equal(stockInput(mounted.tree, 'b', 'pexels').props.readOnly, true, '保存中输入保持可聚焦但只读')
+  const busy = stockButtons(mounted.tree, internals.COPY.stockSaving.zh)[0]
+  assert.ok(busy !== undefined, '按钮文字显示保存中')
+  assert.equal(busy.props['aria-disabled'], 'true')
+  busy.props.onClick()
+  await settle(1)
+  assert.equal(calls.length, 1, '重复点击只提交一次')
+  release()
+  await settle()
+  assert.equal(stockInput(mounted.tree, 'b', 'pexels').props.readOnly, false)
+  mounted.unmount()
+})
+
+test('配图素材源：writable=false 时保存 / 清除禁用，按 Enter 也不会提交', async () => {
+  const text = internals.createI18n(fakeContext().ctx).text
+  const calls = []
+  const remote = {
+    async describe() {
+      return {
+        ok: true,
+        value: { PEXELS_API_KEY: { configured: true, masked: 'PE…env', source: 'env', writable: false } },
+      }
+    },
+    async set(...args) {
+      calls.push(['set', ...args])
+      return { ok: true }
+    },
+    async unset(...args) {
+      calls.push(['unset', ...args])
+      return { ok: true }
+    },
+  }
+  const access = internals.createStockCredentialsAccess({
+    get: (name) => (name === 'remote:credentials' ? remote : undefined),
+  })
+  const mounted = mount(internals.StockKeyRow, {
+    row: internals.STOCK_KEY_ROWS[0],
+    access,
+    text,
+    baseId: 'r',
+  })
+  await settle()
+  const input = stockInput(mounted.tree, 'r', 'pexels')
+  assert.equal(input.props.readOnly, true)
+  assert.equal(stockButtons(mounted.tree, internals.COPY.stockSave.zh)[0].props.disabled, true)
+  assert.equal(stockButtons(mounted.tree, internals.COPY.stockClear.zh)[0].props.disabled, true)
+  assert.ok(texts(mounted.tree).includes(internals.COPY.stockSourceEnvironment.zh))
+
+  // 按钮是 disabled，但输入框只是 readOnly，Enter 仍会触发 onKeyDown：
+  // submit 必须自己检查 writable，不能绕过禁用状态。
+  input.props.onKeyDown({ key: 'Enter', preventDefault() {} })
+  await settle()
+  assert.deepEqual(calls, [], 'Enter 不能对只读凭据发起 set / unset')
+  assert.ok(texts(mounted.tree).includes(internals.COPY.stockReadOnly.zh))
+  mounted.unmount()
+})
+
+test('配图素材源：乱序返回的旧 describe 响应不会把刚清除的状态改回已配置', async () => {
+  const text = internals.createI18n(fakeContext().ctx).text
+  const pending = []
+  const remote = {
+    describe() {
+      return new Promise((resolve) => {
+        pending.push(resolve)
+      })
+    },
+    async set() {
+      return { ok: true }
+    },
+    async unset() {
+      return { ok: true }
+    },
+  }
+  const access = internals.createStockCredentialsAccess({
+    get: (name) => (name === 'remote:credentials' ? remote : undefined),
+  })
+  const mounted = mount(internals.StockKeyRow, {
+    row: internals.STOCK_KEY_ROWS[0],
+    access,
+    text,
+    baseId: 'q',
+  })
+  await settle(1)
+  assert.equal(pending.length, 1, '挂载后发起第一次 describe')
+  pending.shift()({
+    ok: true,
+    value: { PEXELS_API_KEY: { configured: true, masked: 'PE…1', source: 'file', writable: true } },
+  })
+  await settle()
+  assert.equal(stockButtons(mounted.tree, internals.COPY.stockClear.zh).length, 1)
+
+  // 第一次清除：unset 成功后触发第二次 describe（旧请求仍挂起）。
+  stockButtons(mounted.tree, internals.COPY.stockClear.zh)[0].props.onClick()
+  await settle()
+  assert.equal(pending.length, 1)
+  // 状态还是旧的“已配置”，再点一次清除：触发第三次 describe。
+  stockButtons(mounted.tree, internals.COPY.stockClear.zh)[0].props.onClick()
+  await settle()
+  assert.equal(pending.length, 2)
+
+  // 后发出的第三次请求先回“未配置”。
+  pending[1]({ ok: true, value: { PEXELS_API_KEY: { configured: false, writable: true } } })
+  await settle()
+  assert.equal(stockButtons(mounted.tree, internals.COPY.stockClear.zh).length, 0)
+  assert.ok(texts(mounted.tree).includes(internals.COPY.stockStatusMissing.zh))
+
+  // 较早发出的第二次请求后回“已配置”：不能覆盖更新的状态。
+  pending[0]({
+    ok: true,
+    value: { PEXELS_API_KEY: { configured: true, masked: 'PE…1', source: 'file', writable: true } },
+  })
+  await settle()
+  assert.equal(stockButtons(mounted.tree, internals.COPY.stockClear.zh).length, 0)
+  assert.ok(texts(mounted.tree).includes(internals.COPY.stockStatusMissing.zh))
+  mounted.unmount()
+})
+
+test('配图素材源：面板与插件详情配置卡都拿到可用的凭据访问层', async () => {
+  const remote = {
+    async describe() {
+      return { ok: true, value: {} }
+    },
+    async set() {
+      return { ok: true }
+    },
+    async unset() {
+      return { ok: true }
+    },
+  }
+  const fake = fakeContext({
+    get: (name) => (name === 'remote:credentials' ? remote : undefined),
+  })
+  const mounted = mountPanel(fake)
+  await settle()
+  const settings = rawFind(mounted.tree, (node) => node.type === internals.SettingsPage)
+  assert.ok(settings !== undefined)
+  assert.equal(typeof settings.props.stockAccess?.available, 'function')
+  assert.equal(settings.props.stockAccess.available(), true, '面板把可用的凭据访问层传给设置页')
+  const storedAccess = settings.props.stockAccess
+  mounted.unmount()
+
+  const i18n = internals.createI18n(fake.ctx)
+  const card = internals.makeConfigCard({
+    store: internals.createStore(true),
+    i18n,
+    stockAccess: storedAccess,
+  })()
+  const stockCard = rawFind(card, (node) => node.type === internals.StockSourcesCard)
+  assert.ok(stockCard !== undefined)
+  assert.equal(stockCard.props.access, storedAccess, '插件详情配置卡也拿到同一个访问层')
+})
+
+test('配图素材源：一边保存后广播事件，另一边重读凭据状态', async () => {
+  const text = internals.createI18n(fakeContext().ctx).text
+  const stored = {}
+  const described = []
+  const remote = {
+    async describe(refs) {
+      described.push(...refs)
+      const value = {}
+      for (const ref of refs) value[ref] = stored[ref] ?? { configured: false, writable: true }
+      return { ok: true, value }
+    },
+    async set(ref) {
+      stored[ref] = { configured: true, masked: '••••', source: 'file', writable: true }
+      return { ok: true }
+    },
+    async unset(ref) {
+      delete stored[ref]
+      return { ok: true }
+    },
+  }
+  const access = internals.createStockCredentialsAccess({
+    get: (name) => (name === 'remote:credentials' ? remote : undefined),
+  })
+  const originalWindow = globalThis.window
+  const listeners = new Map()
+  globalThis.window = {
+    ...originalWindow,
+    addEventListener(name, listener) {
+      const list = listeners.get(name) ?? []
+      list.push(listener)
+      listeners.set(name, list)
+    },
+    removeEventListener(name, listener) {
+      const list = listeners.get(name) ?? []
+      listeners.set(name, list.filter((item) => item !== listener))
+    },
+    dispatchEvent(event) {
+      for (const listener of [...(listeners.get(event.type) ?? [])]) listener(event)
+      return true
+    },
+    Event: class {
+      constructor(type) {
+        this.type = type
+      }
+    },
+  }
+  try {
+    const first = mount(internals.StockKeyRow, {
+      row: internals.STOCK_KEY_ROWS[0],
+      access,
+      text,
+      baseId: 'a',
+    })
+    const second = mount(internals.StockKeyRow, {
+      row: internals.STOCK_KEY_ROWS[0],
+      access,
+      text,
+      baseId: 'b',
+    })
+    // 另一实例里再挂一个别的图库行：保存 Pexels 的 Key 不应触发它重查。
+    const third = mount(internals.StockKeyRow, {
+      row: internals.STOCK_KEY_ROWS[1],
+      access,
+      text,
+      baseId: 'c',
+    })
+    await settle()
+    assert.equal(texts(second.tree).includes(internals.COPY.stockStatusMissing.zh), true)
+    assert.equal(described.filter((ref) => ref === 'PIXABAY_API_KEY').length, 1)
+    stockInput(first.tree, 'a', 'pexels').props.onChange({ target: { value: 'shared-key' } })
+    await settle(1)
+    stockButtons(first.tree, internals.COPY.stockSave.zh)[0].props.onClick()
+    await settle()
+    assert.ok(texts(first.tree).includes(internals.COPY.stockSaved.zh))
+    assert.ok(texts(second.tree).includes(internals.COPY.stockStatusConfigured.zh), '另一实例收到广播后刷新')
+    assert.equal(stockButtons(second.tree, internals.COPY.stockClear.zh).length, 1)
+    assert.equal(
+      described.filter((ref) => ref === 'PIXABAY_API_KEY').length,
+      1,
+      '其它图库行不因 Pexels 的保存而重查',
+    )
+    first.unmount()
+    second.unmount()
+    third.unmount()
+  } finally {
+    globalThis.window = originalWindow
+  }
 })

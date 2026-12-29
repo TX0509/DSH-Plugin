@@ -1,7 +1,7 @@
 /**
  * dsh-multichannel-story — Host half.
  *
- * Two jobs, both scoped to this plugin's lifetime:
+ * Four jobs, all scoped to this plugin's lifetime:
  *
  * 1. Registers the bundled `multichannel-story` skill as a skill provider, so every
  *    Session in the profile — DSH Desktop and the Web GUI alike — sees the skill in
@@ -23,10 +23,23 @@
  *    The outbound URLs are fixed; the page never takes a user-supplied address,
  *    fails softly with a retryable error, and never writes anything.
  *    Only titles and links are taken — no article body, no images.
+ * 4. Registers the bundled stock-image tools (stock-images.js) on the host's
+ *    optional `tools` service: search free licensed libraries,
+ *    download a chosen image into the Session workspace with its credit, and
+ *    report provider/key status. Migrated from the standalone `dsh-stock-images`
+ *    plugin; tools already offered under the same name are left alone.
  *
  * Deliberately narrow elsewhere:
- * - no `ctx.tools.register`, no prompt section, no event listener, so the
- *   Agent's tool list, system prompt and turn handling are untouched;
+ * - the only model-facing tools are the three bundled stock-image tools
+ *   (`stock_image_search` / `stock_image_download` / `stock_image_sources`),
+ *   migrated from the standalone `dsh-stock-images` plugin. They are registered
+ *   only when the host's optional `tools` service is present, names already
+ *   offered by another plugin are left alone, and a profile that still has the
+ *   standalone bundle keeps working;
+ * - no prompt section and no session/turn event listener, so the Agent's
+ *   system prompt and turn handling are untouched; the only host event listened
+ *   to is `tools/change`, used to retry registering the bundled stock-image
+ *   tools after a standalone `dsh-stock-images` plugin is removed;
  * - the only HTTP surface is `/multichannel-story/…`: works that live inside the
  *   user's configured 存放位置, the fixed hot source allowlist, readiness probes,
  *   and optional thumbnail generation. Writes stay inside that storage root's
@@ -68,6 +81,7 @@ import { createThumbService } from './thumbs.js'
 import { createToneStore } from './tones.js'
 import { SAMPLE_MAX_CHARS, analyzeToneSample } from './tones-analyze.js'
 import { createToneExtractor } from './tone-llm.js'
+import { registerStockImageTools } from './stock-images.js'
 
 /** Plugin identity for cordis rows / diagnostics. */
 export const name = 'dsh-multichannel-story'
@@ -1217,6 +1231,50 @@ export function apply(ctx) {
       voice.dispose()
     }, 'dsh-multichannel-story: host services')
   })
+
+  // 图库工具（原独立插件 dsh-stock-images）随包提供：tools 是可选的宿主服务，
+  // 缺它时只是少这三个工具，技能、网页、卡片、封面照常可用。独立插件仍装着的
+  // profile 里同名工具已经存在，registerStockImageTools 会让位而不是注册第二份。
+  if (typeof ctx.inject === 'function') {
+    ctx.inject(['tools'], (scope) => {
+      const tools = scope?.tools ?? scope?.get?.('tools')
+      if (tools === undefined || tools === null) return
+      const useScope = scope !== undefined && typeof scope.effect === 'function'
+      const effect = useScope ? (fn, label) => scope.effect(fn, label) : (fn, label) => ctx.effect(fn, label)
+      let syncing = false
+      // 本模块已成功注册的工具名：多次 tools/change 重同步时据此区分“自己的工具”
+      // 与“别的插件提供的同名工具”，避免对着自己的工具反复报警。
+      const ownedTools = new Set()
+      const sync = () => {
+        if (syncing) return
+        syncing = true
+        try {
+          registerStockImageTools({ ctx, tools, effect, logger: ctx.logger, owned: ownedTools })
+        } finally {
+          syncing = false
+        }
+      }
+      sync()
+      // 独立插件先加载时这里会跳过同名工具；它被停用/卸载后 tools/change 触发重试，
+      // 不必重启 DSH 就能接手。自己注册时同步触发的 tools/change 由 syncing 挡住重入。
+      const on = typeof scope?.on === 'function'
+        ? scope.on.bind(scope)
+        : typeof ctx.on === 'function' ? ctx.on.bind(ctx) : undefined
+      if (typeof on === 'function') {
+        effect(() => on('tools/change', sync), 'dsh-multichannel-story: stock tool sync')
+      }
+    })
+  } else {
+    let tools
+    try {
+      tools = ctx.get?.('tools')
+    } catch {
+      tools = undefined
+    }
+    if (tools !== undefined) {
+      registerStockImageTools({ ctx, tools, effect: (fn, label) => ctx.effect(fn, label), logger: ctx.logger })
+    }
+  }
 }
 
 /** Test seam: parsing, asset loading and the works router without a live Context. */

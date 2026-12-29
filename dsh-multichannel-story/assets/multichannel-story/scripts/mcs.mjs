@@ -813,7 +813,7 @@ function preflight(args) {
     if (!egoCliReady || !egoSkillReady) {
       note('素材链路', 'ego lite 修复', '打开 ego lite 完成一次 onboarding（重建 PATH 命令与 ~/.agents/skills/ego-browser），开新终端重跑本命令，再重启 DSH；详见 references/setup.md §5')
     }
-    note('素材链路', 'stock_image_search', '工具在且配置了图库 Key 即可用（Pexels/Unsplash 需 Key，Wikimedia/Openverse 免 Key）')
+    note('素材链路', 'stock_image_search', '图库工具随插件内置（不用另装 dsh-stock-images）；在图库设置里填 Key 后 Pexels/Pixabay/Unsplash 可用，Wikimedia/Openverse 免 Key')
   }
 
   const okCount = items.filter((item) => item.status === 'ok').length
